@@ -164,9 +164,11 @@ class Window:
     def type(self, text): self.term("send-keys", "-t", "term", "-l", text)
 
     def keyboard(self):
+        """Move the keyboard to the sidebar, and wait until it is really there before typing on."""
+        until(lambda: "Enter open" not in self.left())      # it may still show the keys from last time
         self.type(LEAD)
         self.type("a")
-        until(lambda: "Enter open" in self.left())
+        until(lambda: self.in_sidebar() and "Enter open" in self.left() and self.selected())
 
     def back(self):
         self.type("\x1b")
