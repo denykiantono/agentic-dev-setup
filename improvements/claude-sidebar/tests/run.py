@@ -684,7 +684,9 @@ def install(w):
         return folder, run
 
     def contents(folder):
-        return {str(f.relative_to(folder)): f.read_text() for f in folder.rglob("*") if f.is_file() and "backups" not in f.parts}
+        """Every file except the backups, and the cache that Apple's own Python keeps in the home folder."""
+        files = {str(f.relative_to(folder)): f for f in folder.rglob("*") if f.is_file() and "backups" not in f.parts}
+        return {name: f.read_text(encoding="utf-8", errors="replace") for name, f in files.items() if not name.startswith("Library/Caches/")}
 
     folder, run = home("empty", SETUP_SYSTEM="Linux")
     w.same("check says when it is not installed", run("check").returncode, 1)
@@ -782,17 +784,20 @@ def detached(names):
         env = dict({k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}, TMUX_TMPDIR=folder)
         subprocess.run([TMUX, "-u", *server, "-f", "/dev/null", "new-session", "-d", "-x", "80", "-y", "24",
                         f"CST_INSIDE=1 {inside} > {shlex.quote(str(log))} 2>&1; echo \"exit $?\" >> {shlex.quote(str(log))}"], env=env, check=True)
-        with log.open() as f:
-            while True:
-                line = f.readline()
+        shown = 0
+        while True:
+            # ask this before reading, so that nothing written just before the end is missed
+            ended = subprocess.run([TMUX, *server, "has-session"], env=env, capture_output=True).returncode
+            text = log.read_text(encoding="utf-8", errors="replace")
+            whole = text[:text.rfind("\n") + 1]
+            for line in whole[shown:].splitlines():
                 if line.startswith("exit "):
                     return int(line.split()[1])
-                if line.endswith("\n"):
-                    print(line, end="", flush=True)
-                elif not line:
-                    if subprocess.run([TMUX, *server, "has-session"], env=env, capture_output=True).returncode and not f.read(1):
-                        return 1
-                    time.sleep(0.1)
+                print(line, flush=True)
+            shown = len(whole)
+            if ended:
+                return 1
+            time.sleep(0.1)
 
 
 if __name__ == "__main__":
