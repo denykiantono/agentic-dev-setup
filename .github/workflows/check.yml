@@ -1,0 +1,23 @@
+# Runs the checks on a real Mac and on Linux, when something that can break has changed, or by hand.
+name: check
+on:
+  push:
+    paths: ["improvements/claude-sidebar/**", ".github/workflows/check.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sidebar:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tmux
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then brew install tmux; else sudo apt-get update && sudo apt-get install -y tmux; fi
+      - name: Run the checks
+        run: /usr/bin/python3 improvements/claude-sidebar/tests/run.py
