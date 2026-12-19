@@ -64,4 +64,5 @@ The checks simulate Claude and Ghostty, so also try both for real once: see step
 | --- | --- |
 | Ubuntu 24.04, tmux 3.4, Python 3.12, with real Claude sessions | All checks pass, and a real Claude shows the right status |
 | Linux set up like a Mac, with tmux 3.8a and Python 3.9: `tests/mac-like.Dockerfile` | All checks pass |
-| A real Mac | **Not yet.** `.github/workflows/check.yml` runs the checks on one when this repo is on GitHub. |
+| A real Mac on GitHub: tmux 3.8, Apple's Python 3.9.6 | All checks pass. They run again whenever the sidebar changes: `.github/workflows/check.yml` |
+| A Mac with the real Ghostty and Claude Code | **Not yet tried.** Check the automatic opening and the notifications by hand. |
