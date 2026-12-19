@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+"""Install every improvement in this repo that has an installer.
+
+  ./install                      install or update everything
+  ./install --dry-run            show exactly what would change, and change nothing
+  ./install check                say what is missing or out of date
+  ./install uninstall            take everything out again
+  ./install claude-sidebar       only this one; works with the words above too
+
+Improvements without an installer are set up by following their README.
+"""
+import subprocess, sys
+from pathlib import Path
+
+folder = Path(__file__).resolve().parent / "improvements"
+known = {f.parent.name: f for f in sorted(folder.glob("*/install.py"))}
+names = [a for a in sys.argv[1:] if a in known] or list(known)
+what = [a for a in sys.argv[1:] if a not in known]
+if what not in ([], ["--dry-run"], ["check"], ["uninstall"]):
+    sys.exit(__doc__)
+failed = 0
+for name in names:
+    print(f"=== {name}", flush=True)
+    failed |= subprocess.call([sys.executable, str(known[name]), *what])
+sys.exit(failed)

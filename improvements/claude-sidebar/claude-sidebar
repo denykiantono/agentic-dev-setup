@@ -1,0 +1,853 @@
+#!/usr/bin/python3 -IS
+"""claude-sidebar: see and manage every Claude Code in tmux. For Linux and macOS.
+
+  claude-sidebar         open tmux with the sidebar fixed on its left
+  claude-sidebar list    show only the list, in any terminal
+  claude-sidebar focus   move the keyboard to the sidebar (bound to your tmux prefix, then a)
+  claude-sidebar reload  restart the list in open windows, after an update
+  claude-sidebar hook    called by Claude Code hooks; reads the event JSON on stdin
+
+In the sidebar: arrows or j/k move, Tab goes to the next session, Enter opens,
+c starts a new Claude in the same folder, n makes a new session, r renames,
+x closes, v switches the view, Esc goes back. With the mouse: click opens,
+right-click closes. Closing always asks first. Ctrl+Shift+S hides the sidebar.
+
+"Map" lists every session and tab in a fixed order, "Urgent" sorts by who needs
+you. Click the top line to switch; CLAUDE_SIDEBAR_VIEW=urgent starts with that.
+Solid blue always means "you are here", and nothing else is blue.
+
+Each Claude's state is stored as @claude_* options on its own tmux pane, so it
+disappears with the pane. The sidebar sits in a second, bare tmux wrapped around
+yours; closing the window only detaches from your sessions.
+"""
+import json, os, re, select, shlex, shutil, signal, subprocess, sys, termios, time, tty, unicodedata
+
+# An app opened from the Mac's Dock does not have Homebrew on its PATH, so look there as well.
+PLACES = [os.path.expanduser("~/.local/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
+TMUX = shutil.which("tmux") or shutil.which("tmux", path=os.pathsep.join(PLACES)) or "tmux"
+SERVER = ["-L", os.environ["CLAUDE_SIDEBAR_SERVER"]] if os.environ.get("CLAUDE_SIDEBAR_SERVER") else []
+SEP = "\u241f"
+OUTER = os.environ.get("CLAUDE_SIDEBAR_OUTER", "claude-sidebar")     # the wrapping tmux server
+WIDTH = 34
+SIDE_ENV = ["-e", "CLAUDE_SIDEBAR_FRAME=1"] + (["-e", "CLAUDE_SIDEBAR_SERVER=" + SERVER[1]] if SERVER else [])
+# macOS has no /proc, so processes are looked up with ps there. CLAUDE_SIDEBAR_PS=1 tests that on Linux.
+PROC = os.path.isdir("/proc/self") and not os.environ.get("CLAUDE_SIDEBAR_PS")
+
+
+def tmux(*args, server=()):
+    r = subprocess.run([TMUX, "-u", *server, *args], capture_output=True, text=True, timeout=5)
+    return r.stdout if r.returncode == 0 else None
+
+
+def clean(text, limit=80):
+    text = "".join(c if c.isprintable() and c != SEP else " " for c in str(text or ""))
+    return " ".join(text.replace("#", "").replace(";", ",").split())[:limit]
+
+
+def plain(text, limit=160):
+    """The first words of a message, without its Markdown, tables or code blocks."""
+    words, code = [], False
+    for line in str(text or "").splitlines():
+        line = line.strip()
+        if line.startswith("```"):
+            code = not code
+        elif line and not code and not line.startswith("|") and set(line) - set("-=* "):
+            line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
+            words.append(re.sub(r"^(#+|>|[-*]|\d+\.)\s+", "", line).replace("**", "").replace("`", ""))
+        if sum(map(len, words)) > limit:
+            break
+    return clean(" ".join(words), limit)
+
+
+# ---------------------------------------------------------------- hook side
+
+def processes():
+    """A function that gives (parent pid, program) for a pid, read in the way this system offers."""
+    if not PROC:
+        out = subprocess.run(["ps", "-axo", "pid=,ppid=,comm="], capture_output=True, text=True, timeout=3).stdout
+        table = {int(p[0]): (int(p[1]), p[2]) for p in (line.split(None, 2) for line in out.splitlines()) if len(p) == 3}
+        return lambda pid: table.get(pid, (0, ""))
+
+    def look(pid):
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                name, rest = f.read().split("(", 1)[1].rsplit(")", 1)
+        except (OSError, IndexError):
+            return 0, ""
+        try:
+            name = os.readlink(f"/proc/{pid}/exe") if name != "claude" else name
+        except OSError:
+            pass            # someone else's process: its name is enough
+        return int(rest.split()[1]), name
+    return look
+
+
+def is_claude(program):
+    return os.path.basename(program) == "claude" or "/claude/versions/" in program
+
+
+def nested(pid):
+    """True when this Claude was started by another Claude in the same pane."""
+    look = processes()
+    pid, _ = look(pid)
+    while pid > 1:
+        pid, program = look(pid)
+        if is_claude(program):
+            return True
+    return False
+
+
+def reason(ev):
+    tool, given = ev.get("tool_name", ""), ev.get("tool_input") or {}
+    if tool == "AskUserQuestion":
+        asked = (given.get("questions") or [{}])[0].get("question")
+        return plain(asked) or "asked you a question"
+    if tool == "ExitPlanMode":
+        return "has a plan to review"
+    detail = given.get("description") or given.get("command") or os.path.basename(str(given.get("file_path") or ""))
+    return f"{tool}: {detail}" if detail else f"wants to use {tool}"
+
+
+def decide(ev, state, who):
+    """Return (state, reason, who) to store, None for no change, or "clear"."""
+    name, agent = ev.get("hook_event_name"), ev.get("agent_id") or "main"
+    if name == "SessionEnd":
+        return "clear"
+    if name == "SessionStart":
+        return None if ev.get("source") == "compact" else ("idle", "", "")
+    if name == "UserPromptSubmit":
+        return ("work", "", "")
+    if name == "PermissionRequest":     # also fires for questions and plans
+        return ("needs", reason(ev), agent)
+    if name == "Notification":
+        return None if state == "needs" else ("needs", ev.get("message") or "waiting for you", agent)
+    if name == "PostToolBatch":
+        if state == "needs":
+            return ("work", "", "") if agent == who else None
+        return ("work", "", "") if agent == "main" and state != "work" else None
+    if name == "Stop":
+        tasks = ev.get("background_tasks") or []
+        agents = [t for t in tasks if t.get("type") not in ("shell", "monitor")]
+        if agents:
+            return ("work", f"{len(agents)} in background", "")
+        return ("done", f"{len(tasks)} still running in shell" if tasks else "", "")
+    if name == "StopFailure":
+        return ("needs", "stopped: " + str(ev.get("error") or "error").replace("_", " "), "main")
+    if name == "Interrupt":
+        return ("done", "you stopped it" if ev.get("source") == "user" else "was stopped", "")
+    return None
+
+
+def hook():
+    pane = os.environ.get("TMUX_PANE")
+    if not pane or not os.environ.get("TMUX"):
+        return
+    ev, pid = json.load(sys.stdin), os.getppid()
+    if nested(pid):
+        return
+    old = (tmux("display", "-p", "-t", pane, SEP.join(["#{@claude_state}", "#{@claude_who}"])) or "").rstrip("\n")
+    state, _, who = old.partition(SEP)
+    new = decide(ev, state, who)
+    if os.environ.get("CLAUDE_SIDEBAR_LOG"):
+        with open(os.environ["CLAUDE_SIDEBAR_LOG"], "a") as f:
+            f.write(json.dumps([round(time.time(), 2), pane, ev.get("hook_event_name"), ev.get("tool_name"),
+                                ev.get("notification_type"), state, new]) + "\n")
+    if new is None:
+        return
+    if new == "clear":
+        values = dict.fromkeys(("state", "why", "who", "since", "pid", "task", "said"))
+    else:
+        values = {"state": new[0], "why": clean(new[1]), "who": new[2], "since": int(time.time()), "pid": pid}
+        name, prompt = ev.get("hook_event_name"), str(ev.get("prompt") or "").strip()
+        if name == "UserPromptSubmit" and prompt and not prompt.startswith("<"):    # "<" is Claude Code talking to itself
+            values["task"] = plain(prompt)
+        elif name == "Stop":
+            values["said"] = plain(ev.get("last_assistant_message"))
+        elif name == "SessionStart":
+            values.update(task=None, said=None)
+    cmd = []
+    for key, value in values.items():
+        cmd += ["set", "-pu" if value is None else "-p", "-t", pane, f"@claude_{key}"]
+        cmd += [";"] if value is None else [str(value), ";"]
+    tmux(*cmd[:-1])
+
+
+# --------------------------------------------------------------- the frame
+
+TOGGLE = (f"if -F '#{{window_zoomed_flag}}' 'resize-pane -Z -t :.1 ; resize-pane -t :.0 -x {WIDTH}' "
+          "'resize-pane -Z -t :.1'")
+
+
+TITLE = "#{?@sidebar_title,#{@sidebar_title},tmux}"
+
+# Pass quick clicks straight on. By default tmux holds back the second one, which would
+# break double-click selection in your own tmux.
+CLICKS = [["bind", "-n", f"{kind}{button}Pane", "select-pane", "-t", "=", "\\;", "send-keys", "-M"]
+          for kind in ("SecondClick", "TripleClick") for button in (1, 2, 3)] + \
+         [["unbind", "-n", f"DoubleClick{button}Pane"] for button in (1, 2, 3)]
+
+
+def focus(tty):
+    """Show the sidebar next to this tmux client and give it the keyboard."""
+    out = tmux("list-panes", "-a", "-F", "#{pane_tty} #{window_id} #{window_zoomed_flag}", server=["-L", OUTER]) or ""
+    for line in out.splitlines():
+        pane_tty, window, hidden = line.split()
+        if pane_tty == tty:
+            show = ["resize-pane", "-Z", "-t", window + ".1", ";", "resize-pane", "-t", window + ".0", "-x", str(WIDTH), ";"]
+            tmux(*(show if hidden == "1" else []), "select-pane", "-t", window + ".0", ";",
+                 "send-keys", "-t", window + ".0", "-l", FOCUS_IN, server=["-L", OUTER])
+            return True
+    return False
+
+
+def reload():
+    """Restart the list in every open window; your own tmux beside it is not touched."""
+    panes = tmux("list-panes", "-a", "-f", "#{==:#{pane_index},0}", "-F", "#{pane_id}", server=["-L", OUTER]) or ""
+    for pane in panes.split():
+        tmux("respawn-pane", "-k", *SIDE_ENV, "-t", pane, shlex.quote(os.path.realpath(__file__)) + " list", server=["-L", OUTER])
+
+
+def open_frame():
+    if not shutil.which(TMUX):
+        sys.exit("The sidebar needs tmux, which is not installed. "
+                 + ("Run: brew install tmux" if sys.platform == "darwin" else "Install the package called tmux."))
+    if os.environ.get("TMUX"):
+        if focus((tmux("display", "-p", "#{client_tty}") or "").strip()):
+            print("The sidebar is already open on the left.")
+        elif tmux("detach-client", "-E", shlex.quote(os.path.realpath(__file__)) + " open") is None:
+            sys.exit("Could not open the sidebar from here. Detach from tmux first, then run this again.")
+        return
+    here = os.path.dirname(os.path.realpath(__file__))
+    path = os.environ.get("PATH", "/usr/bin:/bin").split(os.pathsep)
+    os.environ["PATH"] = os.pathsep.join(dict.fromkeys([here, *path, os.path.dirname(TMUX)]))     # tmux plugins need to find tmux
+    inner = " ".join(map(shlex.quote, [TMUX, "-u", "-T", "RGB,extkeys", *SERVER]))
+    # Attach to the running tmux, or start it exactly as typing "tmux" would.
+    right = (f"frame=$TMUX; unset TMUX TMUX_PANE; if {inner} list-sessions >/dev/null 2>&1; then {inner} attach; "
+             f"else {inner} new-session; fi; TMUX=$frame {shlex.quote(TMUX)} kill-session")
+    setup = [
+        ["start-server"],
+        ["set", "-s", "default-terminal", "tmux-256color"], ["set", "-s", "extended-keys", "always"],
+        ["set", "-s", "escape-time", "10"], ["set", "-s", "focus-events", "on"], ["set", "-s", "set-clipboard", "on"],
+        ["set", "-s", "terminal-features[90]", "xterm-ghostty:RGB:extkeys"],
+        ["set", "-s", "terminal-overrides[90]", "xterm-ghostty:Cmg@:Clmg@"],     # draw without margins
+        ["set", "-g", "prefix", "None"], ["set", "-g", "status", "off"], ["set", "-g", "mouse", "on"],
+        ["set", "-g", "pane-border-style", "fg=#45475a"], ["set", "-g", "pane-active-border-style", "fg=#45475a"],
+        ["set", "-gw", "allow-passthrough", "all"],        # lets the sidebar ask Ghostty for notifications
+        ["set", "-g", "set-titles", "on"], ["set", "-g", "set-titles-string", TITLE],
+        ["bind", "-n", "C-S-s", TOGGLE], *CLICKS,
+        ["set-hook", "-gw", "window-resized", f"if -F '#{{window_zoomed_flag}}' '' 'resize-pane -t :.0 -x {WIDTH}'"],
+        ["new-session", right],
+        ["split-window", "-hbd", "-l", str(WIDTH), *SIDE_ENV, shlex.quote(os.path.realpath(__file__)) + " list"],
+        ["set", "destroy-unattached", "on"],
+    ]
+    args = [TMUX, "-u", "-L", OUTER, "-f", "/dev/null"]
+    for command in setup:
+        args += command + [";"]
+    sys.exit(subprocess.call(args[:-1]))
+
+
+class Frame:
+    """The wrapping tmux, seen from the sidebar pane inside it."""
+
+    def __init__(self):
+        self.on = bool(os.environ.get("CLAUDE_SIDEBAR_FRAME") and os.environ.get("TMUX"))
+        if self.on:
+            self.server = ["-S", os.environ.pop("TMUX").split(",")[0]]
+            self.session, self.title = self.ask(os.environ.pop("TMUX_PANE"), "#{session_id}"), None
+            self.right = self.ask(f"{self.session}:.1", "#{pane_id}")
+            self.client = self.ask(self.right, "#{pane_tty}")      # your tmux client in this window
+
+    def ask(self, target, what):
+        return (tmux("display", "-p", "-t", target, what, server=self.server) or "").strip()
+
+    def looking(self):
+        """False while you are in another app, so nothing is marked as read behind your back."""
+        return not self.on or "focused" in self.ask(self.right, "#{client_flags}")
+
+    def notify(self, title, body):
+        """A desktop notification sent by Ghostty itself, so clicking it brings this window back."""
+        sys.stdout.write(f"\x1bPtmux;\x1b\x1b]777;notify;{clean(title)};{clean(body, 160)}\x07\x1b\\")
+        sys.stdout.flush()
+
+    def set_title(self, title):
+        if self.on and title != self.title:
+            tmux("set", "-t", self.session, "@sidebar_title", title, server=self.server)
+            self.title = title
+
+    def give_focus_back(self):
+        if self.on:
+            tmux("select-pane", "-t", self.right, server=self.server)
+
+
+# ------------------------------------------------------------- sidebar side
+
+# Text colours. The "on_" ones are dark text on a filled label.
+RGB = {"text": "205;214;244", "sub": "166;173;200", "dim": "140;146;173", "dark": "24;24;37", "blue": "137;180;250",
+       "peach": "250;179;135", "mauve": "203;166;247", "green": "166;227;161", "red": "243;139;168"}
+RGB.update({"on_" + name: RGB["dark"] + ";48;2;" + RGB[name] for name in ("peach", "red", "sub")})
+# Backgrounds. Blue is kept for "you are here", so no status and no button uses it.
+PANEL, BAND, TAB, HERE, SELECTED = "24;24;37", "49;50;68", "69;71;90", RGB["blue"], "239;241;245"
+RGB["on_tab"] = RGB["text"] + ";48;2;" + TAB
+TINT = {"needs": "92;58;46", "work": "43;37;64", "done": "31;58;48", "idle": None}
+GROUPS = [("needs", "Needs you", "peach"), ("work", "Working", "mauve"),
+          ("done", "Finished", "green"), ("idle", "Idle", "dim")]
+FIELDS = ["pane_id", "session_id", "window_id", "session_name", "window_index", "window_name", "pane_current_command", "window_active",
+          "pane_active", "window_zoomed_flag", "@claude_state", "@claude_since", "@claude_pid", "@claude_why", "@claude_task", "@claude_said", "host", "pane_title"]
+
+
+SWITCH, YES, NO = "switch-view", "yes", "no"
+FOCUS_IN, FOCUS_OUT = "\x1b[I", "\x1b[O"
+
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)        # signal 0 only asks whether the process exists
+    except PermissionError:
+        return True
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def runs_claude(command):
+    """macOS names the native Claude after its file, which is just a version number."""
+    return command == "claude" or re.fullmatch(r"\d+\.\d+\.\d+", command)
+
+
+def key_name(key):
+    """tmux writes C-a for what people call Ctrl-a."""
+    return key.replace("C-", "Ctrl-").replace("M-", "Alt-")
+
+
+def resumed(pane):
+    """True once an approved request is running again; no hook fires at approval.
+
+    Reads only the footer, which a narrow pane cuts short ("esc to int…"). Needs
+    positive proof, so if Claude's wording ever changes the row just stays under
+    NEEDS YOU until the tool finishes.
+    """
+    screen = (tmux("capture-pane", "-p", "-t", pane, server=SERVER) or "").lower()
+    footer = " ".join([line for line in screen.splitlines() if line.strip()][-3:])
+    return "esc to int" in footer and "esc to cancel" not in footer
+
+
+def load(mine=""):
+    out = tmux("list-clients", "-F", SEP.join(["C", "#{client_activity}", "#{client_name}", "#{session_name}", "#{prefix}"]), ";",
+               "list-panes", "-a", "-F", SEP.join(["P"] + ["#{%s}" % f for f in FIELDS]), server=SERVER)
+    if out is None:
+        return None
+    rows = [line.split(SEP) for line in out.splitlines()]
+    clients = [(int(r[1] or 0), r[2], r[3], key_name(r[4])) for r in rows if r[0] == "C" and len(r) == 5]
+    client = next((c for c in clients if c[1] == mine), None) or max(clients, default=(0, "", "", ""))
+    sessions = {}
+    for r in rows:
+        if r[0] != "P" or len(r) != len(FIELDS) + 1:
+            continue
+        p = dict(zip(FIELDS, r[1:]))
+        session = sessions.setdefault(p["session_id"], {"name": p["session_name"], "target": p["session_id"], "windows": {},
+                                                          "here": p["session_name"] == client[2]})
+        visible = p["session_name"] == client[2] and p["window_active"] == "1"
+        window = session["windows"].setdefault(p["window_id"], {
+            "name": p["window_name"], "index": p["window_index"], "here": visible, "agents": [], "panes": 0,
+            "target": f'{p["session_id"]}:{p["window_id"]}'})
+        window["panes"] += 1
+        if not runs_claude(p["pane_current_command"]) and not (p["@claude_state"] and alive(p["@claude_pid"])):
+            continue
+        known = p["@claude_state"] if alive(p["@claude_pid"]) else ""
+        if known == "needs" and resumed(p["pane_id"]):
+            known, p["@claude_why"], p["@claude_since"] = "work", "", ""
+        title = re.sub(r"^[^\w]+", "", p["pane_title"])
+        window["agents"].append({
+            "target": p["pane_id"], "state": known or "idle", "why": p["@claude_why"] if known else "",
+            "task": p["@claude_task"], "said": p["@claude_said"],
+            "since": int(p["@claude_since"] or 0) if known else 0,
+            "title": title if title and title != p["host"] else p["window_name"],
+            "session": p["session_name"], "window": p["window_name"], "here": visible and p["pane_active"] == "1",
+            "seen": visible and (p["pane_active"] == "1" or p["window_zoomed_flag"] != "1")})
+    return {"client": client[1], "prefix": client[3], "sessions": list(sessions.values()),
+            "agents": [a for x in sessions.values() for w in x["windows"].values() for a in w["agents"]]}
+
+
+def width(text):
+    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+
+def fit(text, room):
+    if width(text) <= room:
+        return text
+    while text and width(text) > room - 1:
+        text = text[:-1]
+    return text.rstrip() + "…" if room > 0 else ""
+
+
+def place(session, window, room):
+    """Shorten the session name first: the tab name says more about the task."""
+    window = fit(window, max(4, room - 11))
+    return fit(session, room - 3 - width(window)) + " › " + window
+
+
+def wrap(text, room, most):
+    """Break text between words into at most this many lines; the last one is cut short."""
+    lines, words = [], text.split()
+    while words and len(lines) < most - 1:
+        line = words.pop(0)
+        while words and width(line) + 1 + width(words[0]) <= room:
+            line += " " + words.pop(0)
+        lines.append(fit(line, room))
+    return lines + ([fit(" ".join(words), room)] if words else [])
+
+
+def age(since):
+    if not since:
+        return ""
+    s = max(0, int(time.time()) - since)
+    return "now" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h" if s < 86400 else f"{s // 86400}d"
+
+
+def row(*parts, right="", tint="sub", target=None, bg=None, here=False, card=False, fill=True):
+    """One line: parts are (text, colour, bold); target is what a click opens.
+
+    A card starts one column further in, and only its title lines fill when selected.
+    """
+    return {"parts": parts, "right": right, "tint": tint, "target": target, "bg": bg, "here": here, "card": card, "fill": fill}
+
+
+def here_row(name, target, fill=True):
+    """The solid blue line for the tab you are in."""
+    return row((name, "dark", True), right="here", tint="dark", target=target, bg=HERE, here=True, fill=fill)
+
+
+def header(data, view):
+    """The view switch, then how many Claudes are in each state."""
+    tab = lambda name, label: (f" {label} ", "on_tab" if view == name else "sub", view == name)
+    counts = []
+    for state, label, colour in GROUPS[:3]:
+        n = sum(a["state"] == state for a in data["agents"]) if data else 0
+        if n:
+            loud = state == "needs"
+            counts += [(f" Needs {n} " if loud else f"{label} {n}", "on_peach" if loud else colour, True), ("  ", "dim", False)]
+    return [row(tab("map", "Map"), (" ", "sub", False), tab("urgent", "Urgent"), target=SWITCH),
+            row(*(counts or [("Nothing needs you", "sub", False)]))]
+
+
+def claude_rows(a, cols, roomy, where=False):
+    """One Claude as a card: title, status in words and for how long, then what it is about."""
+    state = a["state"]
+    label, colour = next((name, c) for key, name, c in GROUPS if key == state)
+    loud, quiet, when = state == "needs", state == "idle", age(a["since"])
+    line = lambda *parts, **more: row(("▌ ", colour, False), *parts, target=a["target"], here=a["here"], bg=TINT[state], card=True, **more)
+    room = cols - 5
+    if where and a["here"]:
+        yield here_row(" " + place(a["session"], a["window"], cols - 8), a["target"], fill=False)
+    for text in wrap(a["title"], room, 2 if roomy else 1):
+        yield line((text, "sub" if quiet and not a["here"] else "text", not quiet or a["here"]))
+    if where and not a["here"]:
+        yield line((place(a["session"], a["window"], room), "text" if loud else "dim" if quiet else "sub", False), fill=False)
+    note = "" if loud or not a["why"] else fit(", " + a["why"], room - len(label) - len(when) - 1)
+    yield line((f" {label} ", "on_peach", True) if loud else (label, colour, not quiet), (note, colour, False),
+               right=when, tint=colour, fill=False)
+    if loud:
+        about, most = a["why"], 3 if roomy else 1
+    else:
+        about, most = {"work": a["task"], "done": a["said"]}.get(state, ""), {"work": 1, "done": 2}.get(state, 0) if roomy else 0
+    for text in wrap(about, room, most) if most else []:
+        yield line((text, colour if loud else "sub", False), fill=False)
+
+
+def by_place(data, cols, roomy):
+    """Every session and tab, always in the same order, each Claude under its tab."""
+    for session in data["sessions"]:
+        yield row()
+        yield row((fit(session["name"], cols - 2), "blue" if session["here"] else "text", True),
+                  target=session["target"], bg=BAND, here=session["here"])
+        after_card = False
+        for w in session["windows"].values():
+            if after_card and roomy:
+                yield row()
+            after_card = bool(w["agents"])
+            number = f' {w["index"]} '
+            if w["here"]:
+                yield here_row(number + fit(w["name"], cols - 7 - len(number)), w["target"])
+            else:
+                yield row((number, "dim", False), (fit(w["name"], cols - 2 - len(number)), "sub", False), target=w["target"])
+            for n, a in enumerate(w["agents"]):
+                if n:
+                    yield row()
+                yield from claude_rows(a, cols, roomy)
+
+
+def by_urgency(data, cols, roomy):
+    """Claudes sorted by who needs you; the first line says where you are if no card does."""
+    if not any(a["here"] for a in data["agents"]):
+        for x, w in [(x, w) for x in data["sessions"] for w in x["windows"].values() if w["here"]]:
+            yield row()
+            yield here_row(" " + place(x["name"], w["name"], cols - 8), w["target"])
+    for state, label, colour in GROUPS:
+        group = [a for a in data["agents"] if a["state"] == state]
+        if not group:
+            continue
+        # Whoever has waited longest comes first; finished work is newest first.
+        group.sort(key=lambda a: a["since"] if state == "needs" else -a["since"])
+        yield row()
+        yield row((label.upper(), colour, True))
+        for n, a in enumerate(group):
+            if n:
+                yield row()
+            yield from claude_rows(a, cols, roomy, where=True)
+    rest = [x for x in data["sessions"] if not any(w["agents"] for w in x["windows"].values())]
+    if rest:
+        yield row()
+        yield row(("NO CLAUDE", "dim", True))
+    for x in rest:
+        tabs = f'{len(x["windows"])} tab' + ("s" if len(x["windows"]) > 1 else "")
+        yield row((" " + fit(x["name"], cols - 4 - len(tabs)), "sub", False), right=tabs, tint="dim", target=x["target"], here=x["here"])
+
+
+def paint(rows, cols, lines, cursor):
+    """Every line fills the whole width. The first column is blue where you are; the selected row turns white."""
+    out = []
+    for i in range(lines):
+        r = rows[i] if i < len(rows) else row()
+        chosen = cursor and r["target"] == cursor and r["fill"]
+        bg = f"\x1b[0;48;2;{SELECTED if chosen else r['bg'] or PANEL}m"
+        edge = f"\x1b[0;48;2;{PANEL}m" if r["card"] else bg
+        mark = edge + (f"\x1b[38;2;{RGB['blue']}m█" if r["here"] else " ") + (" " if r["card"] else "")
+        ink = lambda c: RGB["dark" if chosen and c in ("text", "sub", "dim", "blue") else c]
+        body = "".join(f"{bg}\x1b[{'1;' if b or chosen else ''}38;2;{ink(c)}m{t}" for t, c, b in r["parts"] if t)
+        gap = max(0, cols - 2 - r["card"] - sum(width(t) for t, _, _ in r["parts"]) - len(r["right"]))
+        bold = "\x1b[1m" if r["bg"] == HERE else ""
+        out.append(f"\x1b[{i + 1};1H{mark}{body}{bg}{' ' * gap}{bold}\x1b[38;2;{ink(r['tint'])}m{r['right']}{bg}\x1b[K")
+    return "\x1b[?2026h" + "".join(out) + "\x1b[0m\x1b[?2026l"
+
+
+def jump(data, pane):
+    if data and pane:
+        target = ["-c", data["client"]] if data["client"] else []
+        tmux("switch-client", "-Z", *target, "-t", pane, server=SERVER)
+
+
+def plural(n, word):
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+class Sidebar:
+    def __init__(self):
+        self.frame = Frame()
+        self.view = "urgent" if os.environ.get("CLAUDE_SIDEBAR_VIEW") == "urgent" else "map"
+        self.data, self.due, self.read = None, 0.0, set()
+        self.rows, self.targets, self.top, self.follow = [], [], 0, False
+        self.cursor, self.at = None, 0          # the selected row, only while the keyboard is here
+        self.asking, self.by_mouse = None, False
+        self.note, self.note_until = "", 0.0
+        self.known, self.told, self.alerts, self.alerted = None, {}, [], 0.0
+
+    # ---- what is on screen
+
+    def refresh(self):
+        self.due = time.monotonic() + 1
+        try:
+            self.data = load(self.frame.client if self.frame.on else "")
+        except (subprocess.TimeoutExpired, OSError, ValueError):
+            return
+        # A finished Claude you have had open for a second counts as read. tmux checks the
+        # state again itself, so this can never overwrite a newer one.
+        seen = {a["target"] for a in (self.data or {"agents": []})["agents"] if a["state"] == "done" and a["seen"]}
+        if seen and not self.frame.looking():
+            seen = set()
+        for pane in seen & self.read:
+            tmux("if", "-F", "-t", pane, "#{==:#{@claude_state},done}", f"set -p -t {pane} @claude_state idle", server=SERVER)
+        self.read = seen
+        if self.data:
+            self.frame.set_title(self.window_title())
+            self.alert()
+
+    def alert(self):
+        """Notify you when a Claude needs you or finishes while you are in another app."""
+        agents = self.data["agents"]
+        now = {a["target"]: (a["state"], a["since"]) for a in agents}
+        for a in agents if self.known is not None else []:
+            pane, state = a["target"], now[a["target"]]
+            fresh = pane in self.known and state not in (self.known[pane], self.told.get(pane))
+            if fresh and a["state"] in ("needs", "done") and a["why"] != "you stopped it":
+                self.told[pane] = state
+                label = "Needs you: " if a["state"] == "needs" else "Finished: "
+                self.alerts.append((label + a["title"], a["why"] if a["state"] == "needs" else a["said"] or a["window"]))
+        self.known = now
+        if self.alerts and (not self.frame.on or self.frame.looking()):
+            self.alerts = []                    # you are here, so the sidebar itself tells you
+        elif self.alerts and time.monotonic() - self.alerted > 1.1:     # Ghostty shows at most one a second
+            self.frame.notify(*self.alerts.pop(0))
+            self.alerted = time.monotonic()
+
+    def window_title(self):
+        """What the Ghostty window is called, so it shows while you are in another app."""
+        for state, one, many in (("needs", "Needs you: ", "{} Claudes need you"), ("done", "Finished: ", "{} Claudes finished")):
+            titles = [a["title"] for a in self.data["agents"] if a["state"] == state]
+            if titles:
+                return clean(one + titles[0] if len(titles) == 1 else many.format(len(titles)))
+        return clean(next((x["name"] for x in self.data["sessions"] if x["here"]), "tmux"))
+
+    def panel(self, cols):
+        line = row(("─" * (cols - 2), "dim", False))
+        keys = lambda *pairs: row(*[part for key, does in pairs for part in ((key, "text", True), (f" {does}  ", "sub", False))])
+        if self.asking:
+            return [row(), row((" " + fit(f'Close {self.asking["name"]}?', cols - 4) + " ", "on_red", True)),
+                    row((fit(self.asking["detail"], cols - 2), self.asking["tint"], False)),
+                    row((" y ", "on_red", True), (" close it", "red", True), target=YES),
+                    row((" n ", "on_sub", True), (" keep it", "text", False), target=NO)]
+        if self.note and time.monotonic() < self.note_until:
+            return [line, row((fit(self.note, cols - 2), "peach", True))]
+        if self.cursor:
+            return [line, keys(("↑↓", "move"), ("Enter", "open"), ("Esc", "back")),
+                    keys(("c", "new Claude"), ("n", "new session")), keys(("r", "rename"), ("x", "close"), ("v", "view"))]
+        if self.frame.on and self.data and self.data["prefix"]:
+            return [line, keys((self.data["prefix"] + " a", "use the keyboard here"))]
+        if self.data and not self.data["client"]:
+            return [line, row(("tmux is not open in any window", "peach", False)), row(("Run: claude-sidebar", "peach", False))]
+        return []
+
+    def draw(self, cols, lines):
+        if self.data is None:
+            self.rows, self.targets = header(None, self.view) + [row(), row(("tmux is not running", "sub", False))], []
+            return
+        build = by_place if self.view == "map" else by_urgency
+        body = list(build(self.data, cols, True))
+        if len(body) > lines - 2 - len(self.panel(cols)):       # too tall: shrink the cards before anything scrolls
+            body = list(build(self.data, cols, False))
+        self.targets = list(dict.fromkeys(r["target"] for r in body if r["target"]))
+        if self.cursor and self.cursor not in self.targets:     # it was closed: stay near the same place
+            self.cursor = self.targets[min(self.at, len(self.targets) - 1)] if self.targets else None
+        if self.cursor:
+            self.at = self.targets.index(self.cursor)
+        panel = self.panel(cols)
+        room = max(2, lines - 2 - len(panel))
+        if self.follow and self.cursor:
+            spots = [i for i, r in enumerate(body) if r["target"] == self.cursor]
+            self.top = min(max(self.top, spots[-1] - room + 2), max(0, spots[0] - 1))
+            self.follow = False
+        self.top = max(0, min(self.top, len(body) - room))
+        shown, below = body[self.top:self.top + room], len(body) - self.top - room
+        if below > 0:
+            shown[-1] = row((f"↓ {below + 1} more, scroll down", "text", True))
+        self.rows = header(self.data, self.view) + shown + [row()] * (room - len(shown)) + panel
+
+    # ---- what you can do
+
+    def start_keyboard(self):
+        if self.cursor or not self.data:
+            return
+        agents = self.data["agents"]
+        oldest = lambda state: sorted((a for a in agents if a["state"] == state), key=lambda a: a["since"])
+        first = oldest("needs") or oldest("done") or [a for a in agents if a["here"]] \
+            or [w for x in self.data["sessions"] for w in x["windows"].values() if w["here"]]
+        self.cursor = first[0]["target"] if first else next(iter(self.targets), None)
+        self.follow, self.by_mouse = True, False
+
+    def leave(self):
+        self.cursor = self.asking = None
+        self.frame.give_focus_back()
+
+    def say(self, text):
+        self.note, self.note_until = text, time.monotonic() + 4
+
+    def go(self, target):
+        jump(self.data, target)
+        self.due = 0
+        self.leave()
+
+    def find(self, target):
+        """The session, tab and Claude a row stands for."""
+        for x in self.data["sessions"]:
+            if x["target"] == target:
+                return x, None, None
+            for w in x["windows"].values():
+                if w["target"] == target:
+                    return x, w, None
+                for a in w["agents"]:
+                    if a["target"] == target:
+                        return x, w, a
+        return None, None, None
+
+    def ask(self, target):
+        session, window, claude = self.find(target)
+        if not session:
+            return
+        windows = [window] if window else list(session["windows"].values())
+        agents = [claude] if claude else [a for w in windows for a in w["agents"]]
+        whole = not window or (len(session["windows"]) == 1 and (not claude or window["panes"] == 1))
+        if whole and len(self.data["sessions"]) == 1:
+            self.say("This is your only session")
+            if self.by_mouse:
+                self.leave()
+            return
+        busy = sum(a["state"] in ("work", "needs") for a in agents)
+        tabs = "" if window else plural(len(windows), "tab") + ", "
+        detail = (("It is" if claude else f"{plural(busy, 'Claude')}") + " still busy" if busy
+                  else "Its conversation stays saved" if claude else tabs + (plural(len(agents), "Claude") if agents else "no Claude"))
+        self.asking = {"target": target, "name": claude["title"] if claude else window["name"] if window else session["name"],
+                       "detail": detail, "tint": "peach" if busy else "sub", "kind": "pane" if claude else "window" if window else "session",
+                       "leave": whole and session["here"]}
+
+    def close(self):
+        what = self.asking
+        self.asking = None
+        # Closing the session you are in would throw you out of tmux, so move to another one first.
+        if what["leave"] and self.data["client"]:
+            if all(tmux("switch-client", "-c", self.data["client"], way, server=SERVER) is None for way in ("-l", "-n")):
+                return self.say("Could not leave this session")
+        if tmux("kill-" + what["kind"], "-t", what["target"], server=SERVER) is None:
+            self.say("Could not close it")
+        self.due = 0
+
+    def prompt(self, *args):
+        """Let tmux ask for a name in your status bar."""
+        self.leave()            # the keyboard has to be there before the question is
+        if self.data["client"]:
+            tmux("command-prompt", "-b", "-t", self.data["client"], *args, server=SERVER)
+        self.due = 0
+
+    def rename(self, target):
+        session, window, _ = self.find(target)
+        if window:
+            self.prompt("-I", window["name"], "-p", "Rename tab:", f"rename-window -t '{window['target']}' -- \"%%%\"")
+        elif session:
+            self.prompt("-I", session["name"], "-p", "Rename session:", f"rename-session -t '{session['target']}' -- \"%%%\"")
+
+    def new_claude(self, target):
+        """Open a tab in the same session and folder, and type "claude" there for you."""
+        session, _, _ = self.find(target)
+        if not session:
+            return
+        pane = (tmux("new-window", "-P", "-F", "#{pane_id}", "-t", session["target"] + ":", "-c", "#{pane_current_path}", server=SERVER) or "").strip()
+        if not pane:
+            return self.say("Could not open a new tab")
+        tmux("send-keys", "-t", pane, "claude", "Enter", server=SERVER)
+        self.go(pane)
+
+    def switch_view(self):
+        self.view, self.top, self.follow = "urgent" if self.view == "map" else "map", 0, True
+
+    def mouse(self, button, line, down):
+        if button in (64, 65):
+            self.top += 3 if button == 65 else -3
+        elif down:
+            target = self.rows[line]["target"] if line < len(self.rows) else None
+            if button == 2 and target in self.targets:
+                self.by_mouse, self.cursor = True, target
+                return self.ask(target)
+            if button == 0 and target == YES and self.asking:
+                self.close()
+            elif button == 0 and target == SWITCH:
+                self.switch_view()
+            elif button == 0 and target in self.targets:
+                return self.go(target)
+            self.leave()
+
+    def key(self, key):
+        """Handle one key; return True to quit."""
+        mouse = re.fullmatch(r"\x1b\[<(\d+);\d+;(\d+)([Mm])", key)
+        if mouse:
+            self.mouse(int(mouse[1]), int(mouse[2]) - 1, mouse[3] == "M")
+        elif key == FOCUS_IN:
+            self.start_keyboard()
+        elif key == FOCUS_OUT:
+            self.cursor = self.asking = None
+        elif self.asking:                       # only a clear "y" closes anything
+            if key in ("y", "Y"):
+                self.close()
+            self.asking = None
+            if self.by_mouse:
+                self.leave()
+        elif key in ("\x1b", "q", "\x03", "a"):       # "a", so the shortcut that brought you here also takes you back
+            if not self.frame.on and key in ("q", "\x03"):
+                return True
+            self.leave()
+        elif not self.targets:
+            return False
+        elif not self.cursor:
+            if key in ("j", "k", "\x1b[A", "\x1b[B", "\t"):
+                self.start_keyboard()
+        elif key in ("j", "\x1b[B", "k", "\x1b[A"):
+            step = 1 if key in ("j", "\x1b[B") else -1
+            self.cursor, self.follow = self.targets[(self.at + step) % len(self.targets)], True
+            self.at = self.targets.index(self.cursor)
+        elif key in ("\t", "\x1b[Z"):
+            heads = [x["target"] for x in self.data["sessions"] if x["target"] in self.targets]
+            if key == "\t":
+                near = [t for t in heads if self.targets.index(t) > self.at] or heads
+            else:
+                near = [t for t in heads if self.targets.index(t) < self.at][::-1] or heads[::-1]
+            if near:
+                self.cursor, self.at, self.follow = near[0], self.targets.index(near[0]), True
+        elif key == "v":
+            self.switch_view()
+        elif key == "c":
+            self.new_claude(self.cursor)
+        elif key == "\r":
+            self.go(self.cursor)
+        elif key == "x":
+            self.ask(self.cursor)
+        elif key == "r":
+            self.rename(self.cursor)
+        elif key == "n":
+            self.prompt("-p", "New session name:", "new-session -c ~ -s \"%%%\"")
+        return False
+
+    def run(self):
+        fd = sys.stdin.fileno()
+        if not os.isatty(fd):
+            sys.exit("claude-sidebar needs a terminal")
+        saved, shown = termios.tcgetattr(fd), None
+        wake_r, wake_w = os.pipe()
+        os.set_blocking(wake_w, False)
+        signal.signal(signal.SIGWINCH, lambda *_: None)
+        signal.set_wakeup_fd(wake_w)
+        for s in (signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, lambda *_: sys.exit(0))
+        write = lambda text: (sys.stdout.write(text), sys.stdout.flush())
+        try:
+            tty.setraw(fd)
+            write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b]2;Claude sidebar\x07" + ("\x1b[?1004h" if self.frame.on else ""))
+            while True:
+                if time.monotonic() >= self.due:
+                    self.refresh()
+                cols, lines = os.get_terminal_size(fd)
+                self.draw(cols, lines)
+                picture = (paint(self.rows, cols, lines, self.cursor), cols, lines)
+                if picture != shown:
+                    write(("" if shown and shown[1:] == picture[1:] else "\x1b[2J") + picture[0])
+                    shown = picture
+                ready, _, _ = select.select([fd, wake_r], [], [], max(0, self.due - time.monotonic()))
+                if wake_r in ready:
+                    os.read(wake_r, 64)
+                if fd not in ready:
+                    continue
+                keys = os.read(fd, 1024).decode(errors="ignore")
+                if not keys:
+                    return
+                # Several keys can arrive in one read, so handle them one at a time.
+                for key in re.findall(r"\x1b\[[0-9;<?]*[@-~]|\x1bO.|\x1b|.", keys, re.S):
+                    if self.key(key):
+                        return
+        finally:
+            write("\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
+            termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["hook"]:
+        try:
+            hook()          # never print, never fail: this must not disturb Claude
+        except Exception:
+            pass
+    elif sys.argv[1:] in ([], ["open"]):
+        open_frame()
+    elif sys.argv[1:] == ["reload"]:
+        reload()
+    elif sys.argv[1:] == ["list"]:
+        Sidebar().run()
+    elif sys.argv[1:2] == ["focus"]:
+        if not focus(sys.argv[2] if len(sys.argv) > 2 else (tmux("display", "-p", "#{client_tty}") or "").strip()):
+            tmux("display-message", "The sidebar is not open here. Run: claude-sidebar")
+    else:
+        print(__doc__)
