@@ -329,14 +329,14 @@ class Frame:
 
 # Text colours, from Catppuccin Mocha. The "on_" ones are dark text on a filled label.
 RGB = {"text": "205;214;244", "sub": "166;173;200", "dim": "127;132;156", "dark": "24;24;37", "blue": "137;180;250",
-       "peach": "250;179;135", "mauve": "203;166;247", "green": "166;227;161", "red": "243;139;168", "line": "69;71;90"}
+       "peach": "250;179;135", "mauve": "203;166;247", "green": "166;227;161", "teal": "148;226;213", "red": "243;139;168", "line": "69;71;90"}
 RGB.update({"on_" + name: RGB["dark"] + ";48;2;" + RGB[name] for name in ("peach", "green", "red", "sub")})
 # Backgrounds. Blue is kept for "you are here", so no status and no button uses it.
 PANEL, TAB, HERE, SELECTED = "24;24;37", "69;71;90", RGB["blue"], "239;241;245"
 RGB["on_tab"] = RGB["text"] + ";48;2;" + TAB
-TINT = {"needs": "92;58;46", "done": "31;58;48", "turn": "27;40;41", "work": "43;37;64", "idle": None}
+TINT = {"needs": "92;58;46", "done": "31;58;48", "turn": "28;45;49", "work": "43;37;64", "idle": None}
 # In order of urgency. "turn" is a finished one that you have looked at; it exists only here, not in @claude_state.
-GROUPS = [("needs", "Needs you", "peach"), ("done", "Finished", "green"), ("turn", "Your turn", "green"),
+GROUPS = [("needs", "Needs you", "peach"), ("done", "Finished", "green"), ("turn", "Your turn", "teal"),
           ("work", "Working", "mauve"), ("idle", "Idle", "dim")]
 WAITING = ["needs", "done", "turn"]         # the order in which the shortcut visits them
 FIELDS = ["pane_id", "session_id", "window_id", "session_name", "window_index", "window_name", "pane_current_command", "window_active",
@@ -492,17 +492,16 @@ def here_row(name, target, status=(), fill=True):
 
 
 def header(data, view):
-    """The view switch, then how many Claudes are in each state."""
+    """The view switch and how many are working, then how many wait for you, in the order of the shortcut."""
     tab = lambda name, label: (f" {label} ", "on_tab" if view == name else "sub", view == name)
-    counts, room = [], WIDTH - 2
-    for state, label, colour in sorted(GROUPS[:4], key=lambda g: g[0] == "turn"):      # your turn only if there is room
-        n = sum(a["state"] == state for a in data["agents"]) if data else 0
-        text = f" Needs {n} " if state == "needs" else f"{label} {n}"
-        if n and width(text) <= room:
-            counts += [(text, "on_peach" if state == "needs" else colour, True), ("  ", "dim", False)]
-            room -= width(text) + 2
-    return [row(tab("map", "Map"), (" ", "sub", False), tab("urgent", "Urgent"), target=SWITCH),
-            row(*(counts or [("Nothing needs you", "sub", False)]))]
+    number = lambda state: sum(a["state"] == state for a in data["agents"]) if data else 0
+    parts = [(f" Needs {number(state)} ", "on_peach", True) if state == "needs" else (f"{label} {number(state)}", colour, True)
+             for state, label, colour in GROUPS if state in WAITING and number(state)]
+    gap = "  " if size(parts) + 2 * len(parts) <= WIDTH else " "
+    counts = [part for p in parts for part in (p, (gap, "dim", False))]
+    busy = [(f"Working {number('work')}", "mauve", True)] if number("work") else []
+    return [row(tab("map", "Map"), (" ", "sub", False), tab("urgent", "Urgent"), right=busy, target=SWITCH),
+            row(*(counts or [("Nobody is waiting for you", "sub", False)]))]
 
 
 def look(a):
@@ -530,10 +529,10 @@ def size(parts):
     return sum(width(p[0]) for p in parts)
 
 
-def card(a, **more):
+def card(a):
     """A line of a Claude, in the colours of its status."""
-    return lambda *parts, **also: row(*parts, target=a["target"], here=a["here"], bg=TINT[a["state"]], edge=look(a)[1],
-                                      glow=a.get("glow"), **{**more, **also})
+    return lambda *parts, **more: row(*parts, **{"target": a["target"], "here": a["here"], "bg": TINT[a["state"]], "edge": look(a)[1],
+                                                 "glow": a.get("glow"), **more})
 
 
 def texts(a, room, level, pad="  "):
@@ -567,10 +566,13 @@ def plain_tabs(session, tabs, cols):
 
 
 def by_place(data, cols, level):
-    """Every session and tab, always in the same order. A Claude shares the line of its tab, and so do tabs without one."""
+    """Every session and tab, always in the same order. A Claude shares the line of its tab, and so do tabs without one.
+
+    There is no room for empty lines. The names of sessions and tabs stand on the dark background instead, so there is
+    a dark line between any two cards.
+    """
     room = cols - 5
     for session in data["sessions"]:
-        # The name stands on the dark background with a thin line behind it: that sets sessions apart without empty lines.
         name = fit(session["name"], cols - 2)
         yield row((name, "blue" if session["here"] else "text", True), (" " + "─" * (cols - 3 - width(name)), "line", False),
                   target=session["target"], here=session["here"])
@@ -588,7 +590,7 @@ def by_place(data, cols, level):
                 space = cols - 4 - len(number) - (6 if w["here"] else 0)
                 right = status(a, space - width(w["name"]), dark=w["here"])
                 name = number + fit(w["name"], space - size(right))
-                yield here_row(" " + name, a["target"], right) if w["here"] else card(a)((name, "sub", False), right=right)
+                yield here_row(" " + name, a["target"], right) if w["here"] else card(a)((name, "sub", False), right=right, bg=None)
                 titles, about = texts(a, room, level)
                 yield from titles * (a["title"] != w["name"]) + about
                 continue
@@ -625,7 +627,7 @@ def by_urgency(data, cols, level):
             if a["here"]:
                 yield here_row(" " + place(a["session"], a["window"], cols - 8), a["target"], fill=False)
             else:
-                titles.append(card(a, fill=False)((" " + place(a["session"], a["window"], room - 4), "text" if state == "needs" else "sub", False), right=when))
+                titles.append(card(a)((" " + place(a["session"], a["window"], room - 4), "text" if state == "needs" else "sub", False), right=when, fill=False))
             yield from titles + about
     rest = [x for x in data["sessions"] if not any(w["agents"] for w in x["windows"].values())]
     if rest:

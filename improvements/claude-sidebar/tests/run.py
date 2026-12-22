@@ -763,7 +763,7 @@ def alive_(w):
             last, count = time.monotonic(), sparks()
         time.sleep(0.02)
     w.record(count > 8 and 0.6 < last - start < 1.6, f"a card lights up for {last - start:.1f} s when its Claude finishes", f"{count} frames")
-    w.check("and then rests in its own colour", lambda: w.coloured("Finished ", CARD["done"]) and w.coloured("It works", CARD["done"]))
+    w.check("and then rests in its own colour", lambda: w.coloured("Task two", CARD["done"]) and w.coloured("It works", CARD["done"]))
     w.inner("select-window", "-t", "alpha:two")
     until(lambda: w.word("3 two") == "Your turn")
     w.inner("select-window", "-t", "alpha:home")
