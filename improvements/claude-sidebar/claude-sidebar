@@ -4,10 +4,12 @@
   claude-sidebar         open tmux with the sidebar fixed on its left
   claude-sidebar list    show only the list, in any terminal
   claude-sidebar focus   move the keyboard to the sidebar (bound to your tmux prefix, then a)
+  claude-sidebar next    go to the next Claude that waits for you (your tmux prefix, then g)
   claude-sidebar reload  restart the list in open windows, after an update
   claude-sidebar hook    called by Claude Code hooks; reads the event JSON on stdin
 
 In the sidebar: arrows or j/k move, Tab goes to the next session, Enter opens,
+g goes to the next Claude that waits for you, d dismisses one you are done with,
 c starts a new Claude in the same folder, n makes a new session, r renames,
 x closes, v switches the view, Esc goes back. With the mouse: click opens,
 right-click closes. Closing always asks first. Ctrl+Shift+S hides the sidebar.
@@ -17,10 +19,11 @@ you. Click the top line to switch; CLAUDE_SIDEBAR_VIEW=urgent starts with that.
 Solid blue always means "you are here", and nothing else is blue.
 
 Each Claude's state is stored as @claude_* options on its own tmux pane, so it
-disappears with the pane. The sidebar sits in a second, bare tmux wrapped around
+disappears with the pane. @claude_state is only ever needs, work, done or idle,
+which older versions understand too. "Your turn" is done plus @claude_seen. The sidebar sits in a second, bare tmux wrapped around
 yours; closing the window only detaches from your sessions.
 """
-import json, os, re, select, shlex, shutil, signal, subprocess, sys, termios, time, tty, unicodedata
+import json, math, os, re, select, shlex, shutil, signal, subprocess, sys, termios, time, tty, unicodedata
 
 # An app opened from the Mac's Dock does not have Homebrew on its PATH, so look there as well.
 PLACES = [os.path.expanduser("~/.local/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
@@ -60,6 +63,10 @@ def plain(text, limit=160):
 
 
 # ---------------------------------------------------------------- hook side
+
+STOPPED = "you stopped it"      # you were there, so there is nothing new for you to find out
+
+
 
 def processes():
     """A function that gives (parent pid, program) for a pid, read in the way this system offers."""
@@ -101,7 +108,7 @@ def reason(ev):
     tool, given = ev.get("tool_name", ""), ev.get("tool_input") or {}
     if tool == "AskUserQuestion":
         asked = (given.get("questions") or [{}])[0].get("question")
-        return plain(asked) or "asked you a question"
+        return plain(asked, 240) or "asked you a question"
     if tool == "ExitPlanMode":
         return "has a plan to review"
     detail = given.get("description") or given.get("command") or os.path.basename(str(given.get("file_path") or ""))
@@ -134,7 +141,7 @@ def decide(ev, state, who):
     if name == "StopFailure":
         return ("needs", "stopped: " + str(ev.get("error") or "error").replace("_", " "), "main")
     if name == "Interrupt":
-        return ("done", "you stopped it" if ev.get("source") == "user" else "was stopped", "")
+        return ("done", STOPPED if ev.get("source") == "user" else "was stopped", "")
     return None
 
 
@@ -155,14 +162,14 @@ def hook():
     if new is None:
         return
     if new == "clear":
-        values = dict.fromkeys(("state", "why", "who", "since", "pid", "task", "said"))
+        values = dict.fromkeys(("state", "why", "who", "since", "pid", "task", "said", "seen"))
     else:
-        values = {"state": new[0], "why": clean(new[1]), "who": new[2], "since": int(time.time()), "pid": pid}
+        values = {"state": new[0], "why": clean(new[1], 240), "who": new[2], "since": int(time.time()), "pid": pid}
         name, prompt = ev.get("hook_event_name"), str(ev.get("prompt") or "").strip()
         if name == "UserPromptSubmit" and prompt and not prompt.startswith("<"):    # "<" is Claude Code talking to itself
-            values["task"] = plain(prompt)
+            values["task"] = plain(prompt, 240)
         elif name == "Stop":
-            values["said"] = plain(ev.get("last_assistant_message"))
+            values["said"] = plain(ev.get("last_assistant_message"), 240)
         elif name == "SessionStart":
             values.update(task=None, said=None)
     cmd = []
@@ -198,6 +205,45 @@ def focus(tty):
                  "send-keys", "-t", window + ".0", "-l", FOCUS_IN, server=["-L", OUTER])
             return True
     return False
+
+
+def next_waiting(data):
+    """Choose where the shortcut goes, and remember who had a turn. Returns a pane or None.
+
+    A round visits every waiting Claude once, most urgent first. Who was visited is stored by
+    pane and process, not by place in the list, because opening a finished one changes its place.
+    """
+    name = lambda a: f'{a["target"]}:{a["pid"]}'
+    line = sorted((a for a in data["agents"] if a["state"] in WAITING), key=lambda a: (WAITING.index(a["state"]), a["since"]))
+    known = (tmux("show", "-gqv", "@claude_round", server=SERVER) or "").split()
+    visited = [n for n in known if n in map(name, data["agents"])]
+    for start_again in (False, True):
+        visited = [] if start_again else visited
+        for a in line:
+            if name(a) not in visited:
+                visited.append(name(a))
+                if not a["here"]:               # where you already are is no news
+                    tmux("set", "-g", "@claude_round", " ".join(visited), server=SERVER)
+                    return a["target"]
+    return None
+
+
+def nobody(data):
+    """What to say when the shortcut has nowhere to go."""
+    states = [a["state"] for a in data["agents"]]
+    if any(state in WAITING for state in states):
+        return "Only this Claude is waiting for you"
+    busy = states.count("work")
+    return "Nobody is waiting for you" + (f", {busy} still working" if busy else "")
+
+
+def go_next(client):
+    data = load(client)
+    pane = data and next_waiting(data)
+    if pane:
+        jump(data, pane)
+    elif data:
+        tmux("display-message", "-d", "2500", *(["-c", data["client"]] if data["client"] else []), nobody(data), server=SERVER)
 
 
 def reload():
@@ -281,19 +327,24 @@ class Frame:
 
 # ------------------------------------------------------------- sidebar side
 
-# Text colours. The "on_" ones are dark text on a filled label.
-RGB = {"text": "205;214;244", "sub": "166;173;200", "dim": "140;146;173", "dark": "24;24;37", "blue": "137;180;250",
-       "peach": "250;179;135", "mauve": "203;166;247", "green": "166;227;161", "red": "243;139;168"}
-RGB.update({"on_" + name: RGB["dark"] + ";48;2;" + RGB[name] for name in ("peach", "red", "sub")})
+# Text colours, from Catppuccin Mocha. The "on_" ones are dark text on a filled label.
+RGB = {"text": "205;214;244", "sub": "166;173;200", "dim": "127;132;156", "dark": "24;24;37", "blue": "137;180;250",
+       "peach": "250;179;135", "mauve": "203;166;247", "green": "166;227;161", "red": "243;139;168", "line": "69;71;90"}
+RGB.update({"on_" + name: RGB["dark"] + ";48;2;" + RGB[name] for name in ("peach", "green", "red", "sub")})
 # Backgrounds. Blue is kept for "you are here", so no status and no button uses it.
-PANEL, BAND, TAB, HERE, SELECTED = "24;24;37", "49;50;68", "69;71;90", RGB["blue"], "239;241;245"
+PANEL, TAB, HERE, SELECTED = "24;24;37", "69;71;90", RGB["blue"], "239;241;245"
 RGB["on_tab"] = RGB["text"] + ";48;2;" + TAB
-TINT = {"needs": "92;58;46", "work": "43;37;64", "done": "31;58;48", "idle": None}
-GROUPS = [("needs", "Needs you", "peach"), ("work", "Working", "mauve"),
-          ("done", "Finished", "green"), ("idle", "Idle", "dim")]
+TINT = {"needs": "92;58;46", "done": "31;58;48", "turn": "27;40;41", "work": "43;37;64", "idle": None}
+# In order of urgency. "turn" is a finished one that you have looked at; it exists only here, not in @claude_state.
+GROUPS = [("needs", "Needs you", "peach"), ("done", "Finished", "green"), ("turn", "Your turn", "green"),
+          ("work", "Working", "mauve"), ("idle", "Idle", "dim")]
+WAITING = ["needs", "done", "turn"]         # the order in which the shortcut visits them
 FIELDS = ["pane_id", "session_id", "window_id", "session_name", "window_index", "window_name", "pane_current_command", "window_active",
-          "pane_active", "window_zoomed_flag", "@claude_state", "@claude_since", "@claude_pid", "@claude_why", "@claude_task", "@claude_said", "host", "pane_title"]
+          "pane_active", "window_zoomed_flag", "@claude_state", "@claude_since", "@claude_seen", "@claude_pid", "@claude_why", "@claude_task",
+          "@claude_said", "host", "pane_title"]
 
+SPIN, SPINNER = "\ue000", "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"        # the first marks the place; ten frames a second go there
+GLOW, SPARKS = 1.2, "·✧✦✧·"                       # seconds that a card lights up when its Claude finishes
 
 SWITCH, YES, NO = "switch-view", "yes", "no"
 FOCUS_IN, FOCUS_OUT = "\x1b[I", "\x1b[O"
@@ -331,6 +382,19 @@ def resumed(pane):
     return "esc to int" in footer and "esc to cancel" not in footer
 
 
+def short_paths(text):
+    """Only the last part of each path: in a narrow list the folders before it push out what matters."""
+    return re.sub(r"(?<![\w:/.])(?:~|\.{1,2})?(?:/[\w.@+-]+)+/([\w.@+-]+)/?", r"\1", text)
+
+
+def title_of(p):
+    """What a Claude is about: its title, or your last request while the title says nothing."""
+    title, plainly = re.sub(r"^[^\w]+", "", p["pane_title"]), lambda name: re.sub(r"\W|_", "", name).lower()
+    if title and title != p["host"] and plainly(title) not in ("claude", "claudecode", plainly(p["window_name"])):
+        return title
+    return short_paths(p["@claude_task"]) or (p["window_name"] if title == p["host"] else title or p["window_name"])
+
+
 def load(mine=""):
     out = tmux("list-clients", "-F", SEP.join(["C", "#{client_activity}", "#{client_name}", "#{session_name}", "#{prefix}"]), ";",
                "list-panes", "-a", "-F", SEP.join(["P"] + ["#{%s}" % f for f in FIELDS]), server=SERVER)
@@ -356,12 +420,13 @@ def load(mine=""):
         known = p["@claude_state"] if alive(p["@claude_pid"]) else ""
         if known == "needs" and resumed(p["pane_id"]):
             known, p["@claude_why"], p["@claude_since"] = "work", "", ""
-        title = re.sub(r"^[^\w]+", "", p["pane_title"])
+        if known == "done" and (p["@claude_seen"] == p["@claude_since"] or p["@claude_why"] == STOPPED):
+            known = "turn"          # "seen" names one finish, so it can never hide a newer one
         window["agents"].append({
-            "target": p["pane_id"], "state": known or "idle", "why": p["@claude_why"] if known else "",
-            "task": p["@claude_task"], "said": p["@claude_said"],
+            "target": p["pane_id"], "pid": p["@claude_pid"], "state": known if known in TINT else "idle", "why": p["@claude_why"] if known else "",
+            "task": short_paths(p["@claude_task"]), "said": short_paths(p["@claude_said"]),
             "since": int(p["@claude_since"] or 0) if known else 0,
-            "title": title if title and title != p["host"] else p["window_name"],
+            "title": title_of(p),
             "session": p["session_name"], "window": p["window_name"], "here": visible and p["pane_active"] == "1",
             "seen": visible and (p["pane_active"] == "1" or p["window_zoomed_flag"] != "1")})
     return {"client": client[1], "prefix": client[3], "sessions": list(sessions.values()),
@@ -388,13 +453,17 @@ def place(session, window, room):
 
 def wrap(text, room, most):
     """Break text between words into at most this many lines; the last one is cut short."""
-    lines, words = [], text.split()
+    lines, words = [], [part for word in text.split() for part in re.findall(f".{{1,{room}}}", word)]
     while words and len(lines) < most - 1:
         line = words.pop(0)
         while words and width(line) + 1 + width(words[0]) <= room:
             line += " " + words.pop(0)
-        lines.append(fit(line, room))
-    return lines + ([fit(" ".join(words), room)] if words else [])
+        lines.append(line)
+    last = " ".join(words)
+    while words and width(last) > room:         # cut between words, not inside one
+        words.pop()
+        last = " ".join(words).rstrip(",.:;") + "…"
+    return lines + [last] * bool(last)
 
 
 def age(since):
@@ -404,120 +473,223 @@ def age(since):
     return "now" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h" if s < 86400 else f"{s // 86400}d"
 
 
-def row(*parts, right="", tint="sub", target=None, bg=None, here=False, card=False, fill=True):
-    """One line: parts are (text, colour, bold); target is what a click opens.
+def row(*parts, right=(), target=None, bg=None, edge=None, here=False, fill=True, glow=None, spots=()):
+    """One line. Parts are (text, colour, bold), and may end with a background of their own.
 
-    A card starts one column further in, and only its title lines fill when selected.
+    target is what a click opens; a line with several has spots instead: (first column, target) each.
+    edge is the colour of the bar in front of a Claude. Only lines that fill turn white when selected.
     """
-    return {"parts": parts, "right": right, "tint": tint, "target": target, "bg": bg, "here": here, "card": card, "fill": fill}
+    return {"parts": parts, "right": right, "target": target, "bg": bg, "edge": edge, "here": here, "fill": fill, "glow": glow, "spots": spots}
 
 
-def here_row(name, target, fill=True):
+def targets(r):
+    return [target for _, target in r["spots"]] or [r["target"]] * bool(r["target"])
+
+
+def here_row(name, target, status=(), fill=True):
     """The solid blue line for the tab you are in."""
-    return row((name, "dark", True), right="here", tint="dark", target=target, bg=HERE, here=True, fill=fill)
+    return row((name, "dark", True), right=(*status, ("  here", "dark", True)), target=target, bg=HERE, here=True, fill=fill)
 
 
 def header(data, view):
     """The view switch, then how many Claudes are in each state."""
     tab = lambda name, label: (f" {label} ", "on_tab" if view == name else "sub", view == name)
-    counts = []
-    for state, label, colour in GROUPS[:3]:
+    counts, room = [], WIDTH - 2
+    for state, label, colour in sorted(GROUPS[:4], key=lambda g: g[0] == "turn"):      # your turn only if there is room
         n = sum(a["state"] == state for a in data["agents"]) if data else 0
-        if n:
-            loud = state == "needs"
-            counts += [(f" Needs {n} " if loud else f"{label} {n}", "on_peach" if loud else colour, True), ("  ", "dim", False)]
+        text = f" Needs {n} " if state == "needs" else f"{label} {n}"
+        if n and width(text) <= room:
+            counts += [(text, "on_peach" if state == "needs" else colour, True), ("  ", "dim", False)]
+            room -= width(text) + 2
     return [row(tab("map", "Map"), (" ", "sub", False), tab("urgent", "Urgent"), target=SWITCH),
             row(*(counts or [("Nothing needs you", "sub", False)]))]
 
 
-def claude_rows(a, cols, roomy, where=False):
-    """One Claude as a card: title, status in words and for how long, then what it is about."""
-    state = a["state"]
-    label, colour = next((name, c) for key, name, c in GROUPS if key == state)
-    loud, quiet, when = state == "needs", state == "idle", age(a["since"])
-    line = lambda *parts, **more: row(("▌ ", colour, False), *parts, target=a["target"], here=a["here"], bg=TINT[state], card=True, **more)
-    room = cols - 5
-    if where and a["here"]:
-        yield here_row(" " + place(a["session"], a["window"], cols - 8), a["target"], fill=False)
-    for text in wrap(a["title"], room, 2 if roomy else 1):
-        yield line((text, "sub" if quiet and not a["here"] else "text", not quiet or a["here"]))
-    if where and not a["here"]:
-        yield line((place(a["session"], a["window"], room), "text" if loud else "dim" if quiet else "sub", False), fill=False)
-    note = "" if loud or not a["why"] else fit(", " + a["why"], room - len(label) - len(when) - 1)
-    yield line((f" {label} ", "on_peach", True) if loud else (label, colour, not quiet), (note, colour, False),
-               right=when, tint=colour, fill=False)
-    if loud:
-        about, most = a["why"], 3 if roomy else 1
+def look(a):
+    """The word for a state, its colour, and whether it is a filled label."""
+    label, colour = next((name, c) for key, name, c in GROUPS if key == a["state"])
+    return label, colour, a["state"] in ("needs", "done")
+
+
+def status(a, room, when=True, dark=False):
+    """The status in words, and for how long if that fits."""
+    label, colour, filled = look(a)
+    ink = "dark" if dark else colour
+    if filled:
+        spark = SPARKS[min(len(SPARKS) - 1, int(a["glow"] * len(SPARKS)))] + " " if a.get("glow") is not None else ""
+        parts = [(f" {spark}{label} ", "on_" + colour, True)]
     else:
-        about, most = {"work": a["task"], "done": a["said"]}.get(state, ""), {"work": 1, "done": 2}.get(state, 0) if roomy else 0
-    for text in wrap(about, room, most) if most else []:
-        yield line((text, colour if loud else "sub", False), fill=False)
+        parts = [(SPIN + " ", ink, True)] * (a["state"] == "work") + [(label, ink, a["state"] != "idle")]
+    since = f" {age(a['since']):>3}"
+    if when and a["since"] and sum(width(p[0]) for p in parts) + len(since) <= room:
+        parts.append((since, "dark" if dark else "sub", False))
+    return parts
 
 
-def by_place(data, cols, roomy):
-    """Every session and tab, always in the same order, each Claude under its tab."""
-    for session in data["sessions"]:
-        yield row()
-        yield row((fit(session["name"], cols - 2), "blue" if session["here"] else "text", True),
-                  target=session["target"], bg=BAND, here=session["here"])
-        after_card = False
-        for w in session["windows"].values():
-            if after_card and roomy:
-                yield row()
-            after_card = bool(w["agents"])
-            number = f' {w["index"]} '
+def size(parts):
+    return sum(width(p[0]) for p in parts)
+
+
+def card(a, **more):
+    """A line of a Claude, in the colours of its status."""
+    return lambda *parts, **also: row(*parts, target=a["target"], here=a["here"], bg=TINT[a["state"]], edge=look(a)[1],
+                                      glow=a.get("glow"), **{**more, **also})
+
+
+def texts(a, room, level, pad="  "):
+    """What a Claude is about, then what it asks or answered. Shorter at each level."""
+    line, idle = card(a), a["state"] == "idle"
+    titles = [line((pad + text, "sub" if idle else "text", not idle)) for text in wrap(a["title"], room, 2 if level < 2 else 1)]
+    about, most = {"needs": (a["why"], (4, 2, 1)[level]), "done": (a["said"], (2, 0, 0)[level])}.get(a["state"], ("", 0))
+    ink = "peach" if a["state"] == "needs" else "sub"
+    return titles, [line((pad + text, ink, False), fill=False) for text in (wrap(about, room, most) if most else [])]
+
+
+def plain_tabs(session, tabs, cols):
+    """Tabs without a Claude, next to each other. The one you are in is blue and takes the space that is left."""
+    lines, used = [[]], 0
+    for w in tabs:
+        name = f' {w["index"]} {fit(w["name"], cols - 12)} '
+        need = width(name) + (6 if w["here"] else 0)
+        if lines[-1] and used + need > cols - 1:
+            lines, used = lines + [[]], 0
+        lines[-1].append((name, w))
+        used += need
+    for line in lines:
+        spare, at, parts, spots = cols - 1 - sum(width(name) for name, _ in line), 1, [], []
+        for name, w in line:
+            spots.append((at, w["target"]))
             if w["here"]:
-                yield here_row(number + fit(w["name"], cols - 7 - len(number)), w["target"])
+                name = name[:-1] + " " * (spare - 4) + "here "
+            parts.append((name, "dark" if w["here"] else "sub", w["here"], HERE if w["here"] else None))
+            at += width(name)
+        yield row(*parts, spots=spots, here=line[0][1]["here"])
+
+
+def by_place(data, cols, level):
+    """Every session and tab, always in the same order. A Claude shares the line of its tab, and so do tabs without one."""
+    room = cols - 5
+    for session in data["sessions"]:
+        # The name stands on the dark background with a thin line behind it: that sets sessions apart without empty lines.
+        name = fit(session["name"], cols - 2)
+        yield row((name, "blue" if session["here"] else "text", True), (" " + "─" * (cols - 3 - width(name)), "line", False),
+                  target=session["target"], here=session["here"])
+        plain = []
+        for w in session["windows"].values():
+            if not w["agents"]:
+                plain.append(w)
+                continue
+            if plain:
+                yield from plain_tabs(session, plain, cols)
+                plain = []
+            number = f'{w["index"]} '
+            if len(w["agents"]) == 1:
+                a = w["agents"][0]
+                space = cols - 4 - len(number) - (6 if w["here"] else 0)
+                right = status(a, space - width(w["name"]), dark=w["here"])
+                name = number + fit(w["name"], space - size(right))
+                yield here_row(" " + name, a["target"], right) if w["here"] else card(a)((name, "sub", False), right=right)
+                titles, about = texts(a, room, level)
+                yield from titles * (a["title"] != w["name"]) + about
+                continue
+            if w["here"]:
+                yield here_row(" " + number + fit(w["name"], cols - 9 - len(number)), w["target"])
             else:
-                yield row((number, "dim", False), (fit(w["name"], cols - 2 - len(number)), "sub", False), target=w["target"])
-            for n, a in enumerate(w["agents"]):
-                if n:
-                    yield row()
-                yield from claude_rows(a, cols, roomy)
+                yield row((" " + number, "dim", False), (fit(w["name"], cols - 3 - len(number)), "sub", False), target=w["target"])
+            for a in w["agents"]:               # several in one tab: each says its status behind its title
+                titles, about = texts(a, room, level)
+                right = status(a, room)
+                if size(titles[-1]["parts"]) + 1 + size(right) > cols - 3:
+                    titles.append(card(a)(fill=False))
+                titles[-1]["right"] = right
+                yield from titles + about
+        if plain:
+            yield from plain_tabs(session, plain, cols)
 
 
-def by_urgency(data, cols, roomy):
-    """Claudes sorted by who needs you; the first line says where you are if no card does."""
+def by_urgency(data, cols, level):
+    """Claudes in the order in which the shortcut visits them; the first line says where you are if no card does."""
     if not any(a["here"] for a in data["agents"]):
         for x, w in [(x, w) for x in data["sessions"] for w in x["windows"].values() if w["here"]]:
-            yield row()
             yield here_row(" " + place(x["name"], w["name"], cols - 8), w["target"])
+    room = cols - 4
     for state, label, colour in GROUPS:
-        group = [a for a in data["agents"] if a["state"] == state]
+        group = sorted((a for a in data["agents"] if a["state"] == state), key=lambda a: a["since"] * (1 if state in WAITING else -1))
         if not group:
             continue
-        # Whoever has waited longest comes first; finished work is newest first.
-        group.sort(key=lambda a: a["since"] if state == "needs" else -a["since"])
         yield row()
-        yield row((label.upper(), colour, True))
-        for n, a in enumerate(group):
-            if n:
-                yield row()
-            yield from claude_rows(a, cols, roomy, where=True)
+        yield row(*[(SPIN + " ", colour, True)] * (state == "work"), (label.upper(), colour, True))
+        for a in group:
+            titles, about = texts(a, room, level, " ")
+            when = [(age(a["since"]), "sub", False)]
+            if a["here"]:
+                yield here_row(" " + place(a["session"], a["window"], cols - 8), a["target"], fill=False)
+            else:
+                titles.append(card(a, fill=False)((" " + place(a["session"], a["window"], room - 4), "text" if state == "needs" else "sub", False), right=when))
+            yield from titles + about
     rest = [x for x in data["sessions"] if not any(w["agents"] for w in x["windows"].values())]
     if rest:
         yield row()
         yield row(("NO CLAUDE", "dim", True))
     for x in rest:
-        tabs = f'{len(x["windows"])} tab' + ("s" if len(x["windows"]) > 1 else "")
-        yield row((" " + fit(x["name"], cols - 4 - len(tabs)), "sub", False), right=tabs, tint="dim", target=x["target"], here=x["here"])
+        tabs = plural(len(x["windows"]), "tab")
+        yield row((" " + fit(x["name"], cols - 4 - len(tabs)), "sub", False), right=[(tabs, "dim", False)], target=x["target"], here=x["here"])
 
 
-def paint(rows, cols, lines, cursor):
-    """Every line fills the whole width. The first column is blue where you are; the selected row turns white."""
-    out = []
-    for i in range(lines):
-        r = rows[i] if i < len(rows) else row()
-        chosen = cursor and r["target"] == cursor and r["fill"]
-        bg = f"\x1b[0;48;2;{SELECTED if chosen else r['bg'] or PANEL}m"
-        edge = f"\x1b[0;48;2;{PANEL}m" if r["card"] else bg
-        mark = edge + (f"\x1b[38;2;{RGB['blue']}m█" if r["here"] else " ") + (" " if r["card"] else "")
-        ink = lambda c: RGB["dark" if chosen and c in ("text", "sub", "dim", "blue") else c]
-        body = "".join(f"{bg}\x1b[{'1;' if b or chosen else ''}38;2;{ink(c)}m{t}" for t, c, b in r["parts"] if t)
-        gap = max(0, cols - 2 - r["card"] - sum(width(t) for t, _, _ in r["parts"]) - len(r["right"]))
-        bold = "\x1b[1m" if r["bg"] == HERE else ""
-        out.append(f"\x1b[{i + 1};1H{mark}{body}{bg}{' ' * gap}{bold}\x1b[38;2;{ink(r['tint'])}m{r['right']}{bg}\x1b[K")
-    return "\x1b[?2026h" + "".join(out) + "\x1b[0m\x1b[?2026l"
+def details(a, cols):
+    """Everything there is to know about the selected Claude, for below the list."""
+    label, colour, _ = look(a)
+    when, room = age(a["since"]), cols - 2
+    lines = [row(("─" * room, "dim", False))] + [row((text, "text", True)) for text in wrap(a["title"], room, 2)]
+    more = (", " + when if when else "") + (", " + a["why"] if a["why"] and a["state"] != "needs" else "")
+    lines.append(row((fit(label + more, room), colour, True)))
+    for head, text, most in (("You asked", a["task"], 3), ("It needs", a["why"] if a["state"] == "needs" else "", 5),
+                             ("It said", a["said"] if a["state"] not in ("needs", "work") and a["why"] != STOPPED else "", 6)):
+        if text and text != a["title"]:
+            lines += [row((head, "dim", True))] + [row((line, "sub", False)) for line in wrap(text, room, most)]
+    return lines
+
+
+def mix(one, two, part):
+    return ";".join(str(round(int(x) + (int(y) - int(x)) * part)) for x, y in zip(one.split(";"), two.split(";")))
+
+
+def shine(spans, colour, done, cols):
+    """The flourish: a soft light that runs over a card once and fades away."""
+    centre, fade, at, out = done * (cols + 16) - 8, 0.4 * (1 - done) ** 2, 0, []
+    for text, ink, bold, bg in spans:
+        for c in text:
+            light = min(0.75, fade + 0.6 * math.exp(-((at - centre) / 5) ** 2) * (1 - done))
+            out.append((c, ink, bold, bg if ";48;" in ink else mix(bg, colour, light)))
+            at += width(c)
+    return out
+
+
+def paint(r, cols, cursor):
+    """One line as text for the terminal. The first column is blue where you are; what is selected turns white."""
+    ground, spots = r["bg"] or PANEL, dict(r["spots"])
+    spans, at = [("█" if r["here"] else " ", RGB["blue"], False, PANEL)], 1
+    chosen = bool(cursor) and r["target"] == cursor and r["fill"]
+    if r["edge"]:
+        spans.append(("▌", RGB[r["edge"]], False, SELECTED if chosen else ground))
+        at += 1
+    tail = size(r["right"])
+    gap = [(" " * max(0, cols - at - size(r["parts"]) - tail - 1), "text", False)] if r["right"] else []
+    for text, ink, bold, *own in (*r["parts"], *gap, *r["right"]):
+        picked = chosen or (at in spots and spots[at] == cursor)
+        faded = picked and ";48;" not in RGB[ink]
+        spans.append((text, RGB["dark" if faded else ink], bold or picked, SELECTED if picked else own[0] if own and own[0] else ground))
+        at += width(text)
+    spans.append((" " * max(0, cols - at), RGB["text"], False, SELECTED if chosen else ground))
+    if r["glow"] is not None and r["edge"] and not chosen:
+        spans = spans[:1] + shine(spans[1:], RGB[r["edge"]], r["glow"], cols)
+    out, last = [], None
+    for text, ink, bold, bg in spans:
+        if text:
+            style = f"\x1b[0;{'1;' if bold else ''}48;2;{bg};38;2;{ink}m"
+            out.append((style if style != last else "") + text)
+            last = style
+    return "".join(out)
 
 
 def jump(data, pane):
@@ -540,6 +712,7 @@ class Sidebar:
         self.asking, self.by_mouse = None, False
         self.note, self.note_until = "", 0.0
         self.known, self.told, self.alerts, self.alerted = None, {}, [], 0.0
+        self.glowing = {}                       # panes whose card lights up, and since when
 
     # ---- what is on screen
 
@@ -549,27 +722,33 @@ class Sidebar:
             self.data = load(self.frame.client if self.frame.on else "")
         except (subprocess.TimeoutExpired, OSError, ValueError):
             return
-        # A finished Claude you have had open for a second counts as read. tmux checks the
-        # state again itself, so this can never overwrite a newer one.
-        seen = {a["target"] for a in (self.data or {"agents": []})["agents"] if a["state"] == "done" and a["seen"]}
+        # A finished Claude you have had open for a second counts as looked at. That is stored next to
+        # its state together with the time it finished, so it can never hide a newer answer.
+        agents = self.data["agents"] if self.data else []
+        seen = {(a["target"], a["since"]) for a in agents if a["state"] == "done" and a["seen"]}
         if seen and not self.frame.looking():
             seen = set()
-        for pane in seen & self.read:
-            tmux("if", "-F", "-t", pane, "#{==:#{@claude_state},done}", f"set -p -t {pane} @claude_state idle", server=SERVER)
+        if self.data:
+            self.alert()
+        for a in agents:
+            if (a["target"], a["since"]) in seen & self.read:
+                tmux("set", "-p", "-t", a["target"], "@claude_seen", str(a["since"]), server=SERVER)
+                a["state"] = "turn"
         self.read = seen
         if self.data:
             self.frame.set_title(self.window_title())
-            self.alert()
 
     def alert(self):
-        """Notify you when a Claude needs you or finishes while you are in another app."""
+        """Light up the card of a Claude that finishes, and notify you while you are in another app."""
         agents = self.data["agents"]
         now = {a["target"]: (a["state"], a["since"]) for a in agents}
         for a in agents if self.known is not None else []:
             pane, state = a["target"], now[a["target"]]
             fresh = pane in self.known and state not in (self.known[pane], self.told.get(pane))
-            if fresh and a["state"] in ("needs", "done") and a["why"] != "you stopped it":
+            if fresh and a["state"] in ("needs", "done"):
                 self.told[pane] = state
+                if a["state"] == "done":
+                    self.glowing[pane] = time.monotonic()
                 label = "Needs you: " if a["state"] == "needs" else "Finished: "
                 self.alerts.append((label + a["title"], a["why"] if a["state"] == "needs" else a["said"] or a["window"]))
         self.known = now
@@ -598,10 +777,10 @@ class Sidebar:
         if self.note and time.monotonic() < self.note_until:
             return [line, row((fit(self.note, cols - 2), "peach", True))]
         if self.cursor:
-            return [line, keys(("↑↓", "move"), ("Enter", "open"), ("Esc", "back")),
+            return [line, keys(("↑↓", "move"), ("Enter", "open"), ("Esc", "back")), keys(("g", "next waiting"), ("d", "dismiss")),
                     keys(("c", "new Claude"), ("n", "new session")), keys(("r", "rename"), ("x", "close"), ("v", "view"))]
         if self.frame.on and self.data and self.data["prefix"]:
-            return [line, keys((self.data["prefix"] + " a", "use the keyboard here"))]
+            return [line, keys((self.data["prefix"] + " g", "go to who waits")), keys((self.data["prefix"] + " a", "use the keyboard here"))]
         if self.data and not self.data["client"]:
             return [line, row(("tmux is not open in any window", "peach", False)), row(("Run: claude-sidebar", "peach", False))]
         return []
@@ -610,19 +789,28 @@ class Sidebar:
         if self.data is None:
             self.rows, self.targets = header(None, self.view) + [row(), row(("tmux is not running", "sub", False))], []
             return
-        build = by_place if self.view == "map" else by_urgency
-        body = list(build(self.data, cols, True))
-        if len(body) > lines - 2 - len(self.panel(cols)):       # too tall: shrink the cards before anything scrolls
-            body = list(build(self.data, cols, False))
-        self.targets = list(dict.fromkeys(r["target"] for r in body if r["target"]))
+        now = time.monotonic()
+        self.glowing = {pane: start for pane, start in self.glowing.items() if now - start < GLOW}
+        for a in self.data["agents"]:
+            a["glow"] = (now - self.glowing[a["target"]]) / GLOW if a["target"] in self.glowing else None
+        build, panel = by_place if self.view == "map" else by_urgency, self.panel(cols)
+        space = lines - 2 - len(panel)
+        for level in range(3):                                  # too tall: shorten the cards before anything scrolls
+            body = list(build(self.data, cols, level))
+            if len(body) <= space:
+                break
+        self.targets = list(dict.fromkeys(target for r in body for target in targets(r)))
         if self.cursor and self.cursor not in self.targets:     # it was closed: stay near the same place
             self.cursor = self.targets[min(self.at, len(self.targets) - 1)] if self.targets else None
         if self.cursor:
             self.at = self.targets.index(self.cursor)
-        panel = self.panel(cols)
+            claude = self.find(self.cursor)[2]
+            more = details(claude, cols) if claude and not self.asking else []
+            room = max(space - len(body), min(len(more), lines // 4))
+            panel = more[:room] * (room > 2) + panel
         room = max(2, lines - 2 - len(panel))
         if self.follow and self.cursor:
-            spots = [i for i, r in enumerate(body) if r["target"] == self.cursor]
+            spots = [i for i, r in enumerate(body) if self.cursor in targets(r)]
             self.top = min(max(self.top, spots[-1] - room + 2), max(0, spots[0] - 1))
             self.follow = False
         self.top = max(0, min(self.top, len(body) - room))
@@ -631,6 +819,11 @@ class Sidebar:
             shown[-1] = row((f"↓ {below + 1} more, scroll down", "text", True))
         self.rows = header(self.data, self.view) + shown + [row()] * (room - len(shown)) + panel
 
+    def picture(self, cols, lines):
+        """Every line of the screen as text, with a mark where a spinner turns."""
+        self.draw(cols, lines)
+        return [paint(self.rows[i] if i < len(self.rows) else row(), cols, self.cursor) for i in range(lines)]
+
     # ---- what you can do
 
     def start_keyboard(self):
@@ -638,8 +831,9 @@ class Sidebar:
             return
         agents = self.data["agents"]
         oldest = lambda state: sorted((a for a in agents if a["state"] == state), key=lambda a: a["since"])
+        here = [w for x in self.data["sessions"] for w in x["windows"].values() if w["here"]]
         first = oldest("needs") or oldest("done") or [a for a in agents if a["here"]] \
-            or [w for x in self.data["sessions"] for w in x["windows"].values() if w["here"]]
+            or [w["agents"][0] if len(w["agents"]) == 1 else w for w in here]
         self.cursor = first[0]["target"] if first else next(iter(self.targets), None)
         self.follow, self.by_mouse = True, False
 
@@ -654,6 +848,25 @@ class Sidebar:
         jump(self.data, target)
         self.due = 0
         self.leave()
+
+    def next(self):
+        self.refresh()              # what is on screen can be a second old
+        pane = self.data and next_waiting(self.data)
+        if pane:
+            self.go(pane)
+        elif self.data:
+            self.say(nobody(self.data))
+
+    def dismiss(self, target):
+        """You are done with this one: it becomes Idle until you ask it something new."""
+        claude = self.find(target)[2]
+        if not claude:
+            return self.say("Select a Claude to dismiss")
+        if claude["state"] not in ("done", "turn") and not claude["why"].startswith("stopped: "):
+            return self.say({"work": "It is still working", "needs": "It still needs an answer"}.get(claude["state"], "It is already idle"))
+        # tmux compares the time itself, so an answer that arrives right now is not dismissed with it
+        tmux("if", "-F", "-t", target, f"#{{==:#{{@claude_since}},{claude['since']}}}", f"set -p -t {target} @claude_state idle", server=SERVER)
+        self.due = 0
 
     def find(self, target):
         """The session, tab and Claude a row stands for."""
@@ -727,11 +940,12 @@ class Sidebar:
     def switch_view(self):
         self.view, self.top, self.follow = "urgent" if self.view == "map" else "map", 0, True
 
-    def mouse(self, button, line, down):
+    def mouse(self, button, column, line, down):
         if button in (64, 65):
             self.top += 3 if button == 65 else -3
         elif down:
-            target = self.rows[line]["target"] if line < len(self.rows) else None
+            hit = self.rows[line] if line < len(self.rows) else row()
+            target = next((t for at, t in reversed(hit["spots"]) if at <= max(column, 1)), hit["target"])
             if button == 2 and target in self.targets:
                 self.by_mouse, self.cursor = True, target
                 return self.ask(target)
@@ -745,9 +959,9 @@ class Sidebar:
 
     def key(self, key):
         """Handle one key; return True to quit."""
-        mouse = re.fullmatch(r"\x1b\[<(\d+);\d+;(\d+)([Mm])", key)
+        mouse = re.fullmatch(r"\x1b\[<(\d+);(\d+);(\d+)([Mm])", key)
         if mouse:
-            self.mouse(int(mouse[1]), int(mouse[2]) - 1, mouse[3] == "M")
+            self.mouse(int(mouse[1]), int(mouse[2]) - 1, int(mouse[3]) - 1, mouse[4] == "M")
         elif key == FOCUS_IN:
             self.start_keyboard()
         elif key == FOCUS_OUT:
@@ -764,6 +978,8 @@ class Sidebar:
             self.leave()
         elif not self.targets:
             return False
+        elif key == "g":                        # also after the prefix, which does nothing here
+            self.next()
         elif not self.cursor:
             if key in ("j", "k", "\x1b[A", "\x1b[B", "\t"):
                 self.start_keyboard()
@@ -785,6 +1001,8 @@ class Sidebar:
             self.new_claude(self.cursor)
         elif key == "\r":
             self.go(self.cursor)
+        elif key == "d":
+            self.dismiss(self.cursor)
         elif key == "x":
             self.ask(self.cursor)
         elif key == "r":
@@ -797,7 +1015,7 @@ class Sidebar:
         fd = sys.stdin.fileno()
         if not os.isatty(fd):
             sys.exit("claude-sidebar needs a terminal")
-        saved, shown = termios.tcgetattr(fd), None
+        saved, shown, size = termios.tcgetattr(fd), {}, None
         wake_r, wake_w = os.pipe()
         os.set_blocking(wake_w, False)
         signal.signal(signal.SIGWINCH, lambda *_: None)
@@ -808,20 +1026,36 @@ class Sidebar:
         try:
             tty.setraw(fd)
             write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b]2;Claude sidebar\x07" + ("\x1b[?1004h" if self.frame.on else ""))
+            changed, page = True, []
             while True:
                 if time.monotonic() >= self.due:
                     self.refresh()
+                    changed = True
                 cols, lines = os.get_terminal_size(fd)
-                self.draw(cols, lines)
-                picture = (paint(self.rows, cols, lines, self.cursor), cols, lines)
-                if picture != shown:
-                    write(("" if shown and shown[1:] == picture[1:] else "\x1b[2J") + picture[0])
-                    shown = picture
-                ready, _, _ = select.select([fd, wake_r], [], [], max(0, self.due - time.monotonic()))
+                if changed or self.glowing or size != (cols, lines):
+                    if size != (cols, lines):
+                        write("\x1b[2J")
+                        size, shown = (cols, lines), {}
+                    page, changed = self.picture(cols, lines), False
+                # Only lines that differ are sent, so a turning spinner costs next to nothing.
+                now = time.monotonic()
+                turn = SPINNER[int(now * 10) % len(SPINNER)]
+                new = {i: line.replace(SPIN, turn) for i, line in enumerate(page)}
+                fresh = "".join(f"\x1b[{i + 1};1H{line}" for i, line in new.items() if shown.get(i) != line)
+                if fresh:
+                    write(f"\x1b[?2026h{fresh}\x1b[0m\x1b[?2026l")
+                    shown = new
+                pause = self.due - now
+                if self.glowing:
+                    pause = min(pause, 0.05)
+                elif any(SPIN in line for line in page):
+                    pause = min(pause, 0.1 - now % 0.1)
+                ready, _, _ = select.select([fd, wake_r], [], [], max(0, pause))
                 if wake_r in ready:
                     os.read(wake_r, 64)
                 if fd not in ready:
                     continue
+                changed = True
                 keys = os.read(fd, 1024).decode(errors="ignore")
                 if not keys:
                     return
@@ -844,6 +1078,11 @@ if __name__ == "__main__":
         open_frame()
     elif sys.argv[1:] == ["reload"]:
         reload()
+    elif sys.argv[1:2] == ["next"]:
+        try:
+            go_next(sys.argv[2] if len(sys.argv) > 2 else "")
+        except (subprocess.TimeoutExpired, OSError, ValueError):
+            pass            # tmux would show an error over your screen
     elif sys.argv[1:] == ["list"]:
         Sidebar().run()
     elif sys.argv[1:2] == ["focus"]:
