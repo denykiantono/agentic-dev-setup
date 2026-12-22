@@ -1,0 +1,204 @@
+"""What the installers in this folder share: finding your settings files, adding or removing
+only our own lines, and backing up what changes. Works on Linux and macOS with Python 3.9."""
+import difflib, json, os, platform, re, shutil, subprocess, sys, time
+from pathlib import Path
+
+HOME = Path.home()
+MAC = (os.environ.get("SETUP_SYSTEM") or platform.system()) == "Darwin"       # SETUP_SYSTEM is for the tests
+SETTINGS = HOME / ".claude/settings.json"
+BIN = HOME / ".local/bin"
+SHARE = HOME / ".local/share/agentic-dev-setup"
+BACKUPS = SHARE / "backups"
+PLUGINS = r"^\s*run(-shell)?\s.*\btpm\b"          # the line that starts tmux plugins has to stay last
+
+
+class Problem(Exception):
+    """Something a person has to decide or fix; nothing has been changed."""
+
+
+# ---- programs
+
+def version(*command):
+    try:
+        out = subprocess.run(command, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    found = re.search(r"\d+(\.\d+)+", out.stdout + out.stderr)
+    return tuple(map(int, found[0].split("."))) if found else None
+
+
+def find(name, *places):
+    places = [str(BIN), "/opt/homebrew/bin", "/usr/local/bin", *places]
+    return shutil.which(name) or shutil.which(name, path=os.pathsep.join(places))
+
+
+def find_ghostty():
+    return find("ghostty", "/Applications/Ghostty.app/Contents/MacOS", str(HOME / "Applications/Ghostty.app/Contents/MacOS"))
+
+
+# ---- your files
+
+def tmux_conf():
+    xdg = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "tmux/tmux.conf"
+    return xdg if xdg.exists() and not (HOME / ".tmux.conf").exists() else HOME / ".tmux.conf"
+
+
+def ghostty_conf():
+    """The file Ghostty itself would pick. On a Mac the one in Application Support is read last, so it wins."""
+    folders = [Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "ghostty"]
+    if MAC:
+        folders.insert(0, HOME / "Library/Application Support/com.mitchellh.ghostty")
+    files = [folder / name for folder in folders for name in ("config.ghostty", "config")]
+    return next((f for f in files if f.is_file() and f.stat().st_size), folders[-1] / "config.ghostty")
+
+
+def read(path):
+    return path.read_text(encoding="utf-8") if path.exists() else None
+
+
+def short(path):
+    return str(path).replace(str(HOME), "~", 1)
+
+
+def settings():
+    """Claude Code's settings, as (text, contents)."""
+    try:
+        found = json.loads(read(SETTINGS) or "{}")
+        found.items()
+    except (ValueError, AttributeError) as error:
+        raise Problem(f"{SETTINGS} could not be understood ({error}). Repair it first.")
+    return read(SETTINGS), found
+
+
+def settings_text(before, after):
+    """The new text of the settings, and the old text itself if nothing in it changes."""
+    text, found = before
+    return text if after == found else json.dumps(after, indent=2, ensure_ascii=False) + "\n" if after else None
+
+
+class Block:
+    """Our lines in a settings file, between two marks."""
+
+    def __init__(self, name, by_hand=None):
+        self.start, self.end, self.by_hand = f"# >>> {name} >>>", f"# <<< {name} <<<", by_hand
+
+    def without(self, text, lines, path):
+        """Take out our block. With by_hand, also the same lines if they were once added by hand."""
+        if text.count(self.start) != text.count(self.end):
+            raise Problem(f"{path} has only one end of the block marked '{self.start}'. Repair that by hand first.")
+        out, inside, gone = [], False, None         # gone: what was just removed, "block" or "line"
+        for line in text.splitlines():
+            if inside or line == self.start:
+                inside, gone = line != self.end, "block"
+            elif self.by_hand and (self.by_hand.search(line) or line.strip() in lines):
+                gone = gone or "line"
+            else:
+                if gone and not line and (gone == "block" or not out or not out[-1]):
+                    gone = None                     # this empty line came with what was removed
+                    continue
+                gone = None
+                out.append(line)
+        if gone and out and not out[-1]:
+            out.pop()
+        return out
+
+    def added(self, text, lines, path, before=None):
+        """Our block where it already is, or else just before the first line that matches, or at the end.
+
+        It keeps its place, because two improvements that both want to be last would move each other forever.
+        """
+        out, block = self.without(text, lines, path), [self.start, *lines, self.end]
+        old = text.splitlines()
+        if self.start in old:
+            head, tail = old[:old.index(self.start)], old[old.index(self.end) + 1:]
+            return self.without("\n".join(head), lines, path) + [""] * (head[-1:] == [""]) + block + tail
+        at = next((i for i, line in enumerate(out) if before and re.search(before, line)), None)
+        return out + [""] * bool(out) + block if at is None else out[:at] + block + [""] + out[at:]
+
+    def change(self, path, lines, install, before=None):
+        """The change to this file, as (path, text after). None means no file."""
+        now = read(path) or ""
+        after = self.added(now, lines, path, before) if install else self.without(now, lines, path)
+        return path, "\n".join(after) + "\n" if after else None
+
+
+# ---- doing it
+
+def different(files, programs=()):
+    """Every file that has to change, as (path, text now, text after)."""
+    found = [(path, read(path), after) for path, after in files]
+    return [(path, now, after) for path, now, after in found
+            if now != after or (path in programs and after and not os.access(path, os.X_OK))]
+
+
+def apply(changes, programs=()):
+    folder = BACKUPS / time.strftime("%Y%m%d-%H%M%S")
+    for path, now, after in changes:
+        real = Path(os.path.realpath(path))         # keep a link a link
+        if now is not None:
+            folder.mkdir(parents=True, exist_ok=True)
+            copy = folder / str(path.relative_to(HOME) if HOME in path.parents else path.name).replace("/", "__")
+            if not copy.exists():                   # another installer may have saved it in this same second
+                shutil.copy2(real, copy)
+        if after is None:
+            real.unlink()
+            continue
+        real.parent.mkdir(parents=True, exist_ok=True)
+        new = real.with_name(real.name + ".new")    # replaced in one step, so a crash cannot leave half a file
+        new.write_text(after, encoding="utf-8")
+        if now is not None:
+            shutil.copymode(real, new)
+        if path in programs:
+            new.chmod(0o755)
+        os.replace(new, real)
+    return folder
+
+
+def show(changes, programs=()):
+    for path, now, after in changes:
+        print(f"\n{short(path)}: " + ("remove" if after is None else "new file" if now is None else "change"))
+        if path not in programs:
+            for line in list(difflib.unified_diff((now or "").splitlines(), (after or "").splitlines(), lineterm="", n=1))[2:]:
+                print("    " + line)
+
+
+def run(args, doc, name, plan, needs, warnings, programs, afterwards, removed):
+    """The four things every installer can do: install, --dry-run, check and uninstall."""
+    if [a for a in args if a not in ("--dry-run", "check", "uninstall")] or len(args) > 1:
+        sys.exit(doc)
+    what = args[0] if args else "install"
+    missing = [] if what == "uninstall" else list(needs())
+    for must, message in missing:
+        print(("MISSING  " if must else "note     ") + message)
+    changes = different(plan(what != "uninstall"), programs)
+    if what != "uninstall":
+        for message in warnings():
+            print("note     " + message)
+    if what == "check":
+        for path, now, _ in changes:
+            print("MISSING  " + short(path) + (" is not there yet" if now is None else " misses our lines or has an older version"))
+        wrong = changes or any(must for must, _ in missing)
+        print(f"{name} is not completely installed." if wrong else f"{name} is installed and up to date.")
+        return 1 if wrong else 0
+    if what == "--dry-run":
+        show(changes, programs)
+        print("\nNothing was changed." if changes else "Nothing would change.")
+        return 0
+    if any(must for must, _ in missing):
+        raise Problem("Fix what is marked MISSING first.")
+    if not changes:
+        print("Already up to date." if what == "install" else "There is nothing to remove.")
+        return 0
+    folder = apply(changes, programs)
+    print("Changed: " + ", ".join(short(path) for path, _, _ in changes))
+    if folder.exists():
+        print("Backups: " + short(folder))
+    print("\n" + (afterwards if what == "install" else removed))
+    return 0
+
+
+def start(*args, **more):
+    try:
+        sys.exit(run(sys.argv[1:], *args, **more))
+    except Problem as problem:
+        sys.exit(f"{problem}\nNothing was changed.")
