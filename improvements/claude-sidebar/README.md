@@ -8,15 +8,15 @@
 
 | On screen | Meaning |
 | --- | --- |
-| Solid blue row with "here" | The tab you are in. Nothing else is ever blue. |
-| Orange, **Needs you** | It is waiting for a permission, an answer or a plan review, or it stopped on an error |
-| Green label, **Finished** | It is done and you have not looked yet. Below it is the start of the answer. The card lights up once when this happens. |
-| Blue-green text, **Your turn** | You have seen the answer, or you stopped it yourself. It stays like this until you send a message or dismiss it. |
-| Purple, **Working**, with a spinner | It is busy |
-| Grey, **Idle** | You dismissed it, or have not asked it anything yet |
-| White row | Selected with the keyboard. Below the list you can read your last request and its whole question or the start of its answer. |
+| Blue card or tab with "here" | The tab you are in. Nothing else is ever blue. |
+| Orange card, **Needs you** | It is waiting for a permission, an answer or a plan review, or it stopped on an error |
+| Green card, **Finished** | It is done and you have not looked yet. The card shows the start of the answer. The card lights up once when this happens. |
+| Blue-green card, **Your turn** | You have seen the answer, or you stopped it yourself. It stays like this until you send a message or dismiss it. |
+| Purple card with moving bars, **Working** | It is busy |
+| One grey line, **Idle** | You dismissed it, or have not asked it anything yet |
+| White card | Selected with the keyboard. Below the list you can read your last request and its whole question or the start of its answer. |
 
-**Map** lists everything in a fixed order. **Urgent** puts whoever needs you first, in the order of the shortcut below. Click the top line, or press `v`, to switch.
+**Map** lists everything in a fixed order. **Urgent** puts whoever needs you first, in the order of the shortcut below. Click their names at the bottom, or press `v`, to switch.
 
 ## Keys
 
@@ -49,12 +49,14 @@ With the mouse: click opens, right-click closes.
 - **Blue only means "you are here":** it used to mean Working and the selected view as well, which hid the current tab.
 - **No hook matcher names `ExitPlanMode`:** that switches off Claude's own plan screen. `PermissionRequest` already covers it.
 - **Looking at an answer does not make it Idle:** that is how finished ones got lost. "Your turn" is stored as `@claude_seen`, next to the state and not in it, because older versions stop on a state they do not know. It holds the time of the answer you saw, so it can never hide a newer one.
-- **A Claude shares the line of its tab, and tabs without one share a line:** a line of its own for each status made the list half as long again. There are no empty lines between sessions; a grey band behind the name sets them apart instead.
+- **Cards take the room there is:** in a tall window they have space around them and show more of a question or answer. When it gets full they shrink in steps, down to one line for each Claude, and only then does the list scroll. A fixed short list looked cramped while half the window was empty.
+- **Only who is busy or waits gets a card:** idle ones and tabs without a Claude are one quiet line, so the cards stand out.
+- **Colours fade to grey on the right:** the status still shows at a glance, and text on the card stays easy to read.
 - **Your last request is only shown for the selected Claude:** cut to one line it was mostly the start of a path.
-- **The list does not move when you switch tabs:** the current tab takes as many lines as any other.
+- **The list does not move when you switch tabs:** "here" takes the place of the time, so nothing wraps differently.
 - **The shortcut remembers who had a turn, not a place in the list:** opening a finished one changes its place.
 - **`u` and not `g`:** tmux 3.8 uses `g` itself.
-- **Only lines that changed are redrawn:** with ten spinner steps a second the sidebar and its tmux calls still use about 1% of one processor core.
+- **Only lines that changed are redrawn:** with the bars moving ten times a second the sidebar and its tmux calls still use about 1% of one processor core.
 - **The end of the screen is read after a permission request:** Claude sends no event when you approve something.
 - **The Ghostty line is wrapped in `sh -c '…'`:** a Mac puts `exec` in front of it, which would drop everything after the first `;` and close the window when you detach.
 
@@ -75,5 +77,5 @@ The checks simulate Claude and Ghostty, so also try both for real once: see step
 | --- | --- |
 | Ubuntu 24.04, tmux 3.4, Python 3.12, with real Claude sessions | All checks pass, and a real Claude shows the right status |
 | Linux set up like a Mac, with tmux 3.8a and Python 3.9: `tests/mac-like.Dockerfile` | All checks pass |
-| A real Mac on GitHub: tmux 3.8, Apple's Python 3.9.6 | All checks passed on 19 Dec 2026, before "Your turn" and the shorter list. They run again whenever a change is pushed: `.github/workflows/check.yml` |
+| A real Mac on GitHub: tmux 3.8, Apple's Python 3.9.6 | All checks passed on 19 Dec 2026, before "Your turn" and the cards. They run again whenever a change is pushed: `.github/workflows/check.yml` |
 | A Mac with the real Ghostty and Claude Code | **Not yet tried.** Check the automatic opening and the notifications by hand. |

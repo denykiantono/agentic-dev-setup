@@ -19,7 +19,7 @@ TMUX = shutil.which("tmux") or shutil.which("tmux", path=os.pathsep.join(PLACES)
 SLEEP = "exec sleep 600"
 PRINTING = threading.Lock()
 BLUE, WHITE, PEACH = "137;180;250", "239;241;245", "250;179;135"
-CARD = {"needs": "92;58;46", "work": "43;37;64", "done": "31;58;48", "turn": "28;45;49"}
+CARD = {"needs": "104;66;52", "work": "56;45;82", "done": "36;70;58", "turn": "33;60;66"}       # at the left; it fades to grey
 LEAD, HIDE = "\x01", "\x1b[115;6u"           # Ctrl-a, and what Ghostty sends for Ctrl+Shift+S
 
 
@@ -161,9 +161,23 @@ class Window:
                 on = "48;2;" + WHITE in codes
         return text
 
+    def here(self, tab):
+        """Whether the tab or card with this text is the one that says "here", in blue."""
+        lines = self.left().split("\n")
+        for i, line in enumerate(lines):
+            if re.search(r"\bhere *$", line) and self.coloured("here", BLUE):
+                while i and lines[i - 1].startswith(" ▌"):
+                    i -= 1
+                return tab in "\n".join(lines[i:]).split("▀")[0] if line.startswith(" ▌") else tab in line
+        return False
+
+    def heading(self, name):
+        """Whether Urgent is open and has a group with this heading."""
+        return bool(re.search(f"^ {name} *$", self.left(), re.M))
+
     def word(self, tab):
         """The status that the line of this tab says."""
-        line = next((line for line in self.left().split("\n") if re.search(r"^[█ ][▌ ]" + re.escape(tab) + r"\b", line)), "")
+        line = next((line for line in self.left().split("\n") if re.search(r"^ [▌ ] " + re.escape(tab) + r"\b", line)), "")
         return next((word for word in ("Needs you", "Finished", "Your turn", "Working", "Idle") if word in line), line)
 
     def client(self): return (self.inner("list-clients", "-F", "#{client_name}") or "").split("\n")[0]
@@ -337,13 +351,13 @@ def map_(w):
     w.claude("writing:ai-notes.1", "done", "Research notes", 2400)
     w.inner("resize-pane", "-Z", "-t", "writing:main.1")
     w.open("client-app", rows=50)
-    want = ["client-app", "1 dev", "2 cmd", "remote", "1 zsh", "writing", "1 main", "Blog outline", "Website tracker", "2 ai-notes", "Research notes"]
+    want = ["client-app", "1 dev", "2 cmd", "remote", "1 zsh", "writing", "1 main", "Blog outline", "Website tracker", "Research notes", "2 ai-notes"]
     order = lambda: re.findall("|".join(want), w.left())
     zoomed = lambda: w.at() + " " + w.inner("list-clients", "-F", "#{window_zoomed_flag}")
     w.check("lists every session, its tabs and the Claudes in them", lambda: order() == want)
     w.claude("writing:main.2", "needs", ago=130, why="Bash: Build the page")
     w.check("a waiting Claude shows its reason", lambda: "Bash: Build the page" in w.left())
-    w.check("the summary counts who is waiting", lambda: "Needs 1" in w.left().split("\n")[1])
+    w.check("the summary counts who is waiting", lambda: "Needs 1" in "".join(w.left().split("\n")[:2]))
     w.check("nothing moves when a status changes", lambda: order() == want)
     w.click("Website tracker")
     w.check("clicking a Claude opens its exact pane, still zoomed", lambda: zoomed() == "writing:main.2 1")
@@ -351,12 +365,12 @@ def map_(w):
     w.check("clicking a tab opens it", lambda: zoomed() == "writing:ai-notes.1 0")
     w.click("2 cmd")
     w.check("clicking a tab without Claude opens it", lambda: zoomed() == "client-app:cmd.1 0")
-    w.check("the tab you are in is a solid blue row that says here", lambda: w.coloured("2 cmd", BLUE) and len(re.findall(r"  here $", w.left(), re.M)) == 1)
+    w.check("the tab you are in is blue and says here", lambda: w.coloured("2 cmd", BLUE) and len(re.findall(r"  here +$", w.left(), re.M)) == 1)
     w.click("remote")
     w.check("clicking a session opens it", lambda: w.at() == "remote:zsh.1")
     w.check("the keyboard is back in tmux", lambda: not w.in_sidebar())
     w.click("Urgent")
-    w.check("clicking the top line shows the Urgent view", lambda: "NEEDS YOU" in w.left())
+    w.check("clicking Urgent shows the Urgent view", lambda: w.heading("Needs you"))
     w.click("Urgent")
     w.check("clicking it again returns to the Map", lambda: "2 cmd" in w.left())
     w.term("resize-window", "-t", "term", "-x", 160, "-y", 9)
@@ -364,7 +378,7 @@ def map_(w):
     for _ in range(8):
         w.type("\x1b[<65;8;4M")
     w.check("scrolling reaches the last row", lambda: "Research notes" in w.left() and "scroll down" not in w.left())
-    w.check("the summary stays visible while scrolled", lambda: "Needs 1" in w.left().split("\n")[1])
+    w.check("the summary stays visible while scrolled", lambda: "Needs 1" in "".join(w.left().split("\n")[:2]))
     w.click("Research notes")
     w.check("clicks still match after scrolling", lambda: w.at() == "writing:ai-notes.1")
     w.term("resize-window", "-t", "term", "-x", 160, "-y", 50)
@@ -415,7 +429,7 @@ def manage(w):
     panes = lambda: len(w.inner("list-panes", "-a").split("\n"))
     before = panes()
     w.keyboard()
-    w.go_to("^. old")
+    w.go_to("^ old")
     w.ask_to_close()
     w.check("x asks before closing", lambda: "Close old?" in w.left() and w.has("old"))
     w.type("n")
@@ -426,7 +440,7 @@ def manage(w):
         until(lambda: "Close " not in w.left())
         if not w.in_sidebar():
             w.keyboard()
-        w.go_to("^. old")
+        w.go_to("^ old")
     w.same("any key other than y closes nothing", panes(), before)
     w.ask_to_close()
     w.type("y")
@@ -434,7 +448,7 @@ def manage(w):
     w.check("the keyboard stays in the sidebar for the next one", w.in_sidebar)
     w.back()
     w.keyboard()
-    w.go_to("^. alpha")
+    w.go_to("^ alpha")
     w.ask_to_close()
     w.check("closing warns when a Claude is busy", lambda: "2 Claudes still busy" in w.left())
     w.type("n")
@@ -454,13 +468,13 @@ def manage(w):
     w.check("closing one Claude leaves its neighbour in the same tab", lambda: w.inner("list-panes", "-t", "alpha:main", "-F", "#{pane_title}") == "✳ Website tracker")
     w.back()
     w.keyboard()
-    w.go_to("^. beta")
+    w.go_to("^ beta")
     w.ask_to_close()
     w.type("y")
     w.check("closing the session you are in moves you to another one first", lambda: not w.has("beta") and w.at() and w.frame("list-sessions"))
     w.back()
     w.keyboard()
-    w.go_to("^. gamma")
+    w.go_to("^ gamma")
     w.type("r")
     w.check("r asks for a new name", lambda: re.search("Rename session: *gamma", w.screen()))
     w.type("\x15")
@@ -518,7 +532,7 @@ def cards(w):
     w.check("and grow back", lambda: "The report is" in w.left())
     w.keyboard()
     w.check("with nobody waiting, the oldest unread answer is selected", lambda: "A title that" in w.selected())
-    w.check("the selected card keeps its status colour", lambda: w.coloured("The report is ready", CARD["done"]))
+    w.check("the selected card keeps its status colour", lambda: "▌" in w.selected() and w.coloured("Finished", "166;227;161"))
     w.go_to("Invoices")
     w.check("a selected working Claude shows your whole request", lambda: "You asked" in w.left() and "tidy the invoice export" in w.left())
     w.type(LEAD)
@@ -526,21 +540,21 @@ def cards(w):
     w.check("the same shortcut again takes you back", lambda: not w.in_sidebar())
     w.keyboard()
     w.type("v")
-    w.check("v switches the view", lambda: "FINISHED" in w.left())
-    w.check("Urgent says where you are, even without a Claude there", lambda: w.coloured("alpha › home", BLUE))
+    w.check("v switches the view", lambda: w.heading("Finished"))
+    w.check("Urgent says where you are, even without a Claude there", lambda: w.here("alpha › home"))
     w.type("v")
-    w.check("and back", lambda: "FINISHED" not in w.left())
+    w.check("and back", lambda: not w.heading("Finished"))
     w.type("\t")
     until(lambda: "beta" in w.selected())
     w.type("\x1b[Z")
     w.check("Shift+Tab goes to the previous session", lambda: "alpha" in w.selected())
     w.type("j")
-    w.check("selecting the tab you are in still shows that you are there", lambda: re.search("^█ 1 home .*here", w.selected()))
+    w.check("selecting the tab you are in still shows that you are there", lambda: re.search("1 home .*here", w.selected()))
     w.back()
     w.type("\x1b[O")                    # what Ghostty sends when you switch to another app
     until(lambda: not w.focused())
     w.inner("select-window", "-t", "alpha:three")
-    until(lambda: w.coloured("4 three", BLUE))
+    until(lambda: w.here("4 three"))
     time.sleep(2.5)
     w.same("an answer stays Finished while you are in another app", w.word("4 three"), "Finished")
     w.type("\x1b[I")
@@ -561,7 +575,7 @@ def cards(w):
     w.claude("beta:dev.1", "needs", "Quiet one", 1, "Bash: Wait")
     w.check("an open request stays under Needs you", lambda: "Bash: Wait" in w.left())
     w.inner("respawn-pane", "-k", "-t", "beta:dev.1", "printf 'Waiting\\n\\n esc to interru…\\n'; " + SLEEP)
-    w.check("once approved it shows as Working again", lambda: "Bash: Wait" not in w.left() and "Working 1" in w.left())
+    w.check("once approved it shows as Working again", lambda: "Bash: Wait" not in w.left() and w.word("1 dev") == "Working")
     for title, want in (("Fix test_checkout_total_with_discount_code", "test_checkout_total_with"), ("See https://example.com/a-very-long-address/1234", "https://example.com/a-very"),
                         ("GET /api/v1/users/12 fails", "GET /api/v1/users/12 fails")):
         w.claude("alpha:three.1", "work", "Claude Code", 5, task=title)
@@ -570,7 +584,7 @@ def cards(w):
     w.keyboard()
     w.go_to("4 three")
     w.term("resize-window", "-t", "term", "-x", 160, "-y", 24)
-    w.check("in a short window the answer of the selected one comes before your request", lambda: re.search(r"It said *\n *The second answer", w.left()))
+    w.check("in a short window the answer of the selected one comes before your request", lambda: re.search(r"It said ─+ *\n *The second answer", w.left()))
     w.term("resize-window", "-t", "term", "-x", 160, "-y", 60)
     w.back()
     if sys.platform.startswith("linux"):
@@ -610,7 +624,7 @@ def turns(w):
     time.sleep(2.5)
     w.same("not Idle, also while you keep looking", w.word("2 one"), "Your turn")
     w.inner("select-window", "-t", "alpha:home")
-    until(lambda: w.coloured("1 home", BLUE))
+    until(lambda: w.here("1 home"))
     time.sleep(1.5)
     w.same("and not when you leave without answering", words("2 one", "3 two"), ["Your turn", "Finished"])
     w.keyboard()
@@ -641,13 +655,13 @@ def turns(w):
         w.claude(f"alpha:{tab}.1", "done", f"Old {tab}", ago, said=f"Answer {tab}")
     w.keyboard()
     w.type("v")
-    until(lambda: "FINISHED" in w.left())
+    until(lambda: w.heading("Finished"))
     w.go_to("Old two")
     for tab, then in (("two", "Old three"), ("three", "Old five")):
         w.type("d")
         w.check(f"after dismissing {tab} in Urgent, the next one is selected", lambda: w.state(f"alpha:{tab}.1") == "idle" and then in w.selected())
     w.type("d")
-    w.check("so pressing d again and again clears them all", lambda: w.state("alpha:five.1") == "idle" and "FINISHED" not in w.left())
+    w.check("so pressing d again and again clears them all", lambda: w.state("alpha:five.1") == "idle" and not w.heading("Finished"))
     w.type("v")
     w.back()
     w.record(states() <= {"needs", "work", "done", "idle"}, "older versions still understand every status that is stored", str(states()))
@@ -725,9 +739,9 @@ def size_(w):
     until(lambda: "Nightly photo backup" in w.left())
 
     def used():
-        """Lines from the top to the last row of the list. The key hints below it start with a thin line."""
+        """Lines from the top to the last row of the list. Below it are the key hints."""
         lines = w.left().split("\n")
-        end = next(i for i, line in enumerate(lines) if line.strip().startswith("────"))
+        end = next(i for i, line in enumerate(lines) if line.startswith(" Ctrl-a u"))
         return max(i for i, line in enumerate(lines[:end], 1) if line.strip())
 
     tabs = [f"{session}:{tab}" for session, names in DAY.items() for tab in names]
@@ -735,14 +749,14 @@ def size_(w):
     for tab in tabs:
         if tab != "travel-app:map":                 # opening this one would turn it into Your turn
             w.inner("switch-client", "-c", w.client(), "-t", tab)
-            until(lambda: w.coloured(tab.split(":")[1], BLUE))
+            until(lambda: w.here(tab.split(":")[1]))
             counts[tab] = used()
-    w.record(max(counts.values()) <= 28, f"the Map takes {max(counts.values())} lines, at most 28 are allowed", str(counts))
+    w.record(max(counts.values()) <= 50, f"the Map takes {max(counts.values())} lines with all the room it wants, at most 50 are allowed", str(counts))
     w.same("and the list does not move when you switch tabs", len(set(counts.values())), 1)
     w.record(all(text in w.left() for text in ("as it is", "today?")), "the whole question can be read")
     w.record("~/" not in w.left() and "/docs" not in w.left(), "no line is spent on a path")
     w.keyboard()
-    seen, picked = [], lambda: re.sub("[⠋-⠿]", "", w.white())     # without the spinner, which changes by itself
+    seen, picked = [], lambda: re.sub("[▁-▇]", "", w.white())     # without the bars, which move by themselves
     while picked() not in seen and len(seen) < 40:
         seen.append(picked())
         w.type("j")
@@ -756,8 +770,14 @@ def size_(w):
     w.claude("travel-app:map.1", "done", ago=5)
     w.inner("switch-client", "-c", w.client(), "-t", "webshop:orders")
     w.click("Urgent")
-    until(lambda: "FINISHED" in w.left())
-    w.record(used() < 39, f"Urgent takes {used()} lines, it was 39")
+    until(lambda: w.heading("Finished"))
+    w.record(all(text in w.left() for text in ("webshop › checkout", "travel-app › map", "notes › trips", "webshop › orders")), "Urgent says in full where each one is")
+    for lines in (44, 36, 30, 26):
+        w.term("resize-window", "-t", "term", "-x", 160, "-y", lines)
+        for view, last in (("Urgent", "Nightly photo"), ("Map", "4 logs")):
+            w.check(f"in {lines} lines the whole {view} still fits", lambda: last in w.left() and "scroll down" not in w.left() and "Fix the" in w.left())
+            w.click("Urgent")
+            time.sleep(0.1)
 
 
 def alive_(w):
@@ -773,9 +793,9 @@ def alive_(w):
     until(text)
     old = len(text())
     time.sleep(3)
-    turns = re.findall("[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]", text()[old:])
+    turns = re.findall("[▁▂▃▄▅▆▇]{4}", re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", text()[old:]))
     steps = [a for a, b in zip(turns, turns[1:] + [""]) if a != b]
-    w.record(len(steps) >= 15 and len(set(steps)) >= 5, f"the spinner shows {len(steps) / 3:.1f} new frames a second, 5 are needed", str(steps))
+    w.record(len(steps) >= 15 and len(set(steps)) >= 5, f"the bars show {len(steps) / 3:.1f} new heights a second, 5 are needed", str(steps))
     w.record("Working" in w.left(), "next to the word, not instead of it")
     sparks = lambda: len(re.findall("[·✧✦] Finished", text()))
     w.same("no flourish while nothing finishes", sparks(), 0)
@@ -795,8 +815,8 @@ def alive_(w):
     w.inner("select-window", "-t", "alpha:home")
     time.sleep(2.5)
     w.same("it does that only once, also after you looked at it", sparks(), count)
-    glowing = set(re.findall(r"48;2;(\d+;\d+;\d+)", text()[opened:])) - calm - set(CARD.values())
-    w.same("and the card does not light up again either", glowing, set())
+    light = max(int(green) for green in re.findall(r"48;2;\d+;(\d+);\d+", text()[opened:].replace(BLUE, "").replace("166;227;161", "")))
+    w.record(light < 90, "and the card does not light up again either", f"a background with green {light}, a card at rest has at most 78")
     for tab in ("one", "three"):
         w.claude(f"alpha:{tab}.1", "idle")
     until(lambda: "Working" not in w.left())
@@ -906,7 +926,7 @@ def frame(w):
     w.inner("respawn-pane", "-k", "-t", "work:app", listen("framed"))
     w.inner("select-window", "-t", "work:app")
     w.start(f"{shlex.quote(w.program)} open")
-    w.check("the sidebar and your tmux open side by side", lambda: "NEEDS YOU" in w.left() and "READY" in w.screen())
+    w.check("the sidebar and your tmux open side by side", lambda: w.heading("Needs you") and "READY" in w.screen())
     framed = (feed("framed"), colour(), copied("two"), select(35, 2), select(35, 3), clicks("framed", 35))
     for label, a, b in zip((f"all {len(keys)} key tests give identical bytes", "exact colours are kept", "copying reaches the clipboard",
                             "double-click selects a word", "triple-click selects a line", "programs receive quick clicks identically"), framed, plain_):
@@ -915,7 +935,7 @@ def frame(w):
     for cols, rows in ((210, 55), (160, 50)):
         w.term("resize-window", "-t", "term", "-x", cols, "-y", rows)
         w.check(f"still 34 in a window of {cols} columns", lambda: w.frame("display", "-p", "#{window_width}") == str(cols) and w.width() == 34)
-    until(lambda: "Urgent" in w.left().split("\n")[0])
+    until(lambda: "Urgent" in w.left())
     w.click("Waiting task")
     w.check("clicking a row jumps to that Claude", lambda: w.at() == "other:claude.1" and not w.in_sidebar())
     w.type(LEAD)
@@ -926,9 +946,9 @@ def frame(w):
     w.type(f"\x1b[<0;{line.index('2:second') + 3};{row}M\x1b[<0;{line.index('2:second') + 3};{row}m")
     w.check("clicking a tab in your status bar works", lambda: w.at().startswith("work:second"))
     w.type(HIDE)
-    w.check("Ctrl+Shift+S hides the sidebar", lambda: w.hidden() and "NEEDS YOU" not in w.screen())
+    w.check("Ctrl+Shift+S hides the sidebar", lambda: w.hidden() and not w.heading("Needs you"))
     w.type(HIDE)
-    w.check("and shows it again at 34 columns", lambda: "NEEDS YOU" in w.left() and w.width() == 34)
+    w.check("and shows it again at 34 columns", lambda: w.heading("Needs you") and w.width() == 34)
     w.term("kill-server")
     w.check("closing the window removes the frame but keeps your sessions", lambda: w.frame("list-sessions") is None and w.has("work") and w.has("other"))
     refused = subprocess.run([w.program, "open"], env=dict(w.env, TMUX="x"), capture_output=True, text=True)
