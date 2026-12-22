@@ -49,7 +49,7 @@ With the mouse: click opens, right-click closes.
 - **Blue only means "you are here":** it used to mean Working and the selected view as well, which hid the current tab.
 - **No hook matcher names `ExitPlanMode`:** that switches off Claude's own plan screen. `PermissionRequest` already covers it.
 - **Looking at an answer does not make it Idle:** that is how finished ones got lost. "Your turn" is stored as `@claude_seen`, next to the state and not in it, because older versions stop on a state they do not know. It holds the time of the answer you saw, so it can never hide a newer one.
-- **A Claude shares the line of its tab, and tabs without one share a line:** a line of its own for each status made the list half as long again. There are no empty lines between sessions, but their names stand on the dark background.
+- **A Claude shares the line of its tab, and tabs without one share a line:** a line of its own for each status made the list half as long again. There are no empty lines between sessions; a grey band behind the name sets them apart instead.
 - **Your last request is only shown for the selected Claude:** cut to one line it was mostly the start of a path.
 - **The list does not move when you switch tabs:** the current tab takes as many lines as any other.
 - **The shortcut remembers who had a turn, not a place in the list:** opening a finished one changes its place.

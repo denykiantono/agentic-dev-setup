@@ -329,10 +329,10 @@ class Frame:
 
 # Text colours, from Catppuccin Mocha. The "on_" ones are dark text on a filled label.
 RGB = {"text": "205;214;244", "sub": "166;173;200", "dim": "127;132;156", "dark": "24;24;37", "blue": "137;180;250",
-       "peach": "250;179;135", "mauve": "203;166;247", "green": "166;227;161", "teal": "148;226;213", "red": "243;139;168", "line": "69;71;90"}
+       "peach": "250;179;135", "mauve": "203;166;247", "green": "166;227;161", "teal": "148;226;213", "red": "243;139;168"}
 RGB.update({"on_" + name: RGB["dark"] + ";48;2;" + RGB[name] for name in ("peach", "green", "red", "sub")})
 # Backgrounds. Blue is kept for "you are here", so no status and no button uses it.
-PANEL, TAB, HERE, SELECTED = "24;24;37", "69;71;90", RGB["blue"], "239;241;245"
+PANEL, BAND, TAB, HERE, SELECTED = "24;24;37", "49;50;68", "69;71;90", RGB["blue"], "239;241;245"
 RGB["on_tab"] = RGB["text"] + ";48;2;" + TAB
 TINT = {"needs": "92;58;46", "done": "31;58;48", "turn": "28;45;49", "work": "43;37;64", "idle": None}
 # In order of urgency. "turn" is a finished one that you have looked at; it exists only here, not in @claude_state.
@@ -586,14 +586,12 @@ def plain_tabs(session, tabs, cols):
 def by_place(data, cols, level):
     """Every session and tab, always in the same order. A Claude shares the line of its tab, and so do tabs without one.
 
-    There is no room for empty lines. The names of sessions and tabs stand on the dark background instead, so there is
-    a dark line between any two cards.
+    There is no room for empty lines. A grey band sets sessions apart instead, and the names of tabs stand on the dark
+    background, so there is a dark line between any two cards.
     """
     room = cols - 5
     for session in data["sessions"]:
-        name = fit(session["name"], cols - 2)
-        yield row((name, "blue" if session["here"] else "text", True), (" " + "─" * (cols - 3 - width(name)), "line", False),
-                  target=session["target"], here=session["here"])
+        yield row((" " + fit(session["name"], cols - 3), "blue" if session["here"] else "text", True), target=session["target"], bg=BAND, here=session["here"])
         plain = []
         for w in session["windows"].values():
             if not w["agents"]:
