@@ -383,8 +383,12 @@ def resumed(pane):
 
 
 def short_paths(text):
-    """Only the last part of each path: in a narrow list the folders before it push out what matters."""
-    return re.sub(r"(?<![\w:/.])(?:~|\.{1,2})?(?:/[\w.@+-]+)+/([\w.@+-]+)/?", r"\1", text)
+    """Only the last part of each file path: in a narrow list the folders before it push out what matters.
+
+    It has to start like a path on a computer, because in "GET /api/users/12" every part matters.
+    """
+    start = r"(?:~|\.{1,2}|/(?:home|Users|root|tmp|private|var|etc|usr|opt|srv|mnt|media|Volumes|Library|Applications))"
+    return re.sub(r"(?<![\w:/.])" + start + r"(?:/[\w.@+-]+)*/([\w.@+-]+)/?", r"\1", text)
 
 
 def title_of(p):
@@ -451,18 +455,32 @@ def place(session, window, room):
     return fit(session, room - 3 - width(window)) + " › " + window
 
 
+def pieces(word, room):
+    """A word that is wider than a line, in parts that fit."""
+    parts = [word]
+    while width(parts[-1]) > room > 1:
+        rest = parts.pop()
+        end = next(i for i in range(len(rest), 0, -1) if width(rest[:i]) <= room)
+        parts += [rest[:end], rest[end:]]
+    return parts
+
+
 def wrap(text, room, most):
     """Break text between words into at most this many lines; the last one is cut short."""
-    lines, words = [], [part for word in text.split() for part in re.findall(f".{{1,{room}}}", word)]
+    lines, words = [], [part for word in text.split() for part in pieces(word, room)]
     while words and len(lines) < most - 1:
         line = words.pop(0)
         while words and width(line) + 1 + width(words[0]) <= room:
             line += " " + words.pop(0)
         lines.append(line)
     last = " ".join(words)
-    while words and width(last) > room:         # cut between words, not inside one
-        words.pop()
-        last = " ".join(words).rstrip(",.:;") + "…"
+    if width(last) > room:                      # cut between words, unless that leaves the line half empty
+        whole = last
+        while words and width(last) > room:
+            words.pop()
+            last = " ".join(words).rstrip(",.:;") + "…"
+        if width(last) < room / 2:
+            last = fit(whole, room)
     return lines + [last] * bool(last)
 
 
@@ -645,8 +663,10 @@ def details(a, cols):
     lines = [row(("─" * room, "dim", False))] + [row((text, "text", True)) for text in wrap(a["title"], room, 2)]
     more = (", " + when if when else "") + (", " + a["why"] if a["why"] and a["state"] != "needs" else "")
     lines.append(row((fit(label + more, room), colour, True)))
-    for head, text, most in (("You asked", a["task"], 3), ("It needs", a["why"] if a["state"] == "needs" else "", 5),
-                             ("It said", a["said"] if a["state"] not in ("needs", "work") and a["why"] != STOPPED else "", 6)):
+    # what you have to react to comes first, because a short window has no room for both
+    for head, text, most in (("It needs", a["why"] if a["state"] == "needs" else "", 5),
+                             ("It said", a["said"] if a["state"] not in ("needs", "work") and a["why"] != STOPPED else "", 6),
+                             ("You asked", a["task"], 3)):
         if text and text != a["title"]:
             lines += [row((head, "dim", True))] + [row((line, "sub", False)) for line in wrap(text, room, most)]
     return lines
@@ -868,6 +888,10 @@ class Sidebar:
             return self.say({"work": "It is still working", "needs": "It still needs an answer"}.get(claude["state"], "It is already idle"))
         # tmux compares the time itself, so an answer that arrives right now is not dismissed with it
         tmux("if", "-F", "-t", target, f"#{{==:#{{@claude_since}},{claude['since']}}}", f"set -p -t {target} @claude_state idle", server=SERVER)
+        if self.view == "urgent":       # it moves to the bottom there; the keyboard stays, on the next one to deal with
+            waiting = [t for t in self.targets if t == target or (self.find(t)[2] or {}).get("state") in WAITING]
+            at = waiting.index(target)
+            self.cursor, self.follow = (waiting[at + 1:] or waiting[:at][::-1] or [target])[0], True
         self.due = 0
 
     def find(self, target):

@@ -11,7 +11,7 @@
 | Solid blue row with "here" | The tab you are in. Nothing else is ever blue. |
 | Orange, **Needs you** | It is waiting for a permission, an answer or a plan review, or it stopped on an error |
 | Green label, **Finished** | It is done and you have not looked yet. Below it is the start of the answer. The card lights up once when this happens. |
-| Green text, **Your turn** | You have seen the answer, or you stopped it yourself. It stays like this until you send a message or dismiss it. |
+| Blue-green text, **Your turn** | You have seen the answer, or you stopped it yourself. It stays like this until you send a message or dismiss it. |
 | Purple, **Working**, with a spinner | It is busy |
 | Grey, **Idle** | You dismissed it, or have not asked it anything yet |
 | White row | Selected with the keyboard. Below the list you can read your last request and its whole question or the start of its answer. |
@@ -29,7 +29,7 @@
 | Arrows or `j` `k`, `Tab`, `Shift+Tab` | Move by row, or by session |
 | `Enter` / `Esc` | Open / go back |
 | `u` | Up next, the same as the shortcut |
-| `d` | Dismiss a Claude you are done with: it becomes Idle |
+| `d` | Dismiss a Claude you are done with: it becomes Idle. In Urgent the next one is selected, so you can clear several in a row. |
 | `c` | New Claude in a new tab, in the folder of that session |
 | `n` `r` `x` | New session, rename, close. Closing always asks first. |
 | `Ctrl+Shift+S` | Hide or show the sidebar |

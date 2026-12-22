@@ -19,7 +19,7 @@ TMUX = shutil.which("tmux") or shutil.which("tmux", path=os.pathsep.join(PLACES)
 SLEEP = "exec sleep 600"
 PRINTING = threading.Lock()
 BLUE, WHITE, PEACH = "137;180;250", "239;241;245", "250;179;135"
-CARD = {"needs": "92;58;46", "work": "43;37;64", "done": "31;58;48"}
+CARD = {"needs": "92;58;46", "work": "43;37;64", "done": "31;58;48", "turn": "28;45;49"}
 LEAD, HIDE = "\x01", "\x1b[115;6u"           # Ctrl-a, and what Ghostty sends for Ctrl+Shift+S
 
 
@@ -562,6 +562,17 @@ def cards(w):
     w.check("an open request stays under Needs you", lambda: "Bash: Wait" in w.left())
     w.inner("respawn-pane", "-k", "-t", "beta:dev.1", "printf 'Waiting\\n\\n esc to interru…\\n'; " + SLEEP)
     w.check("once approved it shows as Working again", lambda: "Bash: Wait" not in w.left() and "Working 1" in w.left())
+    for title, want in (("Fix test_checkout_total_with_discount_code", "test_checkout_total_with"), ("See https://example.com/a-very-long-address/1234", "https://example.com/a-very"),
+                        ("GET /api/v1/users/12 fails", "GET /api/v1/users/12 fails")):
+        w.claude("alpha:three.1", "work", "Claude Code", 5, task=title)
+        w.check(f"of a title with one long word you see as much as fits: {want}", lambda: want in w.left())
+    w.claude("alpha:three.1", "done", "Newer answer", 100, task="Compare the two offers and tell me which one is cheaper over three years", said="The second answer in short", seen=True)
+    w.keyboard()
+    w.go_to("4 three")
+    w.term("resize-window", "-t", "term", "-x", 160, "-y", 24)
+    w.check("in a short window the answer of the selected one comes before your request", lambda: re.search(r"It said *\n *The second answer", w.left()))
+    w.term("resize-window", "-t", "term", "-x", 160, "-y", 60)
+    w.back()
     if sys.platform.startswith("linux"):
         (w.home / "bin/2.1.353").symlink_to(shutil.which("sleep"))
         w.inner("set", "-p", "-t", "alpha:two.1", "-u", "@claude_state")
@@ -626,6 +637,19 @@ def turns(w):
     w.back()
     fire("UserPromptSubmit", prompt="Again")
     w.check("a dismissed one works again after a new message", lambda: w.word("2 one") == "Working")
+    for tab, ago in (("two", 300), ("three", 200), ("five", 100)):
+        w.claude(f"alpha:{tab}.1", "done", f"Old {tab}", ago, said=f"Answer {tab}")
+    w.keyboard()
+    w.type("v")
+    until(lambda: "FINISHED" in w.left())
+    w.go_to("Old two")
+    for tab, then in (("two", "Old three"), ("three", "Old five")):
+        w.type("d")
+        w.check(f"after dismissing {tab} in Urgent, the next one is selected", lambda: w.state(f"alpha:{tab}.1") == "idle" and then in w.selected())
+    w.type("d")
+    w.check("so pressing d again and again clears them all", lambda: w.state("alpha:five.1") == "idle" and "FINISHED" not in w.left())
+    w.type("v")
+    w.back()
     w.record(states() <= {"needs", "work", "done", "idle"}, "older versions still understand every status that is stored", str(states()))
 
 
@@ -755,6 +779,7 @@ def alive_(w):
     w.record("Working" in w.left(), "next to the word, not instead of it")
     sparks = lambda: len(re.findall("[·✧✦] Finished", text()))
     w.same("no flourish while nothing finishes", sparks(), 0)
+    calm = set(re.findall(r"48;2;(\d+;\d+;\d+)", text())) | {BLUE, "166;227;161"}       # that green is the label
     w.claude("alpha:two.1", "done", "Task two", 0, said="It works")
     until(sparks)
     start, last, count = time.monotonic(), time.monotonic(), sparks()
@@ -764,11 +789,14 @@ def alive_(w):
         time.sleep(0.02)
     w.record(count > 8 and 0.6 < last - start < 1.6, f"a card lights up for {last - start:.1f} s when its Claude finishes", f"{count} frames")
     w.check("and then rests in its own colour", lambda: w.coloured("Task two", CARD["done"]) and w.coloured("It works", CARD["done"]))
+    opened = len(text())
     w.inner("select-window", "-t", "alpha:two")
     until(lambda: w.word("3 two") == "Your turn")
     w.inner("select-window", "-t", "alpha:home")
     time.sleep(2.5)
     w.same("it does that only once, also after you looked at it", sparks(), count)
+    glowing = set(re.findall(r"48;2;(\d+;\d+;\d+)", text()[opened:])) - calm - set(CARD.values())
+    w.same("and the card does not light up again either", glowing, set())
     for tab in ("one", "three"):
         w.claude(f"alpha:{tab}.1", "idle")
     until(lambda: "Working" not in w.left())
