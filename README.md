@@ -24,6 +24,7 @@ The installer only adds its own lines to your settings files, and copies each fi
 | Improvement | What it solves | Since | Set up by |
 | --- | --- | --- | --- |
 | [claude-sidebar](improvements/claude-sidebar/README.md) | Losing track of many Claude sessions: an always-visible list of what each one is doing, with notifications | 2026-12-19 | `./install` |
+| [brief](improvements/brief/README.md) | Vague requests: `/brief` asks what is missing and shows a short brief to approve before any work starts | 2026-12-22 | `./install` |
 | [terminal-tools](improvements/terminal-tools/README.md) | Rebuilding the terminal itself: tmux, Zsh, search and Git tools | 2026-09-26 | Claude, following its README |
 
 ## What does not belong in here
