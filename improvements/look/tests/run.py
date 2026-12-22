@@ -10,6 +10,13 @@ LOOK = Path(__file__).resolve().parent.parent
 ALL = LOOK.parent
 TMUX = shutil.which("tmux") or shutil.which("tmux", path="/opt/homebrew/bin:/usr/local/bin:/opt/local/bin")
 RESULTS = []
+PALETTE = {"text": "#cdd6f4", "subtext0": "#a6adc8", "overlay1": "#7f849c", "surface2": "#585b70", "surface1": "#45475a", "surface0": "#313244", "base": "#1e1e2e",
+           "mantle": "#181825", "blue": "#89b4fa", "mauve": "#cba6f7", "yellow": "#f9e2af", "green": "#a6e3a1", "peach": "#fab387", "red": "#f38ba8"}
+# From https://code.claude.com/docs/en/terminal-config.md; clawd_body, the small figure at the start, is not in that list but works.
+TOKENS = """claude claudeShimmer clawd_body text inverseText inactive inactiveShimmer subtle suggestion permission permissionShimmer remember success error warning
+    warningShimmer merged promptBorder promptBorderShimmer planMode autoAccept bashBorder ide fastMode fastModeShimmer effortUltra diffAdded diffRemoved diffAddedDimmed
+    diffRemovedDimmed diffAddedWord diffRemovedWord userMessageBackground userMessageBackgroundHover bashMessageBackgroundColor memoryBackgroundColor selectionBg
+    composerSidebarBackground rate_limit_fill rate_limit_empty briefLabelYou briefLabelClaude""".split()
 
 
 def record(good, label, detail=""):
@@ -64,6 +71,8 @@ def statusline(folder):
     same("and in a worktree, also without a branch", show({"cwd": str(tree)}), "webshop-two on 0123456\n")
     same("a folder without Git shows only its name", show({"cwd": str(bare)}), "notes\n")
     record("38;2;243;139;168m91%" in show(full, colours=True) and "38;2;205;214;244m42%" in show(full, colours=True), "a limit that is almost used up is red")
+    heat = lambda share: re.search(r"38;2;([0-9;]+)m" + str(share) + "%", show({"context_window": {"used_percentage": share}}, colours=True))[1]
+    same("below 70 it is calm, from 70 yellow, from 90 red", [heat(n) for n in (69, 70, 89, 90)], ["205;214;244", "249;226;175", "249;226;175", "243;139;168"])
     widths = {columns: show(full, columns).rstrip("\n") for columns in (200, 120, 110, 100, 80, 60, 50)}
     record(all(text and len(text) <= columns - 4 for columns, text in widths.items()), "it gets shorter in a narrow window", widths)
     record(all("Opus 5.6" in text and "42%" in text for text in widths.values()), "but always says the model and the context", widths)
@@ -78,9 +87,21 @@ def colours(folder):
     done = run("source-file", str(LOOK / "tmux.conf"))
     record(not done.returncode and not done.stderr + done.stdout, "tmux accepts every colour setting", done.stderr + done.stdout)
     record(not re.search(r"^\s*set.*status-right", (LOOK / "tmux.conf").read_text(), re.M), "the right side of the bar, which may save your sessions, is left alone")
+    used = set(re.findall("#[0-9a-f]{6}", (LOOK / "tmux.conf").read_text()))
+    record(len(used) > 5 and used <= set(PALETTE.values()), "tmux uses only colours from the palette", used - set(PALETTE.values()))
+    bar = run("show", "-gv", "status-style").stdout + run("show", "-gwv", "window-status-current-format").stdout
+    record("bg=" + PALETTE["base"] in bar and "fg=" + PALETTE["blue"] in bar, "the bar has the background of Ghostty, and blue for where you are", bar)
     run("kill-server")
+    lines = [line for line in (LOOK / "ghostty.conf").read_text().splitlines() if line and not line.startswith("#")]
+    same("Ghostty gets the theme by its exact name", lines, ["theme = Catppuccin Mocha"])
     theme = json.loads((LOOK / "claude-theme.json").read_text())
-    record(all(re.fullmatch("#[0-9a-f]{6}", value) for value in theme["overrides"].values()), "every colour of the Claude Code theme is written in a form it knows")
+    colours = theme["overrides"]
+    record(all(re.fullmatch("#[0-9a-f]{6}", value) for value in colours.values()), "every colour of the Claude Code theme is written in a form it knows")
+    unknown = {name for name in colours if name not in TOKENS and not re.fullmatch("(red|blue|green|yellow|purple|orange|pink|cyan)_FOR_SUBAGENTS_ONLY"
+                                                                                   "|rainbow_(red|orange|yellow|green|blue|indigo|violet)(_shimmer)?", name)}
+    record(theme["base"] == "dark" and not unknown, "and every name in it is one that Claude Code knows", unknown)
+    want = {"claude": "mauve", "text": "text", "permission": "peach", "success": "green", "error": "red", "warning": "yellow", "merged": "mauve", "ide": "blue"}
+    same("its main colours mean the same as in the sidebar", {name: colours[name] for name in want}, {name: PALETTE[colour] for name, colour in want.items()})
     words = (LOOK / "spinner-words.txt").read_text().splitlines()
     record(35 <= len(words) == len(set(words)) <= 45 and all(8 <= len(word) <= 32 and word == word.strip() for word in words), f"{len(words)} different spinner words of a good length", words)
 
@@ -117,7 +138,10 @@ def installer(folder):
         run(which)
     same("and installing again moves nothing around", contents(place), first)
     now = json.loads(first[".claude/settings.json"])
-    record(now["theme"] == "custom:catppuccin-mocha" and len(now["spinnerVerbs"]["verbs"]) == 40 and now["statusLine"]["command"].endswith("claude-statusline")
+    same("the theme that the settings name is there", first[".claude/themes/catppuccin-mocha.json"], (LOOK / "claude-theme.json").read_text())
+    kept = {f.read_text() for f in place.glob(".local/share/agentic-dev-setup/backups/*/*")}
+    record(set(mine.values()) <= kept, "your files are backed up first", kept)
+    record(now["spinnerVerbs"]["mode"] == "replace" and now["theme"] == "custom:catppuccin-mocha" and len(now["spinnerVerbs"]["verbs"]) == 40 and now["statusLine"]["command"].endswith("claude-statusline")
            and now["env"] == {"CLAUDE_CODE_TMUX_TRUECOLOR": "1"} and now["model"] == "opus" and now["hooks"]["Stop"][0] == {"hooks": [{"type": "command", "command": "say done"}]}, "your other settings and hooks stay", now)
     record(first[".tmux.conf"].index("<<< look") < first[".tmux.conf"].index("run '~/.tmux"), "the tmux plugin line stays last")
     path = place / ".claude/settings.json"
@@ -140,6 +164,16 @@ def installer(folder):
     now = json.loads(path.read_text())
     same("what you changed since then stays when you uninstall", (now["theme"], now["model"], now["env"], now["statusLine"]["command"], "spinnerVerbs" in now),
          ("light", "haiku", {"MINE": "yes"}, "echo mine", False))
+    place, run = home("padding", mine)
+    run("look")
+    path = place / ".claude/settings.json"
+    now = json.loads(path.read_text())
+    path.write_text(json.dumps(dict(now, statusLine=dict(now["statusLine"], padding=2)), indent=2) + "\n")
+    code = run("look", "check").returncode
+    run("look")
+    same("a padding that you add to the status line stays", (code, json.loads(path.read_text())["statusLine"]["padding"]), (0, 2))
+    run("look", "uninstall")
+    same("and uninstalling still puts back the status line you had", json.loads(path.read_text())["statusLine"], {"type": "command", "command": "echo mine"})
     place, run = home("empty", {})
     run("look")
     run("look", "uninstall")

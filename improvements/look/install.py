@@ -32,11 +32,19 @@ def remembered():
     return {"yours": {}, "ours": {}, **json.loads(read(REPLACED) or "{}")}
 
 
+def ours(key, value, old):
+    """Whether this is what we put there, now or in an earlier version. Our status line with a padding added is still ours."""
+    command = value.get("command") if key == "statusLine" and isinstance(value, dict) else None
+    return value is not None and (value in (OURS[key], old["ours"].get(key)) or command == str(PROGRAM))
+
+
 def needs():
     """Yield (must, message) for everything missing or too old."""
     python = version("/usr/bin/python3", "-IS", "-c", "import sys; print(sys.version)")
     if not python or python < (3, 9):
         yield True, "/usr/bin/python3 must be 3.9 or newer. " + ("Run: xcode-select --install" if MAC else "Update your system's python3 package.")
+    if (version(find("tmux") or "tmux", "-V") or (9,)) < (3, 4):
+        yield True, "tmux must be 3.4 or newer, because older ones do not know all of these colour settings."
     if (version(find("claude") or "claude", "--version") or (9,)) < (2, 1, 353):
         yield True, "Claude Code is older than 2.1.353, the version this was tested with. Run: claude update"
     if (version(find_ghostty() or "ghostty", "+version") or (9,)) < (1, 3):
@@ -67,13 +75,15 @@ def plan(install):
     now = settings()
     after, old = dict(now[1]), remembered()
     for key, value in OURS.items():
-        yours = pick(after, key) not in (value, old["ours"].get(key))
+        there = pick(after, key)
         if install:
-            if yours:                                   # ours from an earlier version does not count as yours
-                old["yours"][key] = pick(after, key)
-            old["ours"][key] = value
+            if not ours(key, there, old):
+                old["yours"][key] = there
+            elif key == "statusLine":
+                value = {**there, **value}              # with the padding you may have added
+            old["ours"][key] = OURS[key]
             put(after, key, value)
-        elif not yours:                                 # what you chose yourself since then stays
+        elif ours(key, there, old):                     # what you chose yourself since then stays
             put(after, key, old["yours"].get(key))
     return [(PROGRAM, read(HERE / "claude-statusline") if install else None),
             (THEME, read(HERE / "claude-theme.json") if install else None),
@@ -87,7 +97,7 @@ def warnings():
     """Settings of yours that ours replace."""
     now = settings()[1]
     for key, what in (("theme", "colour theme"), ("statusLine", "status line"), ("spinnerVerbs", "spinner words")):
-        if now.get(key) not in (None, OURS[key], remembered()["ours"].get(key)):
+        if now.get(key) is not None and not ours(key, now[key], remembered()):
             yield f"Your own {what} in {short(SETTINGS)} is replaced. Uninstalling puts it back."
     inside = False
     for line in (read(ghostty_conf()) or "").splitlines():
