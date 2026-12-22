@@ -4,12 +4,12 @@
   claude-sidebar         open tmux with the sidebar fixed on its left
   claude-sidebar list    show only the list, in any terminal
   claude-sidebar focus   move the keyboard to the sidebar (bound to your tmux prefix, then a)
-  claude-sidebar next    go to the next Claude that waits for you (your tmux prefix, then g)
+  claude-sidebar next    go to the next Claude that waits for you (your tmux prefix, then u)
   claude-sidebar reload  restart the list in open windows, after an update
   claude-sidebar hook    called by Claude Code hooks; reads the event JSON on stdin
 
 In the sidebar: arrows or j/k move, Tab goes to the next session, Enter opens,
-g goes to the next Claude that waits for you, d dismisses one you are done with,
+u goes to whoever is up next, d dismisses one you are done with,
 c starts a new Claude in the same folder, n makes a new session, r renames,
 x closes, v switches the view, Esc goes back. With the mouse: click opens,
 right-click closes. Closing always asks first. Ctrl+Shift+S hides the sidebar.
@@ -777,10 +777,10 @@ class Sidebar:
         if self.note and time.monotonic() < self.note_until:
             return [line, row((fit(self.note, cols - 2), "peach", True))]
         if self.cursor:
-            return [line, keys(("↑↓", "move"), ("Enter", "open"), ("Esc", "back")), keys(("g", "next waiting"), ("d", "dismiss")),
+            return [line, keys(("↑↓", "move"), ("Enter", "open"), ("Esc", "back")), keys(("u", "up next"), ("d", "dismiss")),
                     keys(("c", "new Claude"), ("n", "new session")), keys(("r", "rename"), ("x", "close"), ("v", "view"))]
         if self.frame.on and self.data and self.data["prefix"]:
-            return [line, keys((self.data["prefix"] + " g", "go to who waits")), keys((self.data["prefix"] + " a", "use the keyboard here"))]
+            return [line, keys((self.data["prefix"] + " u", "go to who waits")), keys((self.data["prefix"] + " a", "use the keyboard here"))]
         if self.data and not self.data["client"]:
             return [line, row(("tmux is not open in any window", "peach", False)), row(("Run: claude-sidebar", "peach", False))]
         return []
@@ -978,7 +978,7 @@ class Sidebar:
             self.leave()
         elif not self.targets:
             return False
-        elif key == "g":                        # also after the prefix, which does nothing here
+        elif key == "u":                        # also after the prefix, which does nothing here
             self.next()
         elif not self.cursor:
             if key in ("j", "k", "\x1b[A", "\x1b[B", "\t"):

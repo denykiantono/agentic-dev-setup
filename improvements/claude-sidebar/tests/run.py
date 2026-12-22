@@ -632,7 +632,7 @@ def turns(w):
 def next_(w):
     """The shortcut to the next Claude that waits for you."""
     w.inner("-f", "/dev/null", "new-session", "-d", "-s", "bare", SLEEP)
-    w.same("the key is not one that tmux uses itself", w.inner("list-keys", "-T", "prefix", "g") or "", "")
+    w.same("the key is not one that tmux uses itself", w.inner("list-keys", "-T", "prefix", "u") or "", "")
     w.inner("kill-server")
     until(lambda: w.inner("list-sessions") is None)
     w.session("alpha", "home", "a", "b", "c", "d")
@@ -652,7 +652,7 @@ def next_(w):
         """Where the shortcut takes you, or the same place if it does not move you."""
         old = w.at()
         w.type(LEAD)
-        w.type("g")
+        w.type("u")
         until(lambda: w.at() != old, 3)
         time.sleep(pause)
         return w.at().split(":")[1][0]
@@ -675,22 +675,22 @@ def next_(w):
     w.type(HIDE)
     until(lambda: not w.hidden() and "Map" in w.left())
     w.keyboard()
-    w.type("g")
-    w.check("g does the same in the sidebar", lambda: w.at().startswith("beta:f") and not w.in_sidebar())
+    w.type("u")
+    w.check("u does the same in the sidebar", lambda: w.at().startswith("beta:f") and not w.in_sidebar())
     w.keyboard()
     w.type(LEAD)
-    w.type("g")
+    w.type("u")
     w.check("and so does the whole shortcut", lambda: w.at().startswith("alpha:d") and not w.in_sidebar())
     for tab in ("alpha:a", "alpha:d", "beta:e", "beta:f", "beta:g", "beta:i"):
         w.claude(tab + ".1", "idle")
     w.type(LEAD)
-    w.type("g")
+    w.type("u")
     w.check("if nobody waits, it says so", lambda: "Nobody is waiting for you, 2 still working" in w.screen())
     w.same("and stays where you are", w.at(), "alpha:d.1")
     w.claude("alpha:d.1", "done", "Seen a while ago", 10, seen=True)
     until(lambda: "Nobody" not in w.screen())
     w.type(LEAD)
-    w.type("g")
+    w.type("u")
     w.check("if only the one in front of you waits, it says that", lambda: "Only this Claude is waiting for you" in w.screen())
 
 

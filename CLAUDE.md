@@ -9,7 +9,7 @@ This repo sets up one person's AI coding workflow on a new computer. They are no
 3. Run `./install`.
 4. Run `python3 improvements/claude-sidebar/tests/run.py`. It usually takes less than a minute and touches nothing of theirs. Everything should pass.
 5. Ask them to quit Ghostty completely and open it again. Closing the window is not enough on a Mac. If you are running inside Ghostty yourself, tell them this ends your session too, and that `claude --continue` brings it back.
-6. Check the parts the tests cannot: ask them to send a message to a Claude and confirm that it changes from Working to Finished, then to switch to another app while a Claude works and confirm that a notification appears. On a Mac, notifications for Ghostty must be allowed in System Settings.
+6. Check the parts the tests cannot: ask them to send a message to a Claude and confirm that it changes from Working to Finished, and to Your turn after they opened it, then to switch to another app while a Claude works and confirm that a notification appears. On a Mac, notifications for Ghostty must be allowed in System Settings.
 7. Ask whether they also want `improvements/terminal-tools`. It changes more, so follow its README with them.
 
 If something does not work on this system, fix it in this repo rather than only on this computer, run the checks again, and offer to commit it.
