@@ -754,6 +754,7 @@ def size_(w):
     w.record(max(counts.values()) <= 50, f"the Map takes {max(counts.values())} lines with all the room it wants, at most 50 are allowed", str(counts))
     w.same("and the list does not move when you switch tabs", len(set(counts.values())), 1)
     w.record(all(text in w.left() for text in ("as it is", "today?")), "the whole question can be read")
+    w.record("Here is the list, sorted by" in w.left(), "with this much room, one that is Your turn reminds you of its answer")
     w.record("~/" not in w.left() and "/docs" not in w.left(), "no line is spent on a path")
     w.keyboard()
     seen, picked = [], lambda: re.sub("[▁-▇]", "", w.white())     # without the bars, which move by themselves

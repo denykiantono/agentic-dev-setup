@@ -347,10 +347,10 @@ FIELDS = ["pane_id", "session_id", "window_id", "session_name", "window_index", 
 
 BARS = "\ue000\ue001\ue002\ue003"                    # mark the place of the four moving bars; ten frames a second go there
 # How much room there is, from a tall window to a full one. pad: half a line above and below the text of a card. apart: an
-# empty line between cards. spread: one between sessions. Then the most lines for a title, a question and an answer.
+# empty line between cards. spread: one between sessions. Then the most lines for a title, a question, an answer, and an answer you have already seen.
 # No lines for the title means one line for a whole Claude.
-Level = collections.namedtuple("Level", "pad apart spread title question answer")
-LEVELS = [Level(True, False, True, 2, 5, 3), Level(True, False, True, 2, 5, 1), Level(False, True, True, 2, 4, 1), Level(False, False, True, 2, 4, 1),
+Level = collections.namedtuple("Level", "pad apart spread title question answer again", defaults=[0])
+LEVELS = [Level(True, False, True, 2, 5, 3, 2), Level(True, False, True, 2, 5, 3), Level(True, False, True, 2, 5, 1), Level(False, True, True, 2, 4, 1), Level(False, False, True, 2, 4, 1),
           Level(False, False, True, 1, 2, 0), Level(False, False, True, 0, 2, 0), Level(False, False, False, 0, 1, 0)]
 GLOW, SPARKS = 1.2, "·✧✦✧·"                       # seconds that a card lights up when its Claude finishes
 
@@ -549,7 +549,7 @@ def status(a, room, word=True, when=True):
     """The status in words, with movement and for how long. In the tab you are in, "here" takes the place of the time."""
     label, colour, filled = look(a)
     spark = SPARKS[min(len(SPARKS) - 1, int(a["glow"] * len(SPARKS)))] + " " if a.get("glow") is not None else ""
-    parts = [(f" {spark}{label} ", "on_" + colour, True) if filled else (label, colour if a["state"] != "idle" else "faint", a["state"] != "idle")] * word
+    parts = [(f" {spark}{label} ", "on_" + colour, True) if filled else (label, colour if a["state"] != "idle" else "sub" if a["here"] else "faint", a["state"] != "idle")] * word
     end = [(" ", "sub", False)] * word + [(" here ", "on_blue", True)] if a["here"] else \
         [(f" {age(a['since']):>3}", "sub" if a["state"] != "idle" else "faint", False)] * bool(a["since"] and when)
     if a["here"] or size(parts + end) <= room:
@@ -572,7 +572,8 @@ def card(a, name, room, much, grouped=False):
         number = "" if grouped or not name[:1].isdigit() else name.split()[0] + " "
         right = status(a, 11, not grouped, grouped)
         lines = [line((number, "sub", False), (fit(a["title"], room - len(number) - size(right) - 1), "text", True), right=right)]
-    text, most = {"needs": (a["why"], much.question), "done": (a["said"], much.answer)}.get(a["state"], ("", 0))
+    text, most = {"needs": (a["why"], much.question), "done": (a["said"], much.answer),
+                  "turn": ("" if a["why"] == STOPPED else a["said"], much.again)}.get(a["state"], ("", 0))
     lines += [line((part, "peach" if a["state"] == "needs" else "sub", False)) for part in (wrap(text, room, most) if most else [])]
     if much.title:
         right = status(a, room - min(width(name), 20 if grouped else 12) - 1, not grouped)
