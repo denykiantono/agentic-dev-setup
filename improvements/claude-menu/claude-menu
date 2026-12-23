@@ -87,7 +87,8 @@ def menu(client, pane, title, items):
     rows = int((tmux("display", "-p", *there, "-t", pane, "#{client_height}") or "0").strip() or 0)
     if rows and rows < len(items) + 4:          # tmux shows nothing at all when a menu does not fit
         return say("The window is too small for the menu.", client)
-    args = ["display-menu", "-T", f" {title} ".replace("#", "##"), "-x", "C", "-y", "C", "-t", pane, *there]
+    # No colours of its own: the menu takes them from your tmux settings (the look improvement sets them)
+    args = ["display-menu", "-T", "#[bold] " + title.replace("#", "##") + " ", "-x", "C", "-y", "C", "-t", pane, *there]
     for item in items:
         args += [""] if item is None else [item[0].replace("#", "##"), item[1], item[2]]
     tmux(*args)
@@ -178,7 +179,7 @@ def tabs_menu(client, pane):
 def keys(client):
     lines = KEYS.strip("\n").splitlines()
     tmux("display-popup", *(["-c", client] if client else []), "-w", str(max(map(len, lines)) + 5), "-h", str(len(lines) + 3),
-         "-T", " Keys and tips (any key closes) ", "-E", f"{shlex.quote(ME)} keys-page")
+         "-T", "#[bold] Keys and tips #[nobold](any key closes) ", "-E", f"{shlex.quote(ME)} keys-page")
 
 
 def keys_page():
@@ -260,7 +261,7 @@ def edit(client):
         with open(LEVELS_FILE, "w") as f:
             f.write(LEVELS)
     editor = os.environ.get("EDITOR") or ("nano" if shutil.which("nano") else "vi")
-    tmux("display-popup", *(["-c", client] if client else []), "-w", "80%", "-h", "60%", "-T", " Choices for a new Claude ", "-E", f"{editor} {shlex.quote(LEVELS_FILE)}")
+    tmux("display-popup", *(["-c", client] if client else []), "-w", "80%", "-h", "60%", "-T", "#[bold] Choices for a new Claude ", "-E", f"{editor} {shlex.quote(LEVELS_FILE)}")
 
 
 def main(args):
