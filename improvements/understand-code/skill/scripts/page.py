@@ -1161,7 +1161,7 @@ class Builder:
             nav += f'<a href="#{key}">{name}{long}</a>'
             nav += "".join(f'<a class="sub" href="#{i}">{open_risk(label) if status else label}</a>' for i, label, status in below)
         extra = MORE_MINUTES * max(0, len(purposes) - 1)
-        aims = CORE_MINUTES[0] + extra, CORE_MINUTES[1] + extra
+        aims = CORE_MINUTES[0] + extra, CORE_MINUTES[1] + extra + 0.5 * (state == "checked")  # corrections add words
         for name, took, (aim, limit), tip in (("page", core, aims, f"Now: {', '.join(each)}. Cut terms, repeated facts and steps in which nothing changes. Never cut a written reason or a risk to save length."),
                                               ("code beside the steps", beside, CODE_MINUTES, "Shorten 'more', or show fewer lines of code.")):
             text = f"the {name} takes {took:.1f} minutes. Aim for {aim}: that is about {math.ceil((took - aim) * WORDS_PER_MINUTE)} words less. {tip}"

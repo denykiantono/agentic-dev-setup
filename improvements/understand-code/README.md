@@ -64,6 +64,7 @@ On 2026-12-24, agents read an explanation and answered 18 questions about it. Th
 - **After five minutes it is no better than a plain explanation.** It pays off when you read on. The plain explanation ends there.
 - **It is uneven.** In the last test it was best on the whole project (73%) and worst on the pull request (54%). With so few questions, these differences can be chance.
 - **Wrong or misleading statements:** 4 of 305 on these pages, 7 of 324 in the first version, 4 of 167 in the plain explanation. Open the linked code before you rely on a sentence.
+- **The check by a second agent is worth it:** on one new page it found 9 wrong or misleading sentences out of about 128.
 - **Not tried:** whether a person learns from a page, Firefox, Safari, a real Mac, and paper.
 
 ## Changing it
