@@ -200,7 +200,8 @@ def keys(client):
 
 
 def keys_page(tight=False):
-    sys.stdout.write("\n".join(keys_lines(tight)))          # no line break at the end, or the first line scrolls away
+    bold = lambda line: f"\x1b[1m{line}\x1b[22m" if line[:1] == " " and line[1:2].strip() else line       # the three headings
+    sys.stdout.write("\n".join(map(bold, keys_lines(tight))))       # no line break at the end, or the first line scrolls away
     sys.stdout.flush()
     try:
         import termios, tty
