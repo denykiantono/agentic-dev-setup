@@ -99,7 +99,7 @@ Rules for the writing:
 python3 SKILL/scripts/page.py build FOLDER --draft
 ```
 
-It lists every problem at once and builds only when all are solved. Fix the content, not the check. When it says a name does not appear in the repository, look it up again before you add it to `made_up`.
+It lists all problems it can find together, and builds only when they are solved. Fields of the wrong kind come first, and the rest after that. Fix the content, not the check. When it says a name does not appear in the repository, look it up again before you add it to `made_up`.
 
 After building, it lists removed code that the page never mentions, and sentences with words such as "only", "every" and "nothing". Look at the removed code once more. For each sentence, look for the one exception that makes it wrong.
 
@@ -107,7 +107,7 @@ Then check two things yourself: no sentence at the top may say that something al
 
 ## 6. Let a fresh agent check it, and hand over the draft
 
-In tests, about 1 statement in 20 was still wrong after its writer had checked the page. Start one fresh agent in the background, unless the user asked for a quick page. Give it only this, not your notes or your opinion:
+In tests, about 1 statement in 20 was still wrong after its writer had checked the page. Start one fresh agent in the background, unless the user asked for a quick page. If you have no tool for that, build the page without a flag and say that nobody else checked it. Give it only this, not your notes or your opinion:
 
 > Work in this order. (1) Repository PATH, commit SHA (before the change: BASE). Subject: TITLE OR AREA. Read the code and write down the three most serious ways it can fail or surprise, without opening the page. (2) Then open FOLDER/page.json. List every statement about why the code exists, what it does, how parts connect and what could break. Try to disprove each one in the code, its callers and its exceptions. Run code in a scratch copy only where that settles it and everything it needs is already installed. (3) Answer with the exact wrong or misleading sentences, the evidence and a correction, then the failures from step 1 that the page misses. Say so if you found nothing. Install nothing, delete nothing, open no browsers or windows, change nothing in the repository or the page, start no agents, send nothing to outside services.
 

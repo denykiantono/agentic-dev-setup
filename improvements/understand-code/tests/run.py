@@ -100,6 +100,11 @@ def slips(repo, out, folder, build, refused):
     refused("an empty status", lambda p: p["risks"][0].update(status=""), "'status' must be")
     refused("a link that is not complete", lambda p: p.update(idea="See [[shop/pay.py|here]]."), "link that is not complete")
     refused("a quote with the wrong lines", lambda p: p["choices"][0]["reason"].update(source="shop/pay.py:1", quote="already paid"), "It is in lines 5-5")
+    refused("a file named by two groups", lambda p: p["groups"][1]["files"].append("shop/pay.py"), "an earlier group already has")
+    refused("a list in a risk", lambda p: p["risks"][0].update(avoid=["Lock it."]), "risks 1, avoid: should be a text, not a list")
+    refused("yes where a number belongs", lambda p: p["weak_spot"].update(risk=True), "should be a whole number, not true or false")
+    code, said, _ = build(lambda p: p["cases"][0]["steps"][0].update(values=None, more=None))
+    ok("Traceback" not in said, "an empty field counts as missing", said)
     refused("a long quote", lambda p: (p["why"].update(source="notes:long.md", quote="so " * 40)), "why quote: has 40 words")
     code, said, _ = build(lambda p: (p["map"]["parts"][0].update(name="a name that is much too long for a box"), p["map"]["links"][0].update(label="a label that is much too long for any arrow")))
     ok(code == 1 and "is too long for its box" in said and "the arrow label" in said, "two faults in the map are reported together", said)
@@ -154,13 +159,27 @@ def names(tmp):
     for r in (tmp / "shop", repo):
         page("start", "--repo", r, "--project", HOME=str(home))
     ok(len(list((home / "code-pages").iterdir())) == 2, "two repositories with the same name get two folders")
-    code, said = page("start", "--repo", repo, "--project", "--at", "HEAD~1", HOME=str(home))
-    ok("was written for" in said, "an old page.json is pointed out", said)
+    again = lambda: page("start", "--repo", repo, "--project", "--at", "HEAD~1", HOME=str(home))[1]
+    ok("was written for" not in again(), "an empty page.json is not called old")
+    for f in (home / "code-pages").glob("*/project/page.json"):
+        f.write_text(json.dumps(page_))
+    page("start", "--repo", repo, "--project", HOME=str(home))
+    ok("was written for" in page("start", "--repo", repo, "--project", HOME=str(home))[1], "a page.json for another commit is pointed out, every time")
+    write(tmp, {"x/docs/N.md": "x", "y/docs/N.md": "y"})
+    code, said = page("start", "--repo", repo, "--diff", "main..feature", "--out", out, "--notes", tmp / "x/docs/N.md", tmp / "y/docs/N.md")
+    ok("notes:x/docs/N.md" in said and "notes:y/docs/N.md" in said and len(list(out.iterdir())) == 2, "also from folders with the same name, and two dots get their own folder", said)
+    code, said = page("start", "--repo", repo, "--diff", "main..feature..x", "--out", out)
+    ok(code == 1 and "Give two points" in said, "a third point is refused in words", said)
     sys.path.insert(0, str(PAGE.parent))
     import page as script
     ok(script.linked_issues("Fixes https://github.com/acme/tracker/issues/12, closes #5", "me/shop") == [("acme/tracker", "12"), ("me/shop", "5")], "an issue of another repository is read there")
-    kinds = {n: script.sort_of(n) for n in ("Makefile", "init.lua", "main.tf", "install", "README", ".gitignore", "a.yml", "LICENSE")}
-    ok([n for n, k in kinds.items() if k == "program"] == ["Makefile", "init.lua", "main.tf", "install"], "scripts without a known ending count as code", kinds)
+    script.Path.home = classmethod(lambda c: home)
+    whose = lambda path, github, **more: {"repo": str(path), "github": github, "name": "pr-5", "base": "1", "head": "2", **more}
+    write(home, {"code-pages/fork/project/target.json": json.dumps(whose("/x/fork", "me/tracker")), "code-pages/fork/broken/target.json": ""})
+    ok(script.pages_of(whose("/x/fork", "acme/tracker")).name == "fork" and script.pages_of(whose("/x/fork", None)).name == "fork", "a pull request to the original of a fork joins the other pages of the clone")
+    ok(script.pages_of(whose("/x/fork", "acme/other", foreign=True)).name == "other" and script.pages_of(whose("/y/fork", "you/fork")).name.startswith("fork-"), "an unrelated repository gets its own folder")
+    kinds = {n: script.sort_of(n) for n in ("Makefile", "init.lua", "main.tf", "install", "README", ".gitignore", "a.yml", "LICENSE", "authors.py", "Notice.tsx", "README.md")}
+    ok([n for n, k in kinds.items() if k == "program"] == ["Makefile", "init.lua", "main.tf", "install", "authors.py", "Notice.tsx"], "scripts without a known ending count as code", kinds)
 
 
 def main():

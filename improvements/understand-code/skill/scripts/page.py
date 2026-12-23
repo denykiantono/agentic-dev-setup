@@ -99,7 +99,7 @@ def sort_of(path):
         return "generated"
     if re.search(r"(^|/)(tests?|specs?|__tests__|testdata|fixtures)/|[._-](test|spec)\.|(^|/)test_|Tests?\.\w+$", path):
         return "tests"
-    if name.startswith(".") or name.split(".")[0] in ("license", "licence", "readme", "changelog", "notice", "authors", "copying") or re.search(
+    if name.startswith(".") or name in ("license", "licence", "readme", "changelog", "notice", "authors", "copying") or re.search(
             r"\.(md|mdx|txt|rst|adoc|json|jsonl|ya?ml|toml|ini|conf|cfg|properties|example|sample|env|log|ipynb|map|csv|tsv|xml|lock|svg|png|jpe?g|gif|webp|ico|pdf|mp4|webm|woff2?|ttf|zip|gz|po|pot)$", name):
         return "other"
     return "program"
@@ -168,9 +168,12 @@ class Repo:
             f["added"], f["deleted"] = (int(n) if n.strip().isdigit() else 0 for n in (stat + ["0", "0"])[:2])
         return files
 
+    def names(self, sha):
+        return [n for n in self.git("ls-tree", "-r", "-z", "--name-only", sha).split("\0") if n]
+
     def sizes(self, sha):
         """Lines of text per file at one commit, in one call."""
-        rows = (r.split("\t", 2) for r in self.git("diff", "--numstat", "--no-renames", EMPTY, sha).splitlines())
+        rows = (r.split("\t", 2) for r in self.git("diff", "--numstat", "-z", "--no-renames", EMPTY, sha).split("\0"))
         return {r[2]: int(r[0]) if r[0].isdigit() else 0 for r in rows if len(r) == 3}
 
     def changed_lines(self, base, head, *paths):
@@ -202,16 +205,26 @@ def slug(text):
 
 
 def repo_name(target):
-    """The name on the page. A pull request can come from another repository than the folder it is read in."""
-    return target["github"].split("/")[-1] if target["name"].startswith("pr-") and target.get("github") else Path(target["repo"]).name
+    """The name on the page: that of the local folder, unless the pull request belongs to an unrelated repository."""
+    return target["github"].split("/")[-1] if target.get("foreign") else Path(target["repo"]).name
+
+
+def saved(file):
+    """A target.json, or None if there is none that can be read."""
+    try:
+        t = json.loads(file.read_text())
+        return t if t["repo"] and t["base"] and t["head"] else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def pages_of(target):
     """The folder for the pages of one repository. Another repository with the same name gets its own."""
-    who = lambda x: x.get("github") or x["repo"]
+    who = lambda x: {x.get("github"), None if x.get("foreign") else x["repo"]} - {None, ""}
     root = Path.home() / "code-pages" / repo_name(target)
-    others = {who(json.loads(f.read_text())) for f in root.glob("*/target.json")}
-    return root if not others or who(target) in others else root.with_name(f"{root.name}-{hashlib.sha1(who(target).encode()).hexdigest()[:6]}")
+    others = [who(t) for t in map(saved, root.glob("*/target.json")) if t]
+    own = target["github"] if target.get("foreign") else target["repo"]
+    return root if not others or any(who(target) & x for x in others) else root.with_name(f"{root.name}-{hashlib.sha1(own.encode()).hexdigest()[:6]}")
 
 
 def linked_issues(text, github):
@@ -237,6 +250,7 @@ def start(args):
         # Fetch the objects only. No branch, tag or FETCH_HEAD is written.
         repo.git("fetch", "-q", "--no-write-fetch-head", "--no-tags", url, f"refs/pull/{number}/head", base_tip)
         if github != target["github"] and not repo.git("merge-base", head, "HEAD", check=False).strip():
+            target["foreign"] = True
             print(f"Careful: {repo.path} is not a clone of {github}. The pull request is read all the same, and the page carries the name {github}.")
         target.update(kind="change", github=github, name=f"pr-{number}", label=f"PR {number}: {pr['title']}",
                       base=repo.git("merge-base", base_tip, head).strip(), head=head)
@@ -268,12 +282,12 @@ def start(args):
     elif args.project:
         head = repo.commit(args.at)
         target.update(kind="project", name="project", label="The whole project", base=head, head=head,
-                      area=repo.git("ls-tree", "-r", "--name-only", head).splitlines())
+                      area=repo.names(head))
     elif args.area:
         if not args.files:
             sys.exit("--area needs --files: the paths or patterns that make up the area.")
         head = repo.commit(args.at)
-        every = repo.git("ls-tree", "-r", "--name-only", head).splitlines()
+        every = repo.names(head)
         chosen = [p for p in every if any(matches(p, f) for f in args.files)]
         lost = [f for f in args.files if not any(matches(p, f) for p in every)]
         if lost or not chosen:
@@ -291,11 +305,15 @@ def start(args):
             base = repo.git("merge-base", args.base, head).strip()
             label, name = f"Branch {args.branch}", slug(args.branch)
         elif args.diff and ".." in args.diff:
-            first, last = re.split(r"\.{2,3}", args.diff)
+            first, dots, last = re.fullmatch(r"(.*?)(\.{2,3})(.*)", args.diff).groups()
+            if ".." in last:
+                sys.exit("Give two points: --diff FROM..TO, or --diff FROM...TO for what TO has added since the two went apart.")
             base, head = repo.commit(first or "HEAD"), repo.commit(last or "HEAD")
-            if "..." in args.diff:  # as Git and GitHub mean it: since the two went apart
-                base = repo.git("merge-base", base, head).strip()
-            label, name = f"{first} to {last or 'HEAD'}", slug(args.diff)
+            first, last = first or "HEAD", last or "HEAD"
+            label = f"{first} to {last}"
+            if dots == "...":  # as Git and GitHub mean it: since the two went apart
+                base, label = repo.git("merge-base", base, head).strip(), f"{last} since it left {first}"
+            name = slug(label)
         else:
             sys.exit("Say what to explain: --pr, --commit, --branch, --diff, --area or --project.")
         target.update(kind="change", name=name, label=label, base=base, head=head)
@@ -309,28 +327,31 @@ def start(args):
     else:
         lines = repo.sizes(target["head"])
         target["files"] = [{"path": p, "old": p, "status": "same", "added": 0, "deleted": 0, "lines": lines.get(p, 0)} for p in target.pop("area")]
-    for note in args.notes or []:
-        file = Path(note).expanduser()
+    notes = list(dict.fromkeys(Path(n).expanduser().resolve() for n in args.notes or []))
+    for file in notes:
         if not file.is_file():
-            sys.exit(f"There is no file {note}.")
-        twins = sum(Path(n).name == file.name for n in args.notes) > 1
-        sources[f"notes:{file.resolve().parent.name}/{file.name}" if twins else f"notes:{file.name}"] = file.read_text(errors="replace")
+            sys.exit(f"There is no file {file}.")
+        # As much of the path as it takes to tell two notes with the same name apart.
+        tail = next(n for n in range(1, len(file.parts) + 1) if sum(x.parts[-n:] == file.parts[-n:] for x in notes) == 1)
+        sources["notes:" + "/".join(file.parts[-tail:])] = file.read_text(errors="replace")
     if os.environ.get("CLAUDE_CODE_SESSION_ID"):
         target["session"] = os.environ["CLAUDE_CODE_SESSION_ID"]
 
     root = Path(args.out).expanduser() if args.out else pages_of(target)
     folder = (root / target["name"]).resolve()
     folder.mkdir(parents=True, exist_ok=True)
-    was = json.loads((folder / "target.json").read_text()) if (folder / "target.json").exists() else target
+    was, now, page = saved(folder / "target.json") or target, [target["base"], target["head"]], folder / "page.json"
+    fresh = not page.exists() or page.read_text() == json.dumps(STARTER, indent=1)
+    target["written_for"] = now if fresh else was.get("written_for") or [was["base"], was["head"]]
     (folder / "target.json").write_text(json.dumps(target, indent=1))
     (folder / "sources.json").write_text(json.dumps(sources, indent=1, ensure_ascii=False))
-    if not (folder / "page.json").exists():
-        (folder / "page.json").write_text(json.dumps(STARTER, indent=1))
+    if fresh:
+        page.write_text(json.dumps(STARTER, indent=1))
     if target["kind"] == "change":
         (folder / "change.diff").write_text(repo.git("diff", "-M", target["base"], target["head"]))
     print(f"Folder:  {folder}\nHead:    {target['head']}")
-    if (was["base"], was["head"]) != (target["base"], target["head"]):
-        print(f"Careful: the page.json in this folder was written for {was['base'][:8]} to {was['head'][:8]}. Check every statement again, or start with an empty one.")
+    if target["written_for"] != now:
+        print(f"Careful: the page.json in this folder was written for {' to '.join(x[:8] for x in target['written_for'])}. Check every statement again, or start with an empty one.")
     if target["kind"] == "change":
         print(f"Base:    {target['base']}")
     size = {"program": 0, "tests": 0, "generated": 0, "other": 0}
@@ -358,13 +379,19 @@ def start(args):
 # ---------------------------------------------------------------- build
 
 
+def fields(names, **more):
+    """The form of one object in page.json: these names hold text, the others what is given."""
+    return {**dict.fromkeys(names.split(), str), **more}
+
+
 class Builder:
     def __init__(self, folder):
         self.folder = Path(folder).expanduser().resolve()
         self.target = json.loads((self.folder / "target.json").read_text())
         self.sources = json.loads((self.folder / "sources.json").read_text())
         try:
-            self.page = json.loads((self.folder / "page.json").read_text())
+            # An empty field (null) counts as missing.
+            self.page = json.loads((self.folder / "page.json").read_text(), object_hook=lambda d: {k: v for k, v in d.items() if v is not None})
         except json.JSONDecodeError as e:
             sys.exit(f"page.json is not valid JSON: {e}")
         self.repo = Repo(self.target["repo"])
@@ -380,18 +407,22 @@ class Builder:
     def bad(self, where, what):
         self.problems.append(f"{where}: {what}")
 
-    CODE = [{"notes": {}}]
-    SHAPE = {
-        "why": {}, "weak_spot": {}, "groups": [{"files": [str]}], "terms": [{}], "map": {"parts": [{}], "links": [{}]},
-        "cases": [{"start_values": {}, "steps": [{"values": {}, "show": CODE}]}], "risks": [{"refs": [str], "show": CODE}],
-        "choices": [{"reason": {}, "instead": {}, "show": CODE}], "also": [str], "not_checked": [str], "made_up": [str], "corrected": [str],
-    }
+    REASON = fields("from text source quote")
+    CODE = [fields("ref", notes={})]
+    STEP = fields("part from title say more evidence", values={}, show=CODE)
+    SHAPE = fields("title idea", why=REASON, weak_spot=fields("text", risk=int), terms=[fields("term meaning")],
+        groups=[fields("name say read note", files=[str], risk=int)],
+        map={"parts": [fields("id name does ref", at=[int], outside=bool)], "links": [fields("from to label ref")]},
+        cases=[fields("name situation evidence outcome lesson command", start_values={}, steps=[STEP], splits_at=int, shows_risk=int, group=int)],
+        risks=[fields("title status evidence when then because avoid", refs=[str], show=CODE, group=int)],
+        choices=[fields("title say", reason=REASON, instead=fields("option cost"), show=CODE, group=int)],
+        also=[str], not_checked=[str], made_up=[str], corrected=[str])
 
     def shape(self, thing, form, where):
         """Is this a text, a list or an object, as page-json.md says. What is missing is reported later."""
-        want = str if form is str else type(form)
-        if not isinstance(thing, want):
-            self.bad(where, f"should be {({str: 'a text', list: 'a list [...]', dict: 'an object {...}'})[want]}, not {type(thing).__name__}.")
+        want, words = form if isinstance(form, type) else type(form), {str: "a text", int: "a whole number", bool: "true or false", list: "a list [...]", dict: "an object {...}"}
+        if type(thing) is not want:
+            self.bad(where, f"should be {words[want]}, not {words.get(type(thing), 'this')}.")
         elif want is list:
             for i, x in enumerate(thing, 1):
                 self.shape(x, form[0], f"{where} {i}")
@@ -657,14 +688,14 @@ class Builder:
                 lost.append(f["path"])
             else:
                 mine[i].append(f)
-                hit.add(pattern)
+                hit.add((i, pattern))
         for path in lost[:20]:
             self.bad("groups", f"{path} is in no group.")
         if len(lost) > 20:
             self.bad("groups", f"and {len(lost) - 20} more files are in no group.")
-        for g in items:
+        for i, g in enumerate(items):
             for p in g.get("files") or []:
-                if p not in hit:
+                if (i, p) not in hit:
                     self.bad(f"group {g.get('name')}", f"'{p}' matches no file, or only files that an earlier group already has.")
         out = ""
         for i, (g, files) in enumerate(zip(items, mine), 1):
@@ -1057,6 +1088,8 @@ class Builder:
     def build(self, state=None, quiet=False):
         p, t = self.page, self.target
         self.shape(p, self.SHAPE, "page.json")
+        if isinstance(p, dict) and "what" in p:
+            self.shape(p["what"], fields("before now") if isinstance(p["what"], dict) else str, "what")
         if self.problems:
             print(f"NOT BUILT. {len(self.problems)} part(s) of page.json have the wrong form. Correct them first:")
             for x in self.problems:
@@ -1151,7 +1184,7 @@ class Builder:
                  "CSS": (ASSETS / "page.css").read_text(), "JS": (ASSETS / "page.js").read_text()}
         out = re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: fill[m[1]], (ASSETS / "page.html").read_text())
         (self.folder / "page.html").write_text(out)
-        self.target["state"] = state
+        self.target.update(state=state, written_for=[t["base"], t["head"]])
         (self.folder / "target.json").write_text(json.dumps(self.target, indent=1))
         if quiet:
             return 0
