@@ -30,7 +30,7 @@ export function placeOf(claude, most = 36) {
 }
 
 /** The same tab keeps the same look for as long as it is open. */
-export const lookOf = claude => (parseInt(claude.id.replace(/\D/g, ''), 10) || 0) % LOOKS;
+export const lookOf = claude => (parseInt(`${claude.id}`.replace(/\D/g, ''), 10) || 0) % LOOKS;
 
 export function age(since, now) {
     const s = Math.max(0, now - since);

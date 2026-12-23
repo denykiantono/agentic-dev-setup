@@ -61,7 +61,7 @@ tmux source-file ~/.tmux.conf
 - **The first line never holds up the menu:** the sidebar gets 0.3 seconds to say who is up next. After that, or when the answer makes no sense, the line says "Go to who is up next", and the key works all the same.
 - **A letter never lies:** a line shows a letter only when that key does the same after your prefix. That is why "New session" and "Tabs and splits" have none.
 - **Space:** the biggest key, and the least missed. It used to switch between tmux's ready-made split layouts.
-- **`?`:** the key where tmux keeps its help. Its own list of every key is still there: `Ctrl-a` then `:`, and type `list-keys -N`.
+- **`?`:** the key where tmux keeps its help. Its own list of every key is still there: `Ctrl-a` then `:`, and type `list-keys -N`. After uninstalling, `?` is tmux's again from the next start of tmux; to have it at once, run `tmux bind '?' list-keys -N`.
 - **`/diff` is typed, not rebuilt:** Claude Code's own view already shows what changed, also for files that its helpers wrote. It only lists files inside Git projects.
 - **Your draft is safe:** grey text at the prompt is Claude's own suggestion; anything else counts as yours, and then nothing is typed.
 - **The name you give goes to the tab and to the conversation,** so the sidebar, the tab bar and Claude's list of old conversations all say the same. Quotes and the signs `` \ # ; $ ` `` are left out of it, because tmux or a shell could take them for a command.
@@ -81,7 +81,7 @@ It takes about a minute and touches nothing of yours: temporary home folders, tw
 
 | Tested on | Result |
 | --- | --- |
-| Ubuntu 24.04, tmux 3.4, the checks above | 99 pass |
+| Ubuntu 24.04, tmux 3.4, the checks above | 101 pass |
 | From the key to the menu on the screen, with six tabs with a stand-in Claude | About 90 thousandths of a second; 75 before the first line named who is next |
 | `/diff` typed into a real Claude Code 2.1.357 | Opens the list of changed files; tried by hand |
 | Grey suggestion text of a real Claude Code told apart from your own words | Not yet tried |

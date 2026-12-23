@@ -280,7 +280,8 @@ def tabs_menu(client, pane):
         ("Split left and right", "%", f"split-window -h {here}"),
         ("Split top and bottom", '"', f"split-window -v {here}"),
         ("Make this split full size, or back", "z", "resize-pane -Z"),
-        ("Name this tab", ",", f'command-prompt -I "##W" -p "{NAME_TAB}" "rename-window -- \\"%%%\\""'),
+        # the name goes through an option of its own: given to rename-window as it is, tmux would run a #(...) in it as a command
+        ("Name this tab", ",", f'command-prompt -I "##W" -p "{NAME_TAB}" "set -g @tab_name \\"%%%\\" ; rename-window -- \\"##{{@tab_name}}\\" ; set -gu @tab_name"'),
         None,
         ("Close this split", "x", f'confirm-before -p "{late(CLOSE_SPLIT)}" kill-pane'),
         ("Close this tab", "&", f'confirm-before -p "{late(CLOSE_TAB)}" kill-window'),
@@ -289,14 +290,18 @@ def tabs_menu(client, pane):
 
 def keys(client):
     there = ["-c", client] if client else []
-    rows, lines = int((tmux("display", "-p", *there, "#{client_height}") or "0").strip() or 0), keys_lines()
+    cols, rows = map(int, (tmux("display", "-p", *there, "#{?client_width,#{client_width} #{client_height},0 0}") or "0 0").split())
+    lines, small = keys_lines(), "The window is too small for the keys page."
     tight = bool(rows) and rows < len(lines) + 3
     if tight:                               # a low window: no empty lines and no frame
         lines = keys_lines(tight=True)
         if rows < len(lines) + 1:
-            return say("The window is too small for the keys page.", client)
+            return say(small, client)
+    width = max(map(len, lines)) + 5
+    if cols and cols < width - (5 if tight else 3):     # a narrow window: tmux would show nothing at all
+        return say(small, client)
     frame = ["-B", "-h", str(len(lines) + 1)] if tight else ["-h", str(len(lines) + 3), "-T", f"#[fg={TEXT},bold] Keys and tips #[fg={SOFT},nobold](any key closes) "]
-    tmux("display-popup", *there, "-w", str(max(map(len, lines)) + 5), *frame, "-E", f"{shlex.quote(ME)} keys-page{' tight' if tight else ''}")
+    tmux("display-popup", *there, "-w", str(min(width, cols or width)), *frame, "-E", f"{shlex.quote(ME)} keys-page{' tight' if tight else ''}")
 
 
 def keys_page(tight=False):

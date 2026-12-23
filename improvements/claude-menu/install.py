@@ -58,4 +58,5 @@ if __name__ == "__main__":
           "To use it: run tmux source-file " + short(tmux_conf()) + " once. Then press your tmux prefix and Space."
           "\nSpace used to switch between tmux's ready-made split layouts; that is gone. ? used to list every key of tmux; now it opens"
           "\nthe page with the keys worth knowing. The full list is still there: your prefix, then :, then type list-keys -N",
-          "Removed. tmux keeps the keys until it is restarted.")
+          "Removed. tmux keeps the keys until it is restarted. To have ? list every key again before that:"
+          "\ntmux bind '?' list-keys -N")

@@ -497,7 +497,7 @@ def plainly(name):
 
 def says_nothing(name):
     """True for a name that nobody chose: of a shell, of Claude's own program, or the version number a Mac calls that by."""
-    return plainly(name) in NOTHING or bool(re.fullmatch(r"\d+\.\d+\.\d+", name.strip()))
+    return not name.strip() or plainly(name) in NOTHING[1:] or bool(re.fullmatch(r"\d+\.\d+\.\d+", name.strip()))
 
 
 def title_of(p):
@@ -511,19 +511,30 @@ def title_of(p):
     return short_paths(p["@claude_task"]) or (p["window_name"] if title == p["host"] else title or p["window_name"])
 
 
+@functools.lru_cache(maxsize=4096)
+def readable(text):
+    """What tmux says, without signs that have no width of their own. The terminal and tmux do not agree on how wide
+    those are, as in a warning sign, which leaves stray letters behind. Letters with an accent become one sign."""
+    text = text.replace("\\$", "$")         # tmux writes \$ for a $
+    if text.isascii():
+        return text
+    text = "".join(" " if unicodedata.category(c) in ("Cc", "Zl", "Zp") else c for c in unicodedata.normalize("NFC", text))
+    return "".join(c for c in text if unicodedata.category(c) != "Cf" and not "\ufe00" <= c <= "\ufe0f" and not "\U0001f3fb" <= c <= "\U0001f3ff")
+
+
 def load(mine=""):
     out = tmux("list-clients", "-F", SEP.join(["C", "#{client_activity}", "#{client_name}", "#{session_name}", "#{prefix}"]), ";",
                "list-panes", "-a", "-F", SEP.join(["P"] + ["#{%s}" % f for f in FIELDS]), server=SERVER)
     if out is None:
         return None
-    rows = [line.split(SEP) for line in out.splitlines()]
+    rows = [[readable(text) for text in line.split(SEP)] for line in out.split("\n")]      # not splitlines(), which also breaks a title in two at rarer signs
     clients = [(int(r[1] or 0), r[2], r[3], key_name(r[4])) for r in rows if r[0] == "C" and len(r) == 5]
     client = next((c for c in clients if c[1] == mine), None) or max(clients, default=(0, "", "", ""))
     sessions = {}
     for r in rows:
         if r[0] != "P" or len(r) != len(FIELDS) + 1:
             continue
-        p = dict(zip(FIELDS, (text.replace("\\$", "$") for text in r[1:])))     # tmux writes \$ for a $ in what the hook stored
+        p = dict(zip(FIELDS, r[1:]))
         session = sessions.setdefault(p["session_id"], {"name": p["session_name"], "target": p["session_id"], "windows": {},
                                                           "here": p["session_name"] == client[2]})
         visible = p["session_name"] == client[2] and p["window_active"] == "1"
@@ -556,7 +567,7 @@ def load(mine=""):
 
 
 def width(text):
-    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+    return sum(0 if unicodedata.category(c) in ("Mn", "Me") else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
 
 
 def fit(text, room):
@@ -910,6 +921,8 @@ def paint(r, cols, cursor):
             if spots:
                 picked = at in spots and spots[at] == cursor
             for c in text:
+                if at + width(c) > cols:        # a line that is too wide would go on in the next row, and the last one would scroll the screen
+                    break
                 label = ";48;" in RGB[ink] and not (spots and picked)       # it brings its own background
                 bg = PANEL if label else ground(at) if carded or chosen else mix(PANEL, RGB["text"], 2 * LIFT) if picked else PANEL
                 lit = picked and (spots or ink in ("sub", "dim"))           # grey names turn light under the keyboard
@@ -1275,10 +1288,12 @@ class Sidebar:
 
     def rename(self, target):
         session, window, _ = self.find(target)
+        if session:             # through an option, because -I itself ends at a comma and reads # and % as signs of its own
+            tmux("set", "-g", "@claude_rename", (window or session)["name"], server=SERVER)
         if window:
-            self.prompt("-I", window["name"], "-p", "Rename tab:", f"rename-window -t '{window['target']}' -- \"%%%\"")
+            self.prompt("-I", "#{@claude_rename}", "-p", "Rename tab:", f"rename-window -t '{window['target']}' -- \"%%%\"")
         elif session:
-            self.prompt("-I", session["name"], "-p", "Rename session:", f"rename-session -t '{session['target']}' -- \"%%%\"")
+            self.prompt("-I", "#{@claude_rename}", "-p", "Rename session:", f"rename-session -t '{session['target']}' -- \"%%%\"")
 
     def new_claude(self, target):
         """Open a tab in the same session and folder, and type "claude" there for you."""

@@ -551,6 +551,14 @@ def manage(w):
     w.check("and opens the new session", lambda: w.at().startswith("fresh:"))
     w.check("in the folder of the tab you were in, not in the home folder",
             lambda: w.inner("display", "-p", "-t", "fresh:", "#{pane_current_path}") == os.path.realpath(w.home / "work/folder"))
+    w.inner("rename-window", "-t", "fresh:", "tea, 50% ##1")
+    until(lambda: "tea, 50% #1" in w.left())
+    w.keyboard()
+    w.go_to("tea, 50% #1")
+    w.type("r")
+    until(lambda: "Rename tab:" in w.screen())
+    w.type(" ok\r")
+    w.check("a name with a comma, % or # comes back whole when you rename it", lambda: w.tabs("fresh") == ["tea, 50% #1 ok"])
     w.type(HIDE)
     until(w.hidden)
     w.keyboard()
@@ -1083,6 +1091,13 @@ def names(w):
     w.check("a dollar sign in a command is shown as it is, without a backslash before it", lambda: "▌ Bash: echo $HOME/notes " in w.left() and "\\" not in w.left())
     w.claude("webshop:1.1", "work", "Invoice export as one PDF", 60, "1 still running in background")
     w.check("a working one whose turn ended while a helper still runs says so on its card", lambda: "▌ 1 still running in background " in w.left())
+    w.claude("webshop:1.1", "done", "Two\x85lines\u2028in a title", 60, said="\u26a0\ufe0f mind the \u2764\ufe0f gap")
+    w.check("a title with a rare line break in it does not make its tab disappear", lambda: "1 invoice-export" in w.left() and "Two lines in a title" in w.left())
+    w.check("signs without a width of their own are left out, because they leave stray letters behind", lambda: "▌ \u26a0 mind the \u2764 gap  " in w.left() and "\ufe0f" not in w.left())
+    w.inner("rename-window", "-t", "webshop:2", "\U0001f680")
+    w.check("a tab that you named with only a picture keeps that name", lambda: "▌ 2 \U0001f680 " in w.left())
+    w.inner("rename-session", "-t", "webshop", "shop $b")
+    w.check("a session with a dollar sign in its name still says where you are", lambda: "$b" in w.left() and w.here("4 home"))
 
 
 def poke(w):
@@ -1364,6 +1379,14 @@ def rows_(w):
     below = next((line for line in grey if "↓" in plain(line)), "")
     w.record(re.search(r"↓ \d+ Claudes below", plain(below)) and "38;2;166;173;200" in below.split("↓")[0], "when nobody out of sight needs you or finished, that line is grey and counts them", plain(below))
 
+    wide = []
+    for cols in range(20, 61, 4):
+        for lines in (8, 12, 20, 30, 45, 60):
+            for view, cursor in (("map", None), ("urgent", "%0")):
+                picture = screen(sidebar(moment(MIXED[:7]), view, cursor), lines, cols)
+                wide += [(cols, lines, plain(line)) for line in picture if m.width(plain(line)) > cols]
+    w.same("from 20 to 60 columns and 8 to 60 rows no line is wider than the list, so none goes on in the next row", wide[:3], [])
+
     grid = {}
     for counts in range(16):
         states = [state for bit, state in enumerate(("needs", "done", "turn", "work")) if counts >> bit & 1 for _ in range(bit + 1)]
@@ -1629,6 +1652,14 @@ def install(w):
     folder, run = home("snap-outside", **dict(with_snap, XDG_DATA_HOME=str(w.home / "real-home/.local/share")))
     run()
     w.record(app in contents(folder) and not (w.home / "real-home").exists(), "with another home folder, nothing is written outside it")
+
+    outside = {"ghostty/config": "font-size = 14\n", "tmux/tmux.conf": "set -g mouse on\n"}
+    for name, text in outside.items():
+        (w.home / "real-config" / name).parent.mkdir(parents=True)
+        (w.home / "real-config" / name).write_text(text)
+    folder, run = home("config-outside", SETUP_SYSTEM="Linux", XDG_CONFIG_HOME=str(w.home / "real-config"))
+    run()
+    w.same("nor in the settings of the real one", (contents(w.home / "real-config"), ".tmux.conf" in contents(folder)), (outside, True))
 
     broken = dict(mine, **{".claude/settings.json": "{ not json"})
     folder, run = home("broken", broken, SETUP_SYSTEM="Linux")

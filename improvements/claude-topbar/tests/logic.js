@@ -177,6 +177,27 @@ await pass(1);
 same('with one that is too old too', bar(), 'claude-sidebar is too old');
 top.disable();
 
+// ---- lines that are not as they should be
+
+for (const line of ['null', '{}', '{"claudes": [null]}', '{"claudes": 5}', '{"claudes": [{"id": "%1", "state": "work", "window": "a", "title": 5}', '']) {
+    warnings.length = 0;
+    await start(line);
+    await pass(599);
+    record(`600 seconds of ${line || 'an empty line'}: few messages in the log, and no timer that keeps running`, warnings.length < 25 && clock.timers.size <= 1, `${warnings.length}, ${clock.timers.size}`);
+    top.disable();
+}
+warnings.length = 0;
+const {id: _id, ...nameless} = one(1, 'work', 'export');
+await start([nameless]);
+await pass(2);
+same('one without an id is drawn too, instead of an error in every picture', [bar(), crews(), warnings], ['1 working', [1], []]);
+await update(Array.from({length: 40}, (_, i) => one(i, ['needs', 'done', 'turn', 'work', 'idle'][i % 5], '', {title: '', session: ''})));
+top._indicator.menu.open();
+await pass(2);
+same('forty without a name are all in the list', [cards().length, warnings], [40, []]);
+top.disable();
+same('and nothing is left of them', left(), [0, 0, 0, 0]);
+
 // ---- on and off, as when you lock and unlock the screen
 
 for (let i = 0; i < 20; i++) {

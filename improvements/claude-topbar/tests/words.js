@@ -29,6 +29,7 @@ same('an answer is not cut in the middle of a word', [cutWords('The export works
 same('nor in the middle of a sign, and not with a loose comma', [cutWords('✨'.repeat(30), 10), cutWords('One, two, three', 10)], [`${'✨'.repeat(9)}…`, 'One, two…']);
 same('ages', [0, 990, 700, 1000 - 7200].map(s => age(s, 1000)), ['', 'now', '5m', '2h']);
 same('a look stays with its tab', [lookOf({id: '%5'}), lookOf({id: '%5'}), lookOf({id: '%6'})], [1, 1, 2]);
+same('without an id it still has a look: an error here would come back in every picture', lookOf({}), 0);
 
 const SIZE = 48;
 function pixels(options) {

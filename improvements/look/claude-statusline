@@ -143,8 +143,8 @@ def shared(data):
     if said[0] != "11" or len(said) < 8:                                # our lines are not in this tmux, or the bar is hidden
         return set()
     changes, there = [], set()
-    for (key, _, name, _), known in zip(LIMITS, (said[1:4], said[4:7])):
-        old = (int(known[0]), int(known[1])) if known[0].isdigit() and known[1].isdigit() else None
+    for (key, _, name, most), known in zip(LIMITS, (said[1:4], said[4:7])):
+        old = (int(known[0]), int(known[1])) if known[0].isdigit() and known[1].isdigit() and int(known[1]) < time.time() + most else None
         new = newest(mine[key], old)
         if new and new[1] > time.time():
             there.add(key)
@@ -173,7 +173,7 @@ def line(data, dropped, state, in_bar):
     cut = lambda text: text if len(text) <= longest else text[:longest - 1] + "…"
     share = percent(get(data, "context_window", "used_percentage"))
     folder = where(data)
-    on, place = branch(folder), os.path.basename(folder.rstrip("/"))
+    on, place = ("".join(c if c.isprintable() else "?" for c in name) for name in (branch(folder), os.path.basename(folder.rstrip("/"))))
     parts = []
     if share is not None:
         full = min(8, round(share * 8 / 100))
@@ -225,4 +225,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:                                       # what this prints is under every Claude: better no line than an error there
+        pass

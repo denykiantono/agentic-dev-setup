@@ -10,7 +10,7 @@ Only its own lines are added to or removed from your files. Every file it change
 is first copied to ~/.local/share/agentic-dev-setup/backups. Where Ghostty is a snap, it
 also adds the small file without which GNOME drops Ghostty's notifications.
 """
-import os, re, sys
+import os, pwd, re, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -18,6 +18,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
 from settings_files import BIN, HOME, MAC, PLUGINS, SETTINGS, Block, find, find_ghostty, ghostty_conf, read, settings, settings_text, short, start, tmux_conf, version
 
+if HOME != Path(pwd.getpwuid(os.getuid()).pw_dir) and HOME not in Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config").parents:
+    del os.environ["XDG_CONFIG_HOME"]       # a trial in another home folder: this still points to your real settings
 PROGRAM = BIN / "claude-sidebar"
 OURS = re.compile(r"claude[- ]sidebar", re.I)
 

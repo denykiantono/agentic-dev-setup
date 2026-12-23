@@ -64,6 +64,6 @@ It takes about ten seconds and touches nothing of yours: tmux servers of its own
 
 | Tested on | Result |
 | --- | --- |
-| Ubuntu 24.04, tmux 3.4, the checks above | 46 pass |
+| Ubuntu 24.04, tmux 3.4, the checks above | 47 pass |
 | macOS | Not yet tried |
 | In a real Ghostty window: Esc feels instant, the recap after a break | Not yet tried |

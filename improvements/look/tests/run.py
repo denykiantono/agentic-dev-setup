@@ -140,6 +140,9 @@ def statusline(folder):
          ["usage   week 69%", f"usage   week 70%, resets {clock(19 * 3600)}", f"usage   week 70%, resets {clock(21 * 3600, True)}"])
     same("values that are null or of another kind are left out", show({"model": None, "cwd": 5, "context_window": {"used_percentage": None}, "rate_limits": []}), "")
     same("text that is not JSON is ignored", show("oops"), "")
+    same("nor is anything nested far too deep", show("[" * 200000), "")
+    same("a new line or a colour code in a folder's name stays out of the line", show({"cwd": "/tmp/two\nlines\x1b[31m"}, colours=True).count("\n"), 1)
+    same("and is drawn as a question mark", show({"cwd": "/tmp/two\nlines\x1b[31m"}), "two?lines?[31m\n")
     same("the branch is found from a folder inside", show({"cwd": str(repo / "src/pages")}), "pages on fix/discount\n")
     same("and in a worktree, also without a branch", show({"cwd": str(tree)}), "shop-two on 0123456\n")
     same("a folder without Git shows only its name", show({"cwd": str(bare)}), "notes\n")
@@ -319,6 +322,12 @@ def bar(folder):
         b("set", "-g", "@claude_usage_week_until", str(int(time.time()) - 1))
         same("and without any limit the word usage goes too", after(b.shows(lambda text: "week" not in text))[:-6], date())
 
+        b("set", "-g", "@claude_usage_5h_until", "99999999999999999999", ";", "set", "-g", "@claude_usage_week_until", str(NOW + 90 * 86400))
+        said = b.says(told(five=6, week=36))
+        text = b.shows(lambda text: "week 36%" in text)
+        record(said == line and "5 hours 6%" in text and "week 36%" in text, "a stored end that lies impossibly far away does not stick, and breaks nothing", (said, text))
+        b("set", "-g", "@claude_usage_5h_until", "1", ";", "set", "-g", "@claude_usage_week_until", "1")
+
         # when the bar does not show them, the status line does
         kept = f"{line}   usage   5 hours 6%, resets {clock(4 * 3600)}   week 36%"
         same("a limit without a time cannot be shared, so it stays in the status line", b.says(dict(here, rate_limits={"seven_day": {"used_percentage": 5}})), line + "   usage   week 5%")
@@ -367,6 +376,12 @@ def waiting(folder):
         record("48;2;24;24;37" in coloured, "the bar is as dark as the sidebar", coloured)
         b.mark("webshop:1", state="needs", since=100)
         record("1 api   2 needs" in b.text(), "the tab you are in needs no word: you are looking at it", b.text())
+    with Bar(folder) as b:
+        trap = b.home / "trap"
+        b.says({"rate_limits": limits(6, week=36)})
+        b("rename-session", "-t", "webshop", f"##(touch {trap})")           # tmux itself makes one # of the two
+        text = b.shows(lambda _: trap.exists(), 2)
+        record("#(touch" in text and "week 36%" in text and not trap.exists(), "a session whose name looks like a command is only a name: nothing runs", (text, trap.exists()))
     with Bar(folder) as b:
         b.tab("shell", command="exec sleep 600", state="needs", since=100)
         pane = b.tab("split")

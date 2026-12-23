@@ -457,7 +457,7 @@ def questions(folder):
 
     try:
         pane = w.tab("busy")
-        w.inner("split-window", "-t", pane, "-c", str(w.shop))             # a split without a Claude, which you are in
+        pane_left = w.inner("split-window", "-P", "-F", "#{pane_id}", "-t", pane, "-c", str(w.shop))     # a split without a Claude, which you are in
         choose("x")
         record(w.sees("Close this split? (y/n)") and "busy." not in w.screen(), "closing a split asks first", w.screen())
         w.press("n")
@@ -477,6 +477,16 @@ def questions(folder):
         record(w.sees("Name for this tab: busy"), "naming a tab asks in plain words, with the name it has", w.screen())
         w.press("Escape")
         w.gone("Name for this tab")
+        odd = f"C# #S #(touch {w.folder}/pwned)"
+        choose(",")
+        w.sees("Name for this tab: busy")
+        w.press("C-u")
+        w.type(odd)
+        w.press("Enter")
+        until(lambda: "busy|" not in "".join(w.tabs()))
+        time.sleep(0.5)
+        record(any(line.startswith(odd + "|") for line in w.tabs()) and not (w.folder / "pwned").exists(), "a name with # typed there is kept as typed, and nothing is run", w.tabs())
+        w.inner("rename-window", "-t", pane_left, "busy")
         choose("&")
         record(w.sees("Close this tab? (y/n)") and "still busy" not in w.screen(), "without a busy Claude it only asks", w.screen())
         w.press("y")
@@ -498,6 +508,16 @@ def page(folder):
             w.press("q")
         finally:
             w.close()
+
+
+def narrow(folder):
+    """A window that is half of the screen: the page does not fit, and pressing the key must not do nothing."""
+    w = World(folder, rows=40, cols=70)
+    try:
+        w.press("C-a", "?")
+        record(w.sees("The window is too small for the keys page."), "in a narrow window the key for the keys page says that it does not fit", w.screen())
+    finally:
+        w.close()
 
 
 def installer(folder):
@@ -548,7 +568,7 @@ def installer(folder):
 
 if __name__ == "__main__":
     chosen = sys.argv[1:]
-    for test in (menus, extras, up_next, sessions, questions, page, installer):
+    for test in (menus, extras, up_next, sessions, questions, page, narrow, installer):
         if chosen and test.__name__ not in chosen:
             continue
         with tempfile.TemporaryDirectory(prefix="menu-", dir="/tmp") as folder:
