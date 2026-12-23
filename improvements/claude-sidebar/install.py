@@ -7,7 +7,8 @@
   install.py uninstall   take it out again
 
 Only its own lines are added to or removed from your files. Every file it changes
-is first copied to ~/.local/share/agentic-dev-setup/backups.
+is first copied to ~/.local/share/agentic-dev-setup/backups. Where Ghostty is a snap, it
+also adds the small file without which GNOME drops Ghostty's notifications.
 """
 import os, re, sys
 from pathlib import Path
@@ -15,11 +16,31 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from settings_files import BIN, MAC, PLUGINS, Block, find, find_ghostty, ghostty_conf, read, settings, settings_text, short, start, tmux_conf, version, SETTINGS
+from settings_files import BIN, HOME, MAC, PLUGINS, SETTINGS, Block, find, find_ghostty, ghostty_conf, read, settings, settings_text, short, start, tmux_conf, version
 
 PROGRAM = BIN / "claude-sidebar"
 OURS = re.compile(r"claude[- ]sidebar", re.I)
-BLOCK = Block("claude-sidebar", by_hand=OURS)
+
+
+class Lines(Block):
+    """Our block, which also replaces what older notes let you add by hand: lines that name the sidebar, and its Ghostty key.
+
+    The other lines are settings that you may have chosen yourself, such as detach-on-destroy, so outside our block they stay.
+    """
+
+    def without(self, text, lines, path):
+        return super().without(text, [line for line in lines if line.startswith("keybind = ctrl+shift+s=")], path)
+
+
+BLOCK = Lines("claude-sidebar", by_hand=OURS)
+
+# GNOME shows a notification only from an app whose name it can look up. Ghostty calls itself GHOSTTY,
+# but its snap describes it to GNOME as ghostty_ghostty, so GNOME drops its notifications without a word.
+GHOSTTY = "com.mitchellh.ghostty.desktop"
+SNAP = Path(os.environ.get("SETUP_SNAP_APPS") or "/var/lib/snapd/desktop/applications") / "ghostty_ghostty.desktop"      # SETUP_SNAP_APPS is for the tests
+DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share")
+APP = (DATA if HOME in DATA.parents else HOME / ".local/share") / "applications" / GHOSTTY       # never outside the home folder we install in
+APP_OURS = "# Added by the Claude sidebar (agentic-dev-setup), which also removes it"
 
 # The Claude Code events that tell the sidebar what each Claude is doing. Never name the
 # ExitPlanMode tool in a matcher here: that switches off Claude's own plan screen, and
@@ -50,6 +71,8 @@ def needs():
         yield False, "Ghostty was not found. Without it the sidebar does not open by itself; run claude-sidebar in any terminal."
     elif (version(ghostty, "+version") or (0,)) < (1, 3):
         yield True, "Ghostty must be 1.3 or newer, because older ones read a different settings file."
+    if read(APP) is None and app_file(True)[1]:
+        yield False, f"GNOME does not know Ghostty's snap by the name it uses, and drops its notifications. Installing adds {short(APP)}, which solves that."
     if str(PROGRAM.parent) not in os.environ.get("PATH", "").split(os.pathsep):
         yield False, "~/.local/bin is not on your PATH, so typing claude-sidebar will not work until you add it."
 
@@ -80,30 +103,63 @@ def hooks(found, install):
     return result
 
 
+def app_file(install):
+    """The file that tells GNOME who com.mitchellh.ghostty is, as (path, text after). One that is not ours stays as it is."""
+    now = read(APP)
+    if now is not None and not now.startswith(APP_OURS):
+        return APP, now
+    folders = [DATA, *map(Path, (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":"))]
+    known = any(file != APP and file.exists() for file in (folder / "applications" / GHOSTTY for folder in folders))
+    snap = read(SNAP)
+    if not install or MAC or known or snap is None:
+        return APP, None
+    main = re.split(r"^\[", snap.split("[Desktop Entry]", 1)[-1], maxsplit=1, flags=re.M)[0]       # not the actions, which have a Name and Exec too
+    same = [line for line in main.splitlines() if re.match(r"(Name|Exec|Icon)\s*=", line)]
+    # No second icon among your apps, and no StartupWMClass, so that the window keeps the icon it has in the dock.
+    return APP, "\n".join([APP_OURS, "[Desktop Entry]", "Type=Application", *same, "Comment=Lets GNOME show Ghostty's notifications. The snap describes Ghostty under another name.",
+                           "Terminal=false", "NoDisplay=true"]) + "\n"
+
+
+def ghostty_lines():
+    """On a Mac without Alt and a number: many keyboards there type brackets and other signs with those keys."""
+    lines = read(HERE / "ghostty.conf").splitlines()
+    if MAC:
+        lines = [line for line in lines if not re.search(r"\balt\+", line, re.I)] + read(HERE / "ghostty.mac.conf").splitlines()
+    return lines
+
+
 def plan(install):
     """Every file of ours, as (path, text after)."""
-    lines = lambda name: read(HERE / name).splitlines()
     now = settings()
     return [(PROGRAM, read(HERE / "claude-sidebar") if install else None),
-            BLOCK.change(tmux_conf(), lines("tmux.conf"), install, PLUGINS),
-            BLOCK.change(ghostty_conf(), lines("ghostty.conf") + (lines("ghostty.mac.conf") if MAC else []), install),
-            (SETTINGS, settings_text(now, hooks(now[1], install)))]
+            BLOCK.change(tmux_conf(), read(HERE / "tmux.conf").splitlines(), install, PLUGINS),
+            BLOCK.change(ghostty_conf(), ghostty_lines(), install),
+            (SETTINGS, settings_text(now, hooks(now[1], install))),
+            app_file(install)]
 
 
 def warnings():
     """Settings of yours that ours will override, or the other way round."""
+    bind = lambda key: r"""\s*bind(-key)?\s+(-N\s+("[^"]*"|'[^']*'|\S+)\s+)?""" + key + r"\s"
+    last = "the one that comes last in the file wins"
+    same = {*read(HERE / "tmux.conf").splitlines(), *ghostty_lines()}
     for path, name, means in ((ghostty_conf(), r"\s*initial-command\s*=", "Ghostty can run only one, and the last one in the file wins"),
-                              (tmux_conf(), r"\s*bind(-key)?\s+a\s", "this key now moves to the sidebar"),
-                              (tmux_conf(), r"\s*bind(-key)?\s+u\s", "this key now goes to the next Claude that waits for you")):
+                              (ghostty_conf(), r"\s*confirm-close-surface\s*=", "the sidebar sets it to false, and " + last),
+                              (ghostty_conf(), r"\s*keybind\s*=\s*(ctrl\+shift\+[steo]|(ctrl\+|shift\+){1,2}tab" + ("" if MAC else r"|alt\+(digit_)?[1-9]") + r")\s*=",
+                               "the sidebar uses this key too, and " + last),
+                              (tmux_conf(), bind("a"), "this key now moves to the sidebar"),
+                              (tmux_conf(), bind("u"), "this key now goes to the next Claude that waits for you"),
+                              (tmux_conf(), bind(r"(-n|-T\s*root)\s+(M-[1-9]|C-S-t|S-C-t|C-Tab|C-S-Tab|S-C-Tab|C-BTab)"), "the sidebar uses this key for your tabs, and " + last),
+                              (tmux_conf(), r"\s*set(-option)?\s.*\bdetach-on-destroy\b", "the sidebar sets it to off, and " + last)):
         inside = False
         for line in (read(path) or "").splitlines():
             inside = line == BLOCK.start or (inside and line != BLOCK.end)
-            if re.match(name, line) and not inside and not OURS.search(line):
+            if re.match(name, line) and not inside and not OURS.search(line) and line.strip() not in same:
                 yield f"{short(path)} already has '{line.strip()}': {means}."
 
 
 if __name__ == "__main__":
     start(__doc__, "The sidebar", plan, needs, warnings, [PROGRAM],
           "To see it: quit Ghostty completely and open it again. Claude sessions that are already open appear after their next message."
-          "\nIf tmux or the sidebar was already running: tmux source-file " + short(tmux_conf()) + " ; claude-sidebar reload",
-          "Removed. Quit Ghostty completely and open it again; your tmux sessions keep running.")
+          "\nIf tmux or the sidebar was already running, first run: claude-sidebar reload ; tmux source-file " + short(tmux_conf()),
+          "Removed. Quit Ghostty completely and open it again; your tmux sessions keep running. tmux forgets the sidebar's keys when it is restarted.")
