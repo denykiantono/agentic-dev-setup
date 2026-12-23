@@ -25,6 +25,8 @@ The installer only adds its own lines to your settings files, and copies each fi
 | --- | --- | --- | --- |
 | [claude-sidebar](improvements/claude-sidebar/README.md) | Losing track of many Claude sessions: an always-visible list of what each one is doing, with notifications | 2026-12-19 | `./install` |
 | [claude-topbar](improvements/claude-topbar/README.md) | Not seeing your Claudes while you are in another app: a dancer for each one in GNOME's top bar, and a list to jump to them. Linux with GNOME only | 2026-12-23 | `./install` |
+| [claude-comeback](improvements/claude-comeback/README.md) | A restart ending every Claude: each conversation is resumed in its own tab when tmux starts again, and the sidebar shows the status it had | 2026-12-23 | `./install` |
+| [terminal-fixes](improvements/terminal-fixes/README.md) | Small things that grate all day: Esc reaching Claude half a second late, new tabs opening in the home folder, conversations deleted after 30 days | 2026-12-23 | `./install` |
 | [look](improvements/look/README.md) | Parts that do not match and a status line that says little: one palette for Ghostty, tmux, the sidebar and Claude Code, a status line with model, context, limits and branch, and own spinner words | 2026-12-22 | `./install` |
 | [brief](improvements/brief/README.md) | Vague requests: `/brief` asks what is missing and shows a short brief to approve before any work starts | 2026-12-22 | `./install` |
 | [understand-code](improvements/understand-code/README.md) | Not understanding a pull request or a part of the code: `/understand-code` makes a page that explains it with the real code | 2026-12-23 | `./install` |
