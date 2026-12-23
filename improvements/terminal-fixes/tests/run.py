@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Checks for the small terminal fixes: the tmux lines and the installer. They need Python 3.9 and tmux.
+
+Nothing of yours is touched: everything happens in temporary home folders and on a tmux server of its own.
+"""
+import json, os, shlex, shutil, subprocess, sys, tempfile, time
+from pathlib import Path
+
+FIXES = Path(__file__).resolve().parent.parent
+ALL = FIXES.parent
+TMUX = shutil.which("tmux") or shutil.which("tmux", path="/opt/homebrew/bin:/usr/local/bin:/opt/local/bin")
+RESULTS = []
+
+
+def record(good, label, detail=""):
+    RESULTS.append(bool(good))
+    print(("ok    " if good else "FAIL  ") + label + ("" if good else "\n      " + str(detail)), flush=True)
+
+
+def same(label, got, want):
+    record(got == want, label, f"got  {got!r}\n      want {want!r}")
+
+
+def until(ready, wait=8):
+    end = time.time() + wait
+    while time.time() < end:
+        found = ready()
+        if found:
+            return found
+        time.sleep(0.05)
+    return ready()
+
+
+def new_home(place):
+    place.mkdir(parents=True)
+    if (Path.home() / ".local/opt").is_dir():               # a tmux unpacked there looks for its files through $HOME
+        (place / ".local").mkdir()
+        (place / ".local/opt").symlink_to(Path.home() / ".local/opt")
+    return place
+
+
+def tmux_lines(folder):
+    """The lines, loaded into a tmux of its own with a plain shell."""
+    home, work = new_home(Path(folder, "home")), Path(folder, "webshop")
+    (work / "src").mkdir(parents=True)
+    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+    env.update(HOME=str(home), TMUX_TMPDIR=folder, SHELL="/bin/sh")
+
+    def tmux(*args):
+        return subprocess.run([TMUX, "-L", "fixes", *args], env=env, capture_output=True, text=True)
+
+    def path(pane):
+        return tmux("display", "-p", "-t", pane, "#{pane_current_path}").stdout.strip()
+
+    tmux("-f", "/dev/null", "new-session", "-d", "-s", "main", "-c", str(work), "-x", "120", "-y", "30")
+    try:
+        before = tmux("show", "-sv", "escape-time").stdout.strip()
+        loaded = tmux("source-file", str(FIXES / "tmux.conf"))
+        record(loaded.returncode == 0 and not loaded.stderr.strip(), "tmux accepts every line", loaded.stderr)
+        same(f"Esc waits 10 thousandths of a second (a bare tmux waits {before})", tmux("show", "-sv", "escape-time").stdout.strip(), "10")
+        same("programs are told when you look away", tmux("show", "-sv", "focus-events").stdout.strip(), "on")
+        again = tmux("source-file", str(FIXES / "tmux.conf"))
+        record(again.returncode == 0 and not again.stderr.strip(), "loading the lines a second time is fine", again.stderr)
+        help_text = tmux("list-keys", "-N", "-T", "prefix").stdout
+        record(all(words in help_text for words in ("New tab, in this folder", "Split left and right, in this folder", "Split top and bottom, in this folder")),
+               "tmux's own help lists the three keys in plain words", help_text)
+
+        first = tmux("display", "-p", "-t", "main:", "#{pane_id}").stdout.strip()
+        tmux("send-keys", "-t", first, "cd src", "Enter")
+        record(until(lambda: path(first).endswith("/webshop/src")), "(the test shell moved into a folder)", path(first))
+        for key, what in (("c", "a new tab"), ("%", "a split left and right"), ('"', "a split top and bottom")):
+            bound = shlex.split(tmux("list-keys", "-T", "prefix", key).stdout.strip())[4:]      # what the key runs, without "bind-key -T prefix c"
+            tmux("select-pane", "-t", first)
+            tmux("select-window", "-t", first)
+            made = tmux(*bound, "-P", "-F", "#{pane_id}").stdout.strip()
+            record(made and until(lambda: path(made).endswith("/webshop/src")), f"{what} opens in the folder you are in", (bound, made, path(made) if made else ""))
+        for table in ("copy-mode", "copy-mode-vi"):
+            drag = tmux("list-keys", "-T", table, "MouseDragEnd1Pane").stdout
+            record("copy-pipe-and-cancel" in drag and "Copied" in drag, f"selecting with the mouse still copies, and says so ({table})", drag)
+    finally:
+        tmux("kill-server")
+
+
+def installer(folder):
+    def home(name, files):
+        place = new_home(Path(folder, name))
+        for path, text in files.items():
+            (place / path).parent.mkdir(parents=True, exist_ok=True)
+            (place / path).write_text(text)
+        env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": ""}
+        return place, lambda which, *args: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env=env, capture_output=True, text=True)
+
+    def contents(place):
+        return {str(f.relative_to(place)): f.read_text(errors="replace") for f in place.rglob("*") if f.is_file() and "backups" not in f.parts and "Caches" not in f.parts}
+
+    def days(place):
+        return json.loads((place / ".claude/settings.json").read_text()).get("cleanupPeriodDays")
+
+    def with_days(value):
+        return dict(mine, **{".claude/settings.json": json.dumps({"model": "opus", "cleanupPeriodDays": value}, indent=2) + "\n"})
+
+    mine = {".tmux.conf": "set -g mouse on\n\n# Plugins\nset -g @plugin 'tmux-plugins/tpm'\nrun '~/.tmux/plugins/tpm/tpm'\n",
+            ".claude/settings.json": json.dumps({"model": "opus", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]}, "voiceEnabled": True}, indent=2) + "\n"}
+    place, run = home("usual", mine)
+    said = run("terminal-fixes", "--dry-run").stdout
+    record(contents(place) == mine and "escape-time 10" in said and "cleanupPeriodDays" in said, "--dry-run changes nothing, and shows what would change", said)
+    done = run("terminal-fixes")
+    record(done.returncode == 0 and "tmux source-file" in done.stdout, "it installs, and says what to do next", done.stdout + done.stderr)
+    first = contents(place)
+    same("then it says it is up to date", run("terminal-fixes", "check").returncode, 0)
+    run("terminal-fixes")
+    same("installing again moves nothing around", contents(place), first)
+    kept = {f.read_text() for f in place.glob(".local/share/agentic-dev-setup/backups/*/*")}
+    record(set(mine.values()) <= kept, "your files are backed up first", kept)
+    record(first[".tmux.conf"].index("<<< terminal-fixes") < first[".tmux.conf"].index("run '~/.tmux"), "the tmux plugin line stays last")
+    now = json.loads(first[".claude/settings.json"])
+    record(now["cleanupPeriodDays"] == 365 and now["model"] == "opus" and now["voiceEnabled"] is True
+           and now["hooks"]["Stop"][0] == {"hooks": [{"type": "command", "command": "say done"}]}, "conversations are kept for 365 days, and your other settings and hooks stay", now)
+    for which in ("claude-sidebar", "look"):
+        run(which)
+    both = contents(place)[".tmux.conf"]
+    record([run(which, "check").returncode for which in ("claude-sidebar", "look", "terminal-fixes")] == [0, 0, 0] and both.rstrip().endswith("run '~/.tmux/plugins/tpm/tpm'"),
+           "next to the sidebar and the look, all three say they are up to date", both)
+    for which in ("look", "claude-sidebar", "terminal-fixes"):
+        run(which, "uninstall")
+    same("after uninstalling, your files are exactly as before", contents(place), mine)
+
+    place, run = home("longer", with_days(3650))
+    run("terminal-fixes")
+    record(days(place) == 3650 and run("terminal-fixes", "check").returncode == 0, "a longer time of your own stays as it is", days(place))
+    run("terminal-fixes", "uninstall")
+    same("and is still there after uninstalling", contents(place), with_days(3650))
+
+    place, run = home("shorter", with_days(20))
+    said = run("terminal-fixes", "--dry-run").stdout
+    record("Your own cleanupPeriodDays of 20" in said, "a shorter time of your own is replaced, and you are told", said)
+    run("terminal-fixes")
+    run("terminal-fixes")
+    same("it becomes 365", days(place), 365)
+    run("terminal-fixes", "uninstall")
+    same("and uninstalling puts your 20 back", contents(place), with_days(20))
+
+    place, run = home("changed", mine)
+    run("terminal-fixes")
+    path = place / ".claude/settings.json"
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), cleanupPeriodDays=100), indent=2) + "\n")
+    run("terminal-fixes", "uninstall")
+    same("a time you chose after installing stays when you uninstall", days(place), 100)
+
+    place, run = home("own-lines", dict(mine, **{".tmux.conf": "set -s escape-time 0\nbind c new-window\n" + mine[".tmux.conf"]}))
+    said = run("terminal-fixes", "--dry-run").stdout
+    record("already has 'set -s escape-time 0'" in said and "already has 'bind c new-window'" in said, "your own lines for the same things are pointed out", said)
+
+    place, run = home("empty", {})
+    run("terminal-fixes")
+    run("terminal-fixes", "uninstall")
+    same("in an empty home it leaves nothing behind", contents(place), {})
+
+    place, run = home("broken", dict(mine, **{".claude/settings.json": "{ not json"}))
+    done = run("terminal-fixes")
+    record(done.returncode and "Nothing was changed" in done.stderr and contents(place)[".tmux.conf"] == mine[".tmux.conf"], "with damaged settings it stops before changing anything", done.stderr)
+
+
+if __name__ == "__main__":
+    for test in (tmux_lines, installer):
+        with tempfile.TemporaryDirectory(prefix="fixes-", dir="/tmp") as folder:
+            test(os.path.realpath(folder))
+    print(f"\n{sum(RESULTS)} passed, {len(RESULTS) - sum(RESULTS)} failed")
+    sys.exit(0 if all(RESULTS) else 1)
