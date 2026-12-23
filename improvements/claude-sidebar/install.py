@@ -67,9 +67,13 @@ def hooks(found, install):
         if left:
             kept[event] = left
     if install:
-        for event, matcher in EVENTS.items():
-            call = {"type": "command", "command": str(PROGRAM), "args": ["hook"], "timeout": 5}
-            kept.setdefault(event, []).append({**({"matcher": matcher} if matcher else {}), "hooks": [call]})
+        call = {"type": "command", "command": str(PROGRAM), "args": ["hook"], "timeout": 5}
+        wanted = {event: {**({"matcher": matcher} if matcher else {}), "hooks": [call]} for event, matcher in EVENTS.items()}
+        ours = [g for groups in (found.get("hooks") or {}).values() for g in groups if any(OURS.search(h.get("command", "")) for h in g.get("hooks", []))]
+        if len(ours) == len(wanted) and all(group in (found.get("hooks") or {}).get(event, []) for event, group in wanted.items()):
+            return found                # already there: keep its place, or two improvements would move each other's hooks forever
+        for event, group in wanted.items():
+            kept.setdefault(event, []).append(group)
     result = {k: v for k, v in found.items() if k != "hooks" or kept}
     if kept:
         result["hooks"] = kept

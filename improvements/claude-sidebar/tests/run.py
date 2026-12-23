@@ -961,6 +961,7 @@ def frame(w):
     w.inner("select-window", "-t", "work:app")
     w.start(f"{shlex.quote(w.program)} open")
     w.check("the sidebar and your tmux open side by side", lambda: w.heading("Needs you") and "READY" in w.screen())
+    w.check("links with a hidden address are passed on to the terminal", lambda: "hyperlinks" in (w.frame("show", "-sv", "terminal-features[90]") or ""))
     framed = (feed("framed"), colour(), copied("two"), select(35, 2), select(35, 3), clicks("framed", 35))
     for label, a, b in zip((f"all {len(keys)} key tests give identical bytes", "exact colours are kept", "copying reaches the clipboard",
                             "double-click selects a word", "triple-click selects a line", "programs receive quick clicks identically"), framed, plain_):
@@ -1063,7 +1064,7 @@ def install(w):
     folder, run = home("byhand", by_hand, SETUP_SYSTEM="Linux")
     run()
     now = contents(folder)
-    w.same("lines once added by hand are replaced, not doubled", [now[".tmux.conf"].count("bind a "), *(now[".config/ghostty/config.ghostty"].count(x) for x in ("initial-command", "keybind"))], [1, 1, 1])
+    w.same("lines once added by hand are replaced, not doubled", [now[".tmux.conf"].count("claude-sidebar focus"), *(now[".config/ghostty/config.ghostty"].count(x) for x in ("initial-command", "keybind"))], [1, 1, 1])
     run("uninstall")
     w.same("and the rest of those files is untouched", contents(folder), {".tmux.conf": "set -g mouse on\n\n# Plugins\nset -g @plugin 'x'\n", ".config/ghostty/config.ghostty": "font-size = 14\n"})
 

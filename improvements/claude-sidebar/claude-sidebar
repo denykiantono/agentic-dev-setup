@@ -277,7 +277,7 @@ def open_frame():
         ["start-server"],
         ["set", "-s", "default-terminal", "tmux-256color"], ["set", "-s", "extended-keys", "always"],
         ["set", "-s", "escape-time", "10"], ["set", "-s", "focus-events", "on"], ["set", "-s", "set-clipboard", "on"],
-        ["set", "-s", "terminal-features[90]", "xterm-ghostty:RGB:extkeys"],
+        ["set", "-s", "terminal-features[90]", "xterm-ghostty:RGB:extkeys:hyperlinks"],      # hyperlinks: links whose address is hidden behind words stay links
         ["set", "-s", "terminal-overrides[90]", "xterm-ghostty:Cmg@:Clmg@"],     # draw without margins
         ["set", "-g", "prefix", "None"], ["set", "-g", "status", "off"], ["set", "-g", "mouse", "on"],
         ["set", "-g", "pane-border-style", "fg=#45475a"], ["set", "-g", "pane-active-border-style", "fg=#45475a"],
