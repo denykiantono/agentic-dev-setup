@@ -1,0 +1,301 @@
+#!/usr/bin/python3 -IS
+"""claude-menu: one menu for everything you can do with your Claudes in tmux. For Linux and macOS.
+
+  claude-menu show CLIENT PANE       the menu (bound to your tmux prefix, then Space)
+  claude-menu new-menu CLIENT PANE   choose how hard a new Claude thinks, then name it (prefix, then N)
+  claude-menu changes PANE           show what the Claude in this tab changed (prefix, then v)
+  claude-menu old PANE               continue an old conversation in a new tab (prefix, then h)
+  claude-menu back CLIENT            bring back the conversations from before a restart (prefix, then b)
+  claude-menu tabs-menu CLIENT PANE  tabs and splits, in plain words
+  claude-menu keys CLIENT            the keys worth knowing
+
+Every line of the menu names the key that does the same directly after your prefix,
+so the menu teaches the keys while you use it. The choices for a new Claude are in
+~/.config/claude-menu/levels once you change them from the menu.
+"""
+import os, re, shlex, shutil, subprocess, sys, time
+
+PLACES = [os.path.expanduser("~/.local/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
+TMUX = shutil.which("tmux") or shutil.which("tmux", path=os.pathsep.join(PLACES)) or "tmux"
+SOCKET = os.environ.get("TMUX", "").split(",")[0]
+ME = os.path.realpath(__file__)
+BIN = os.path.dirname(ME)
+LEVELS_FILE = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "claude-menu", "levels")
+# The words you see = the options claude is started with.
+LEVELS = """# One choice per line: the words you see = the options claude is started with.
+# The first nine are shown. Lines that start with # are skipped.
+Deep: Opus, extra high = --model opus --effort xhigh
+Deepest: Fable, max = --model fable --effort max
+Normal: Opus, high = --model opus --effort high
+Quick: Sonnet, high = --model sonnet --effort high
+"""
+KEYS = """
+ After {prefix}
+   Space  this menu                     u  go to who needs you
+   a      keyboard to the sidebar, and back
+   N      new Claude                    v  what this Claude changed
+   h      an old conversation           b  bring back after a restart
+   c      new tab      %  "  split      z  full size, and back
+   ,      name the tab                  d  leave it all running
+   [      scroll back with the keyboard (q leaves)
+
+ Inside a Claude
+   Esc        stop Claude               Esc Esc   go back a step
+   Shift+Tab  change the mode           Ctrl+O    show all Claude did
+   Ctrl+R     search your old prompts   Ctrl+V    paste a picture
+   /diff      what changed              /copy     copy the last answer
+   /resume    an old conversation       !command  run it yourself
+   @file      point at a file
+
+ With the mouse
+   Click a card in the sidebar to go there; right-click closes it.
+   Drag to select: it is copied when you let go.
+   Shift + drag selects with the terminal itself, past tmux.
+   Ctrl + click opens a link.
+"""
+
+
+def tmux(*args):
+    try:
+        r = subprocess.run([TMUX, "-u", *(["-S", SOCKET] if SOCKET else []), *args], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def say(text, client=None):
+    tmux("display-message", "-d", "4000", *(["-c", client] if client else []), text.replace("#", "##"))
+
+
+def pane_of(word):
+    """Pane ids travel without their % sign, because tmux's prompts would take %3 for "the third answer"."""
+    return "%" + str(word).lstrip("%")
+
+
+def get(pane, what):
+    return (tmux("display", "-p", "-t", pane, what) or "").rstrip("\n")
+
+
+def call(*words):
+    """A tmux command that runs this program."""
+    return "run-shell " + shlex.quote(" ".join(shlex.quote(w.lstrip("%") if w.startswith("%") else w) for w in (ME, *words)))
+
+
+def menu(client, pane, title, items):
+    """Show a menu drawn by tmux itself. items: (words, key, tmux command), or None for a line."""
+    there = ["-c", client] if client else []
+    rows = int((tmux("display", "-p", *there, "-t", pane, "#{client_height}") or "0").strip() or 0)
+    if rows and rows < len(items) + 4:          # tmux shows nothing at all when a menu does not fit
+        return say("The window is too small for the menu.", client)
+    args = ["display-menu", "-T", f" {title} ".replace("#", "##"), "-x", "C", "-y", "C", "-t", pane, *there]
+    for item in items:
+        args += [""] if item is None else [item[0].replace("#", "##"), item[1], item[2]]
+    tmux(*args)
+
+
+def has_claude(pane):
+    command, pid = get(pane, "#{pane_current_command}"), get(pane, "#{@claude_pid}")
+    if command == "claude" or re.fullmatch(r"\d+\.\d+\.\d+", command):
+        return True
+    try:
+        os.kill(int(pid), 0)
+    except (OSError, ValueError):
+        return False
+    return True
+
+
+def waiting():
+    """How many conversations from before a restart can be brought back."""
+    program = os.path.join(BIN, "claude-comeback")
+    if not os.path.exists(program):
+        return 0
+    try:
+        return int(subprocess.run([program, "count"], capture_output=True, text=True, timeout=5).stdout.strip() or 0)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0
+
+
+def levels():
+    """The choices for a new Claude: (words, options). Your own file wins; a line that cannot be read is left out."""
+    try:
+        with open(LEVELS_FILE) as f:
+            text = f.read()
+    except OSError:
+        text = LEVELS
+    found = []
+    for line in text.splitlines():
+        words, eq, options = line.partition("=")
+        if not line.strip() or line.lstrip().startswith("#") or not eq or not words.strip():
+            continue
+        try:
+            found.append((" ".join(words.split())[:44], shlex.split(options)))
+        except ValueError:
+            continue
+    return found[:9]
+
+
+# ------------------------------------------------------------ the menus
+
+def show(client, pane):
+    n, sidebar = waiting(), os.path.join(BIN, "claude-sidebar")
+    items = [("Go to who needs you", "u", "run-shell " + shlex.quote(f"{shlex.quote(sidebar)} next {shlex.quote(client)}"))] if os.path.exists(sidebar) else []
+    items += [("New Claude ...", "N", call("new-menu", client, pane)),
+              ("See what this Claude changed", "v", call("changes", pane)),
+              ("Continue an old conversation", "h", call("old", pane))]
+    if n:
+        items.append((f"Bring back {n} conversation{'' if n == 1 else 's'}", "b", call("back", client)))
+    items += [None, ("Tabs and splits ...", "", call("tabs-menu", client, pane)), ("Keys and tips", "", call("keys", client))]
+    menu(client, pane, "Menu", items)
+
+
+def new_menu(client, pane):
+    folder = os.path.basename(get(pane, "#{pane_current_path}").rstrip("/")) or "/"
+    items = [(words, str(i + 1), call("ask", str(i), pane, client)) for i, (words, _) in enumerate(levels())]
+    items += [("As Claude is set now", "0", call("ask", "-", pane, client)), None, ("Change these choices", "", call("edit", client))]
+    menu(client, pane, f"New Claude in {folder}", items)
+
+
+def ask(index, pane, client):
+    """Ask for a name. It travels in a tmux option, so no shell ever reads what you typed."""
+    tmux("command-prompt", *(["-t", client] if client else []), "-p", "Name for the tab (Enter for none):",      # -t: here tmux names the client so
+         'set -g @claude_menu_name "%%%" ; ' + call("new", index, pane))
+
+
+def tabs_menu(client, pane):
+    here = '-c "#{pane_current_path}"'
+    menu(client, pane, "Tabs and splits", [
+        ("New tab in this folder", "c", f"new-window {here}"),
+        ("Split left and right", "%", f"split-window -h {here}"),
+        ("Split top and bottom", '"', f"split-window -v {here}"),
+        ("Make this split full size, or back", "z", "resize-pane -Z"),
+        ("Name this tab", ",", "command-prompt -I \"#W\" \"rename-window -- '%%'\""),
+        None,
+        ("Close this split", "x", 'confirm-before -p "Close this split? (y/n)" kill-pane'),
+        ("Close this tab", "&", 'confirm-before -p "Close this tab? (y/n)" kill-window'),
+        ("Leave everything running, close the window", "d", "detach-client")])
+
+
+def keys(client):
+    lines = KEYS.strip("\n").splitlines()
+    tmux("display-popup", *(["-c", client] if client else []), "-w", str(max(map(len, lines)) + 5), "-h", str(len(lines) + 3),
+         "-T", " Keys and tips (any key closes) ", "-E", f"{shlex.quote(ME)} keys-page")
+
+
+def keys_page():
+    prefix = (tmux("show", "-gv", "prefix") or "C-b").strip().replace("C-", "Ctrl-").replace("M-", "Alt-")
+    sys.stdout.write(KEYS.format(prefix=prefix).strip("\n"))        # no line break at the end, or the first line scrolls away
+    sys.stdout.flush()
+    try:
+        import termios, tty
+        fd = sys.stdin.fileno()
+        old = termios.tcgetattr(fd)
+        tty.setcbreak(fd)
+        try:
+            os.read(fd, 1)
+        finally:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old)
+    except Exception:
+        time.sleep(30)
+
+
+# ------------------------------------------------------------ what the lines do
+
+def start(pane, words, name=""):
+    """Open a tab next to this one, in its folder, and type the command there. Typed, so the tab stays when Claude ends."""
+    folder = get(pane, "#{pane_current_path}") or os.path.expanduser("~")
+    made = tmux("new-window", "-a", "-t", get(pane, "#{window_id}"), "-P", "-F", "#{pane_id}", "-c", folder, *(["-n", name] if name else []))
+    if not made:
+        return say("Could not open a new tab.")
+    tmux("send-keys", "-t", made.strip(), "-l", " ".join(map(shlex.quote, words)), ";", "send-keys", "-t", made.strip(), "Enter")
+
+
+def new(index, pane):
+    name = (tmux("show", "-gqv", "@claude_menu_name") or "").strip()
+    tmux("set", "-gu", "@claude_menu_name")
+    name = " ".join("".join(c for c in name if c.isprintable() and c not in "'\"\\#;$`").split())[:40]
+    options = [] if index == "-" else levels()[int(index)][1]
+    start(pane, ["claude", *options, *(["-n", name] if name else [])], name)
+
+
+def prompt_is_empty(pane):
+    """True when nothing of yours stands at Claude's prompt. Grey text there is Claude's own suggestion."""
+    screen = tmux("capture-pane", "-p", "-e", "-t", pane) or ""
+    line = next((l for l in reversed(screen.splitlines()) if "\u276f" in l), None)
+    if line is None:
+        return False
+    dim, typed = False, ""
+    for code, text in re.findall(r"\x1b\[([0-9;:]*)m|([^\x1b]+)", line.split("\u276f", 1)[1]):
+        if text:
+            typed += "" if dim else text
+            continue
+        parts = code.replace(":", ";").split(";")
+        if code in ("", "0") or "22" in parts or "39" in parts:
+            dim = False
+        if "2" in parts[:1] or re.search(r"(^|;)38;5;(24[0-9]|23[89])($|;)", code.replace(":", ";")):
+            dim = True
+        grey = re.search(r"(^|;)38;2;(\d+);(\d+);(\d+)", code.replace(":", ";"))
+        if grey and max(map(int, grey.groups()[1:])) - min(map(int, grey.groups()[1:])) < 48 and max(map(int, grey.groups()[1:])) < 190:
+            dim = True
+    return not typed.replace("\u2502", "").strip()
+
+
+def changes(pane):
+    if not has_claude(pane):
+        return say("There is no Claude in this tab.")
+    if get(pane, "#{@claude_state}") in ("work", "needs") or not prompt_is_empty(pane):
+        return say("Type /diff in this Claude to see what it changed.")
+    tmux("send-keys", "-t", pane, "-l", "/diff", ";", "send-keys", "-t", pane, "Enter")
+
+
+def back(client):
+    if not waiting():
+        return say("Nothing to bring back.", client)
+    out = subprocess.run([os.path.join(BIN, "claude-comeback"), "back"], capture_output=True, text=True, timeout=120).stdout.strip().splitlines()
+    say(out[-1] if out else "Nothing to bring back.", client)
+
+
+def edit(client):
+    if not os.path.exists(LEVELS_FILE):
+        os.makedirs(os.path.dirname(LEVELS_FILE), exist_ok=True)
+        with open(LEVELS_FILE, "w") as f:
+            f.write(LEVELS)
+    editor = os.environ.get("EDITOR") or ("nano" if shutil.which("nano") else "vi")
+    tmux("display-popup", *(["-c", client] if client else []), "-w", "80%", "-h", "60%", "-T", " Choices for a new Claude ", "-E", f"{editor} {shlex.quote(LEVELS_FILE)}")
+
+
+def main(args):
+    command, rest = (args[0] if args else ""), args[1:]
+    try:
+        if command == "show" and len(rest) == 2:
+            show(rest[0], pane_of(rest[1]))
+        elif command == "new-menu" and len(rest) == 2:
+            new_menu(rest[0], pane_of(rest[1]))
+        elif command == "tabs-menu" and len(rest) == 2:
+            tabs_menu(rest[0], pane_of(rest[1]))
+        elif command == "ask" and len(rest) >= 2:
+            ask(rest[0], pane_of(rest[1]), rest[2] if len(rest) > 2 else None)
+        elif command == "new" and len(rest) == 2:
+            new(rest[0], pane_of(rest[1]))
+        elif command == "changes" and rest:
+            changes(pane_of(rest[0]))
+        elif command == "old" and rest:
+            start(pane_of(rest[0]), ["claude", "--resume"])
+        elif command == "back":
+            back(rest[0] if rest else None)
+        elif command == "keys":
+            keys(rest[0] if rest else None)
+        elif command == "keys-page":
+            keys_page()
+        elif command == "edit":
+            edit(rest[0] if rest else None)
+        else:
+            print(__doc__.strip())
+            return 0 if command in ("help", "-h", "--help") else 2
+    except Exception as error:              # run from a key: say it where the person looks, never a traceback
+        say(f"The menu could not do that: {error}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -2,7 +2,7 @@
 name: check
 on:
   push:
-    paths: ["improvements/claude-sidebar/**", "improvements/look/**", "improvements/claude-comeback/**", "improvements/terminal-fixes/**", "improvements/settings_files.py", "!**.md", ".github/workflows/check.yml"]
+    paths: ["improvements/claude-sidebar/**", "improvements/look/**", "improvements/claude-comeback/**", "improvements/claude-menu/**", "improvements/terminal-fixes/**", "improvements/settings_files.py", "!**.md", ".github/workflows/check.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,4 +27,5 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           /usr/bin/python3 improvements/claude-comeback/tests/run.py
+          /usr/bin/python3 improvements/claude-menu/tests/run.py
           /usr/bin/python3 improvements/terminal-fixes/tests/run.py
