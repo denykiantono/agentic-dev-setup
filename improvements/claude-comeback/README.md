@@ -13,7 +13,7 @@ After a restart you open Ghostty. tmux-resurrect rebuilds the tabs, and a moment
 | Claude had finished | **Finished** again, with what Claude said. **Your turn** if you had already read it. |
 | Claude was in the middle of an answer, or waited for a permission | **Needs you**: "Cut off by the restart. Say: continue" |
 | You had left the conversation yourself (`/exit`, Ctrl-D) | Stays closed |
-| You had closed its tab | Stays closed |
+| You had closed its tab | Stays closed. The one exception: the last tab of tmux, because closing it ends tmux, and that looks the same as a crash |
 
 Nothing is typed inside a conversation. A Claude that was cut off waits for you: continuing by itself would spend tokens and act without you.
 
@@ -38,14 +38,14 @@ To be told instead of having it done: put `set -g @claude-comeback ask` in `~/.t
 ## Why it is the way it is
 
 - **Only one command is ever typed:** `claude --resume` with the conversation's id. Never the command you started Claude with: some of those hold a whole task, which would start that work a second time. Of your start options only these are passed again: `--settings`, `--permission-mode`, `--add-dir`, the tool lists, `--mcp-config`, the system prompt options, `--plugin-dir`, `--agents`. The model and effort are left out on purpose: resuming restores what the conversation last used.
-- **Only into a tab that shows a shell:** if something else runs where a conversation was, it gets a new tab instead.
+- **Only into a tab whose shell waits for you:** if a program or a script runs where a conversation was, or the tab is scrolled back, the conversation gets a new tab instead. A line you had begun to type there is cleared first; Ctrl-y gives it back.
 - **Each conversation goes to the tab it was in:** when tmux-resurrect saves, the place of every conversation is noted, because that is exactly what a restore rebuilds. Tabs that were closed or renumbered since then do not confuse it.
 - **A shutdown is told apart from closing a tab:** when everything dies at once, nobody is marked as closed. A Claude that vanished in the last 90 seconds before everything ended counts as a victim of the shutdown.
-- **It keeps its own notes** from six Claude Code hooks, in `~/.local/state/claude-comeback`, readable only by you. It does not read Claude Code's own files, except to follow a conversation that went on under a new id after it was sent to the background.
+- **It keeps its own notes** from six Claude Code hooks, in `~/.local/state/claude-comeback`, readable only by you. They hold, for each conversation: its id, folder, tab, title, the start of your last message and of Claude's last answer, and the start options listed above with their values. If you pass a secret in such an option, it is in those notes, and it is typed into the tab again when the conversation is resumed. It does not read Claude Code's own files, except to follow a conversation that went on under a new id after it was sent to the background.
 - **Once per start of tmux,** and only when tmux has just started. After a break of more than seven days nothing starts by itself; `claude-comeback back` still works.
-- **Without tmux-resurrect** it also works: each conversation then comes back in a new tab with the old name, in a session with the old name.
+- **Without tmux-resurrect** it also works: each conversation then comes back in a new tab with the old name, in a tmux session (a group of tabs) with the old name.
 
-What it cannot bring back: a Claude that never got a message (there is nothing to resume), and settings given as words before `claude` on the command line, such as `NAME=value claude`.
+What it cannot bring back: a Claude that never got a message (there is nothing to resume), settings given as words before `claude` on the command line, such as `NAME=value claude`, and a start option that is too long to type. On macOS no start options are passed again, because macOS does not show where one option ends and the next begins.
 
 ## Requirements
 
@@ -66,4 +66,4 @@ It takes about a minute and touches nothing of yours: temporary home folders, tm
 | A real restart of the computer | Not yet tried |
 | macOS | Not yet tried |
 
-Measured with a real Claude Code before building: resuming keeps the conversation's id and model; `/exit` ends with the reason `prompt_input_exit`, a closed tab and a killed tmux with `other`; a Claude that never got a message leaves no file to resume; a hook registered with `args` runs as a child of Claude itself.
+Measured with a real Claude Code before building: a resumed conversation keeps its model, and a Claude that never got a message leaves nothing to resume. For developers: `/exit` ends with the reason `prompt_input_exit`, a closed tab and a killed tmux with `other`, and a hook registered with `args` runs as a child of Claude itself.

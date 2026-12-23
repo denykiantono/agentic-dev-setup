@@ -78,5 +78,5 @@ if __name__ == "__main__":
     start(__doc__, "The terminal fixes", plan, needs, warnings, [],
           "To use them: run tmux source-file " + short(tmux_conf()) + " once. Esc and the new tab keys work at once."
           "\nFor programs to notice when you leave the window, close the Ghostty window and open it again; your tabs keep running."
-          f"\nClaude Code now keeps conversations for {DAYS} days instead of 30.",
+          f"\nClaude Code now keeps conversations for at least {DAYS} days. Before, it deleted them after 30.",
           "Removed. tmux keeps the settings until it is restarted. To undo them now: tmux set -s escape-time 500 \\; set -s focus-events off")

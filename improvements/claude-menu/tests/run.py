@@ -16,11 +16,14 @@ RESULTS = []
 STUB = r'''#!/usr/bin/python3 -IS
 """Stands in for Claude Code: notes how it was started, shows a prompt, notes what is typed."""
 import json, os, subprocess, sys
+if os.environ.get("STUB_NAMED") != "1":         # tmux names a program by the first word it was started with: be "claude", as the real one is
+    os.environ["STUB_NAMED"] = "1"
+    os.execv(sys.executable, ["claude", "-IS", os.path.abspath(sys.argv[0]), *sys.argv[1:]])
 home, pane, args = os.environ["HOME"], os.environ.get("TMUX_PANE", ""), sys.argv[1:]
 with open(home + "/starts.log", "a") as f:
     f.write(json.dumps({"pane": pane, "args": args, "cwd": os.getcwd()}) + "\n")
 subprocess.run(["tmux", "set", "-p", "-t", pane, "@claude_pid", str(os.getpid())])
-look = {"--draft": "half a sentence", "--hint": '\x1b[2mTry "fix the tests"\x1b[0m', "--grey": '\x1b[38;2;108;112;134mTry "fix the tests"\x1b[39m'}
+look = {"--draft": "half a sentence", "--multi": "\n  a second line of mine", "--hint": '\x1b[2mTry "fix the tests"\x1b[0m', "--grey": '\x1b[38;2;108;112;134mTry "fix the tests"\x1b[39m'}
 print("\n\u276f " + next((v for k, v in look.items() if k in args), ""), flush=True)
 for line in sys.stdin:
     with open(home + "/typed.log", "a") as f:
@@ -151,7 +154,7 @@ def menus(folder):
         start = until(lambda: len(w.log("starts.log")) == 2 and w.log("starts.log")[1])
         same("the same key works directly; without a name, and as Claude is set now, nothing is added", start and start["args"], [])
         (w.home / ".config/claude-menu").mkdir(parents=True)
-        (w.home / ".config/claude-menu/levels").write_text("# mine\nMine: tiny = --model haiku\nBroken = --x 'unclosed\nNo options here\n")
+        (w.home / ".config/claude-menu/levels").write_text("# mine\nMine: tiny = --model haiku   # the cheap one\nBroken = --x 'unclosed\nNo options here\n")
         w.inner("select-window", "-t", "work:1")
         w.press("C-a", "N")
         record(w.sees("Mine: tiny") and "Deep: Opus" not in w.screen() and "Broken" not in w.screen(), "your own choices replace the built-in ones; a line that cannot be read is left out", w.screen())
@@ -159,7 +162,7 @@ def menus(folder):
         w.sees("Name for the tab")
         w.press("Enter")
         start = until(lambda: len(w.log("starts.log")) == 3 and w.log("starts.log")[2])
-        same("and they are what Claude is started with", start and start["args"], ["--model", "haiku"])
+        same("and they are what Claude is started with; a note after # is not passed on", start and start["args"], ["--model", "haiku"])
 
         w.inner("select-window", "-t", "work:1")
         w.press("C-a", "h")
@@ -167,17 +170,27 @@ def menus(folder):
         same("h opens Claude's own list of old conversations in a new tab", (start and start["args"], start and start["cwd"]), (["--resume"], str(w.shop)))
 
         typed = lambda pane: [t["line"] for t in w.log("typed.log") if t["pane"] == pane]
-        for kind, types in (("--empty", True), ("--hint", True), ("--grey", True), ("--draft", False)):
+        for kind, types in (("--empty", True), ("--hint", True), ("--grey", True), ("--draft", False), ("--multi", False)):
             pane = w.tab("c" + kind, kind)
             w.press("C-a", "v")
             if types:
                 same(f"v types /diff for you when the prompt is empty ({kind[2:]})", until(lambda: typed(pane)), ["/diff"])
             else:
-                record(w.sees("Type /diff in this Claude to see what it changed.") and not typed(pane), "with words of yours at the prompt it types nothing, and says how", (w.screen(), typed(pane)))
+                time.sleep(0.6)
+                record(w.sees("Type /diff in this Claude to see what it changed.") and not typed(pane),
+                       "with words of yours at the prompt it types nothing, and says how" + (", also when they start on the second line" if kind == "--multi" else ""), (w.screen(), typed(pane)))
         pane = w.tab("busy", "--empty")
         w.inner("set", "-p", "-t", pane, "@claude_state", "work")
         w.press("C-a", "v")
         record(w.sees("Type /diff in this Claude to see what it changed.") and not typed(pane), "while Claude works it types nothing either", (w.screen(), typed(pane)))
+        pane = w.tab("asleep", "--empty")
+        w.inner("send-keys", "-t", pane, "C-z")
+        until(lambda: w.inner("display", "-p", "-t", pane, "#{pane_current_command}") == "sh")
+        w.inner("send-keys", "-t", pane, "-l", "echo half-typed")
+        w.press("C-a", "v")
+        time.sleep(0.6)
+        shown = w.inner("capture-pane", "-p", "-t", pane) or ""
+        record("half-typed" in shown and "/diff" not in shown and not typed(pane), "with Claude put to sleep by Ctrl+Z it types nothing into the shell", shown)
         w.tab("shell")
         w.press("C-a", "v")
         record(w.sees("There is no Claude in this tab."), "in a tab without Claude it says so", w.screen())
@@ -185,12 +198,29 @@ def menus(folder):
         time.sleep(4.2)                 # let the message go away
         n = len(w.tabs())
         w.press("C-a", "Space", "Up", "Up", "Enter")
-        record(w.sees("Tabs and splits", "New tab in this folder", "(c)", "Split left and right", "(%)", "Name this tab", "Close this tab", "Leave everything running"),
+        record(w.sees("Tabs and splits", "New tab in this folder", "(c)", "Split left and right", "(%)", "Name this tab", "Close this tab", "Leave tmux, everything keeps running"),
                "Tabs and splits shows tmux's own actions in plain words, with their real keys", w.screen())
         w.press("c")
         record(until(lambda: len(w.tabs()) == n + 1) and w.tabs()[-1].endswith(str(w.shop)), "and a line does what its key does", w.tabs())
+        odd = w.folder / 'z"; set -g @pwned yes; display "'
+        odd.mkdir()
+        w.inner("new-window", "-t", "work:", "-n", "odd", "-c", str(odd))
+        n = len(w.tabs())
+        w.press("C-a", "Space", "Up", "Up", "Enter")
+        w.sees("New tab in this folder")
+        w.press("c")
+        record(until(lambda: len(w.tabs()) == n + 1) and w.tabs()[-1].endswith(str(odd)) and not w.inner("show", "-gqv", "@pwned"),
+               "a folder with quotes and a tmux command in its name is only a folder", (w.tabs()[-2:], w.inner("show", "-gqv", "@pwned")))
+        w.press("C-a", "Space", "Up", "Up", "Enter")
+        w.sees("Name this tab")
+        w.press(",", "C-u")
+        w.type("it's \"mine\"; now")
+        w.press("Enter")
+        same("Name this tab keeps what you type, quotes too", until(lambda: w.inner("display", "-p", "-t", "work:", "#{window_name}") == "it's \"mine\"; now")
+             or w.inner("display", "-p", "-t", "work:", "#{window_name}"), True)
         w.press("C-a", "Space", "Up", "Enter")
-        record(w.sees("Keys and tips", "After Ctrl-a", "Inside a Claude", "With the mouse", "Shift+Tab"), "Keys and tips shows the keys worth knowing, with your own prefix", w.screen())
+        record(w.sees("Keys and tips", "After Ctrl-a", "Inside a Claude", "With the mouse", "Shift+Tab", "Ctrl + Shift + click") and "sidebar" not in w.screen() and "bring back" not in w.screen(),
+               "Keys and tips shows the keys worth knowing, with your own prefix, and only for what is installed", w.screen())
         w.press("q")
         record(until(lambda: "Inside a Claude" not in w.screen()), "and any key closes it", w.screen())
     finally:
@@ -210,6 +240,15 @@ def extras(folder):
         w.press("u")
         client = w.inner("list-clients", "-F", "#{client_name}")
         same("u asks the sidebar for whoever needs you", until(lambda: (w.home / "sidebar.log").exists() and (w.home / "sidebar.log").read_text().strip()), f"next {client}")
+        until(lambda: "Welcome back" not in w.screen(), 6)
+        w.press("C-a", "b")
+        record(w.sees("Bring back 3 conversations from before the restart? (y/n)"), "the b key asks first", w.screen())
+        w.press("y")
+        record(w.sees("Welcome back. 3 conversations are open again."), "and brings them back when you say y", w.screen())
+        until(lambda: "Welcome back" not in w.screen(), 6)
+        w.press("C-a", "Space", "Up", "Enter")
+        record(w.sees("go to who needs you", "keyboard to the sidebar", "bring back after a restart", "Click a card in the sidebar"), "with them installed, the keys page lists their keys too", w.screen())
+        w.press("q")
     finally:
         w.close()
     w = World(Path(folder, "small"), rows=8)
@@ -218,6 +257,15 @@ def extras(folder):
         record(w.sees("The window is too small for the menu."), "in a window too small for the menu it says so, instead of showing nothing", w.screen())
         w.press("C-a", "b")
         record(w.sees("Nothing to bring back."), "b without anything to bring back says so", w.screen())
+        time.sleep(4.2)
+        w.inner("run-shell", "-b", f"'{w.home}/.local/bin/claude-menu' keys '{w.inner('list-clients', '-F', '#{client_name}')}'")
+        record(w.sees("The window is too small for the keys page."), "and so does the keys page", w.screen())
+    finally:
+        w.close()
+    w = World(Path(folder, "low"), rows=20)
+    try:
+        w.press("C-a", "Space", "Up", "Enter")
+        record(w.sees("After Ctrl-a", "Inside a Claude", "With the mouse", "Ctrl + Shift + click"), "in a low window the keys page drops its empty lines and its frame, and still fits", w.screen())
     finally:
         w.close()
 

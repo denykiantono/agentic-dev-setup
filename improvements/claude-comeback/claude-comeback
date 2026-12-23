@@ -28,12 +28,12 @@ SEP = "\u241f"
 ID = re.compile(r"[0-9a-fA-F-]{8,64}\Z")
 SHELLS = {"zsh", "bash", "fish", "sh", "dash", "ksh"}
 FIELDS = ["pane_id", "session_name", "window_index", "window_name", "pane_index", "pane_current_path", "pane_current_command", "pane_title",
-          "pane_pid", "pane_start_command", "host", "automatic-rename", "@claude_seen", "@claude_since", "@comeback_id", "pid", "start_time", "socket_path"]
+          "pane_pid", "pane_start_command", "pane_in_mode", "host", "automatic-rename", "@claude_seen", "@claude_since", "@comeback_id", "pid", "start_time", "socket_path"]
 LAST_MOMENTS = 90               # a Claude that ended this shortly before everything ended was a victim of the shutdown
 LONG_BREAK = 7 * 86400          # after a longer break nothing starts by itself
 FORGET = 30 * 86400
 YOUNG = float(os.environ.get("CLAUDE_COMEBACK_YOUNG", 300))          # "tmux has just started"; the checks change these two
-PATIENCE = float(os.environ.get("CLAUDE_COMEBACK_PATIENCE", 30))
+PATIENCE = float(os.environ.get("CLAUDE_COMEBACK_PATIENCE", 60))
 CUT_OFF = "Cut off by the restart. Say: continue"
 LEFT = ("prompt_input_exit", "logout")      # you ended that conversation yourself
 # Start options worth passing again, as Claude's own option reader takes them. Everything else is dropped:
@@ -59,6 +59,12 @@ def panes():
     if out is None:
         return None
     return [dict(zip(FIELDS, line.split(SEP))) for line in out.splitlines() if line.count(SEP) == len(FIELDS) - 1]
+
+
+def literal(text):
+    """For a folder or a name handed to tmux: tmux would read #(...) in it as a command to run, and split at a last semicolon."""
+    text = str(text).replace("#", "##")
+    return text[:-1] + "\\;" if text.endswith(";") else text
 
 
 def clean(text, limit=240):
@@ -115,9 +121,9 @@ def above(pid):
     return found
 
 
-def nested(pid):
-    """True when this Claude was started by another Claude in the same pane."""
-    return any(os.path.basename(program) == "claude" or "/claude/versions/" in program for _, program in above(pid))
+def nested(chain):
+    """True when this Claude was started by another Claude in the same pane. Takes what above() gave for it."""
+    return any(os.path.basename(program) == "claude" or "/claude/versions/" in program for _, program in chain)
 
 
 def alive(pid):
@@ -131,14 +137,14 @@ def alive(pid):
 
 
 def started_with(pid):
-    """The words this process was started with."""
+    """The words this process was started with, exactly as they were given."""
     try:
         if PROC:
             with open(f"/proc/{pid}/cmdline", "rb") as f:
                 return [a.decode("utf-8", "surrogateescape") for a in f.read().split(b"\0")[:-1]]
-        return shlex.split(subprocess.run(["ps", "-o", "args=", "-p", str(pid)], capture_output=True, text=True, timeout=3).stdout)
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return []
+    except (OSError, ValueError):
+        pass
+    return []       # without /proc (macOS) ps runs the words together, and a word of your task could pass for an option: keep none
 
 
 def kept_options(words):
@@ -166,15 +172,18 @@ def kept_options(words):
 
 
 def still_there(options, folder):
-    """The options without those that name a file which is gone, and the names of those files."""
+    """The options without those that cannot be passed again: a file that is gone, a value too long to type. And what was left out."""
     out, gone, i = [], [], 0
     missing = lambda value: value[:1] not in "{[" and not os.path.exists(os.path.join(folder, os.path.expanduser(value)))
+    typable = lambda value: len(value) <= 2000 and value.isprintable()
     while i < len(options):
         word = options[i]
         flag, eq, value = word.partition("=")
         i += 1
         if eq:
-            if flag in FILES and missing(value):
+            if not typable(value):
+                gone.append(f"{flag}, too long or not plain text")
+            elif flag in FILES and missing(value):
                 gone.append(value)
             else:
                 out.append(word)
@@ -183,6 +192,9 @@ def still_there(options, folder):
         while word not in NONE and i < len(options) and not options[i].startswith("-"):
             values.append(options[i])
             i += 1
+        if not all(map(typable, values)):
+            gone.append(f"{word}, too long or not plain text")
+            continue
         if word in FILES:
             gone += [v for v in values if missing(v)]
             values = [v for v in values if not missing(v)]
@@ -282,7 +294,7 @@ def turn_life(data, rows, now):
 def place(row):
     named = row["automatic-rename"] in ("0", "off")         # a tab you named keeps its name; one that tmux names is not worth keeping
     title = clean(re.sub(r"^[^\w]+", "", row["pane_title"]), 80)
-    if title == row["host"] or re.sub(r"\W", "", title).lower() in ("claude", "claudecode"):
+    if title == row["host"] or re.sub(r"\W", "", title).lower() in ("claude", "claudecode") or title.startswith("claude "):
         title = ""                  # tmux's own title, or Claude's before it has one: the task says more
     return {"session": row["session_name"], "window": int(row["window_index"] or 0), "window_name": row["window_name"] if named else "",
             "pane": int(row["pane_index"] or 0), "title": title}
@@ -328,22 +340,26 @@ def hook():
     if not pane or not SOCKET:
         return
     ev, pid, now = json.load(sys.stdin), os.getppid(), int(time.time())
-    name, sid = ev.get("hook_event_name"), str(ev.get("session_id") or "")
-    if not ID.match(sid) or nested(pid):
+    name, sid, chain, words = ev.get("hook_event_name"), str(ev.get("session_id") or ""), above(pid), started_with(pid)
+    if not ID.match(sid) or nested(chain):
+        return
+    if "-p" in words or "--print" in words:     # a job that answers and ends by itself: not a conversation to bring back
         return
     rows, status = panes(), None
     with Store() as data:
         rec = data["records"].get(pane)
         if not rows:                # tmux is gone: this is what a shutdown looks like. Only your own goodbye counts.
-            if rec and name == "SessionEnd" and ev.get("reason") in LEFT:
+            if rec and rec.get("pid") == pid and name == "SessionEnd" and ev.get("reason") in LEFT:
                 rec.update(ended=now, ended_by_user=True)
             return
         turn_life(data, rows, now)
         by = sweep(data, rows, now, own=pane)
-        rec = data["records"].get(pane)
+        rec, row = data["records"].get(pane), by.get(pane)
+        if row and chain and int(row["pane_pid"] or 0) not in [pid] + [p for p, _ in chain]:
+            return                  # this Claude does not live in that tab: it runs in a program that was started from there
         if name == "SessionEnd":
             reason = ev.get("reason")
-            if not rec or reason in ("clear", "resume"):        # a SessionStart with the new conversation follows
+            if not rec or rec.get("pid") != pid or reason in ("clear", "resume"):       # not its own record, or a SessionStart with the new conversation follows
                 return
             if reason in LEFT:
                 rec.update(ended=now, ended_by_user=True)
@@ -352,7 +368,6 @@ def hook():
                 if halt is not True:
                     rec.update(ended=now, closed=halt is False)     # False: you closed the tab. None: the last-moments rule decides
             return                  # the tab is still there: Claude was killed. A shutdown looks like that, so say nothing
-        row = by.get(pane)
         if not row:
             return
         if not rec or rec.get("pid") != pid:
@@ -360,7 +375,7 @@ def hook():
             fits = lambda f: project_of(f) == os.path.basename(os.path.dirname(path))
             if name != "SessionStart" and not fits(folder) and fits(row["pane_current_path"]):
                 folder = row["pane_current_path"]       # Claude has moved to another folder since it started
-            rec = data["records"][pane] = {"cwd": folder, "options": kept_options(started_with(pid)), "turn_open": False,
+            rec = data["records"][pane] = {"cwd": folder, "options": kept_options(words), "turn_open": False,
                                            "task": "", "said": "", "ended_turn_at": 0, "seen": False}
         if name == "SessionStart" and ev.get("source") != "compact":
             rec.update(turn_open=False, task="", said="", ended_turn_at=0, seen=False)
@@ -370,6 +385,8 @@ def hook():
                 old = data["before"].pop(key, None)
             if old:                 # it is back, by us or by your own hand
                 rec.update({k: old[k] for k in ("turn_open", "task", "said", "ended_turn_at", "seen") if k in old})
+                if old.get("at_save"):          # until the next save, a second restart rebuilds the same tabs: the place still holds
+                    rec.setdefault("at_save", old["at_save"])
                 if row["@comeback_id"] == sid:
                     status = dict(rec)
         rec.update(place(row), id=sid, pid=pid, last_alive=now, ended=None, ended_by_user=False, closed=False,
@@ -468,6 +485,15 @@ def is_shell(command):
     return command.lstrip("-") in SHELLS
 
 
+def at_prompt(pid):
+    """True when the tab's own shell is in front: not a program or a script started from it, which may be waiting for an answer."""
+    try:
+        said = subprocess.run(["ps", "-o", "pgid=,tpgid=", "-p", str(int(pid))], capture_output=True, text=True, timeout=3).stdout.split()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return len(said) == 2 and said[0] == said[1]
+
+
 def same_folder(one, two):
     return bool(one and two) and os.path.realpath(one) == os.path.realpath(two)
 
@@ -492,29 +518,44 @@ def bring(recs, rows, dry):
     """Reopen these conversations. Returns (lines to show, how many were typed, how many could not be)."""
     lines, typed, failed, taken = [], 0, 0, set()
     sessions = {r["session_name"] for r in rows}
-    # A tab that was opened with a program of its own can look like a shell while that program runs: leave those alone
-    free = lambda r: r["pane_id"] not in taken and is_shell(r["pane_current_command"]) and not r["pane_start_command"] and not r["@comeback_id"]
-    for rec in sorted(recs, key=lambda r: (str(r.get("session")), r.get("window") or 0, r.get("pane") or 0)):
-        folder, at, name = rec.get("cwd") or "", rec.get("at_save") or {}, rec.get("title") or rec.get("task") or "a conversation"
+    recs = sorted(recs, key=lambda r: (str(r.get("session")), r.get("window") or 0, r.get("pane") or 0))
+    # A tab that was opened with a program of its own can look like a shell while that program runs: leave those alone.
+    # Keys sent to a tab that is scrolled back would be read as scrolling commands, so those are left alone too.
+    usable = [r for r in rows if is_shell(r["pane_current_command"]) and not r["pane_start_command"] and not r["@comeback_id"]
+              and r["pane_in_mode"] != "1" and at_prompt(r["pane_pid"])]
+
+    def find(rec, fits):
+        row = next((r for r in usable if r["pane_id"] not in taken and same_folder(r["pane_current_path"], rec.get("cwd") or "") and fits(r)), None)
+        if row:
+            taken.add(row["pane_id"])
+        return row
+
+    # First every conversation whose place was saved, then the others by the name of their tab: so that none takes another's place
+    old = {}
+    for rec in recs:
+        at = rec.get("at_save") or {}
+        old[rec["id"]] = find(rec, lambda r: at and (r["session_name"], r["window_index"], r["pane_index"]) == (at.get("session"), str(at.get("window")), str(at.get("pane"))))
+    for rec in recs:
+        if not old[rec["id"]] and rec.get("window_name"):
+            old[rec["id"]] = find(rec, lambda r: (r["session_name"], r["window_name"]) == (rec.get("session"), rec["window_name"]))
+    for rec in recs:
+        folder, name, row = rec.get("cwd") or "", rec.get("title") or rec.get("task") or "a conversation", old[rec["id"]]
         if not os.path.isdir(folder):
             lines.append(f"not reopened, its folder is gone: {where(rec)}: {name} ({folder})")
             failed += 1
             continue
-        fitting = [r for r in rows if free(r) and same_folder(r["pane_current_path"], folder)]
-        row = next((r for r in fitting if at and (r["session_name"], r["window_index"], r["pane_index"]) == (at.get("session"), str(at.get("window")), str(at.get("pane")))), None) \
-            or next((r for r in fitting if rec.get("window_name") and (r["session_name"], r["window_name"]) == (rec.get("session"), rec["window_name"])), None)
         options, gone = still_there(rec.get("options") or [], folder)
         command = " ".join(map(shlex.quote, ["claude", "--resume", rec["resume_as"], *options]))
-        note = "".join(f" (left out, the file is gone: {g})" for g in gone)
+        note = "".join(f" (left out: {g})" for g in gone)
         if dry:
             lines.append(f"would reopen in {'its old tab' if row else 'a new tab'}: {where(rec)}: {name}{note}")
             continue
         if row:
             pane = row["pane_id"]
         else:
-            session, tab = rec.get("session") or "main", (["-n", rec["window_name"]] if rec.get("window_name") else [])
-            made = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={session}:", "-c", folder, *tab) if session in sessions else \
-                tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", session, "-c", folder, *tab)
+            session, tab = rec.get("session") or "main", (["-n", literal(rec["window_name"])] if rec.get("window_name") else [])
+            made = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={session}:", "-c", literal(folder), *tab) if session in sessions else \
+                tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", literal(session), "-c", literal(folder), *tab)
             pane = (made or "").strip()
             sessions.add(session)
         if not pane:
@@ -523,12 +564,19 @@ def bring(recs, rows, dry):
             continue
         taken.add(pane)
         wait_for_shell(pane)
-        if not is_shell((tmux("display", "-p", "-t", pane, "#{pane_current_command}") or "").strip()):
+        now = (tmux("display", "-p", "-t", pane, "#{pane_current_command}" + SEP + "#{pane_in_mode}" + SEP + "#{pane_pid}") or "").strip().split(SEP)
+        if len(now) != 3 or not is_shell(now[0]) or now[1] == "1" or (row and not at_prompt(now[2])):
             lines.append(f"not reopened, something else runs in its tab now: {where(rec)}: {name}")
             failed += 1
             continue
-        # The space in front keeps the line out of your shell history where the shell is set up that way
-        tmux("set", "-p", "-t", pane, "@comeback_id", rec["resume_as"], ";", "send-keys", "-t", pane, "-l", " " + command, ";", "send-keys", "-t", pane, "Enter")
+        # In a tab that was already there, first clear a line you may have begun (Ctrl-y gives it back).
+        # The space in front keeps our line out of your shell history where the shell is set up that way.
+        clear = ["send-keys", "-t", pane, "C-e", "C-u", ";"] if row else []
+        if tmux("set", "-p", "-t", pane, "@comeback_id", rec["resume_as"], ";", *clear, "send-keys", "-t", pane, "-l", " " + command, ";", "send-keys", "-t", pane, "Enter") is None:
+            tmux("set", "-pu", "-t", pane, "@comeback_id")
+            lines.append(f"not reopened, the line could not be typed: {where(rec)}: {name}")
+            failed += 1
+            continue
         lines.append(f"reopened: {where(rec)}: {name}{note}")
         rec["typed_at"] = int(time.time())
         typed += 1
@@ -571,6 +619,9 @@ def back(auto=False, trigger="", dry=False):
     if auto and setting == "off":
         return 0
     if auto and trigger == "at-start":
+        first = panes()
+        if first and time.time() - int(first[0]["start_time"] or 0) > YOUNG:
+            return 0                    # your settings were read again by a tmux that has been running for a while: nothing to do
         time.sleep(float(os.environ.get("CLAUDE_COMEBACK_WAIT", 3)))
         expected = restore_expected()
         if expected is None:
@@ -660,7 +711,10 @@ def count():
 
 
 def forget():
-    with Store(panes()) as data:
+    rows, now = panes(), int(time.time())
+    with Store(rows) as data:
+        if rows:
+            turn_life(data, rows, now)      # what was open before the restart is sorted out here, if nothing else has done it yet
         n, data["before"] = len(data["before"]), {}
     print(f"Forgot {plural(n)} from before the restart.")
     return 0
@@ -709,7 +763,13 @@ def main(args):
         return 0
     if command == "back":
         trigger = "at-start" if "--at-start" in args else "after-restore" if "--after-restore" in args else ""
-        return back("--auto" in args, trigger, "--dry-run" in args)
+        if "--auto" not in args:
+            return back(False, trigger, "--dry-run" in args)
+        try:                            # by itself at the start of tmux: an error there would cover your first tab with a message
+            back(True, trigger)
+        except Exception as error:
+            log(f"the automatic run failed: {error!r}")
+        return 0
     known = {"list": listing, "count": count, "forget": forget, "adopt": adopt}
     if command in known:
         return known[command]()

@@ -142,10 +142,10 @@ class World:
     def tab(self, session, name, folder, *command):
         work = self.folder / folder
         work.mkdir(exist_ok=True)
-        named = ["-n", name] if name else []
+        named, there = (["-n", name.replace("#", "##")] if name else []), str(work).replace("#", "##")       # tmux reads these as formats
         if self.tmux("has-session", "-t", "=" + session) is None:
-            return self.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", session, "-c", str(work), *named, *command)
-        return self.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={session}:", "-c", str(work), *named, *command)
+            return self.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", session, "-c", there, *named, *command)
+        return self.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={session}:", "-c", there, *named, *command)
 
     def starts(self):
         log = self.home / "starts.log"
@@ -208,6 +208,12 @@ def options(folder):
     same("an option whose file is gone is left out, and named",
          c.still_there(["--settings", "gone.json", "--mcp-config", "here.json", "lost.json", "--permission-mode", "plan", "--settings={\"a\": 1}"], folder),
          (["--mcp-config", "here.json", "--permission-mode", "plan", "--settings={\"a\": 1}"], ["gone.json", "lost.json"]))
+    same("names are handed to tmux so that it cannot read them as commands", [c.literal("#(touch x)"), c.literal("a;"), c.literal("plain name")], ["##(touch x)", "a\\;", "plain name"])
+    c.PROC = False
+    same("without /proc, where the words of a command line run together, no start option is kept", c.kept_options(c.started_with(os.getpid())), [])
+    same("an option too long to type, or with a line break, is left out and named",
+         c.still_there(["--append-system-prompt", "x" * 3000, "--settings=a\nb", "--permission-mode", "plan"], folder),
+         (["--permission-mode", "plan"], ["--append-system-prompt, too long or not plain text", "--settings, too long or not plain text"]))
     rec = {"ended": 100, "id": "12345678-aaaa"}
     same("ended long before everything ended: stays closed. In the last moments: comes back",
          [c.worth(rec, 1000), c.worth(rec, 150), c.worth(dict(rec, closed=True), 150), c.worth(dict(rec, ended_by_user=True), 150), c.worth({"id": "x; rm"}, 0)],
@@ -359,6 +365,86 @@ def edges(folder):
     w.kill()
 
 
+def guards(folder):
+    """What a reviewer tried: names that tmux would run as commands, and tabs that are in use."""
+    w = World(folder)
+    w.start()
+    odd = w.tab("odd", "#(touch pwned-tab)", "#(touch pwned-folder)")
+    draft, script, scroll = w.tab("use", "draft", "shop"), w.tab("use", "script", "shop"), w.tab("use", "scroll", "shop")
+    ids = {name: w.claude(pane)["id"] for name, pane in (("odd", odd), ("draft", draft), ("script", script), ("scroll", scroll))}
+    for pane in (odd, draft, script, scroll):
+        w.do(pane, event="UserPromptSubmit", prompt="work")
+    w.comeback("saved")
+    w.kill()
+    w.start()
+    draft, script, scroll = w.tab("use", "draft", "shop"), w.tab("use", "script", "shop"), w.tab("use", "scroll", "shop")       # the tabs are rebuilt, and then used
+    w.tmux("send-keys", "-t", draft, "-l", "touch HALF-TYPED")
+    w.tmux("send-keys", "-t", script, "sh -c 'read answer; echo \"$answer\" > answer.txt'", "Enter")
+    until(lambda: w.tmux("display", "-p", "-t", script, "#{pane_current_command}") == "sh" and "read answer" in (w.tmux("capture-pane", "-p", "-t", script) or ""))
+    time.sleep(0.3)
+    w.tmux("copy-mode", "-t", scroll)
+    n = len(w.starts())
+    said = w.comeback("back").stdout
+    back = until(lambda: len(w.resumed(n)) == 4 and w.resumed(n)) or w.resumed(n)
+    same("all four are resumed, each once", sorted(s["id"] for s in back), sorted(ids.values()))
+    pane = {name: next((s["pane"] for s in back if s["id"] == sid), None) for name, sid in ids.items()}
+    stray = [str(f) for place in (w.folder, Path.cwd()) for f in place.glob("**/pwned*")] if len(list(Path.cwd().iterdir())) < 200 else [str(f) for f in w.folder.glob("**/pwned*")]
+    record(not stray and pane["odd"] and w.where(pane["odd"]) == f"odd|1|#(touch pwned-tab)|{w.folder}/#(touch pwned-folder)",
+           "a folder and a tab named like a tmux command are rebuilt by name; nothing is run", (stray, pane["odd"] and w.where(pane["odd"]), said))
+    record(pane["draft"] == draft and not list(w.folder.glob("**/HALF-TYPED*")), "a line you had begun in the tab is cleared first, not run", (pane["draft"], draft, w.tmux("capture-pane", "-p", "-t", draft)))
+    record(pane["script"] not in (script, None) and not (w.folder / "shop/answer.txt").exists() and "claude" not in (w.tmux("capture-pane", "-p", "-t", script) or ""),
+           "a script that waits for an answer in the tab is left alone", w.tmux("capture-pane", "-p", "-t", script))
+    record(pane["scroll"] not in (scroll, None) and w.tmux("display", "-p", "-t", scroll, "#{pane_in_mode}") == "1", "a tab that is scrolled back is left alone", pane["scroll"])
+    w.kill()
+
+
+def places(folder):
+    """More of what a reviewer tried: who gets which tab, and whose events count."""
+    w = World(folder)
+    w.start()
+    b = w.tab("two", "api", "shop")
+    B = w.claude(b)
+    w.do(b, event="UserPromptSubmit", prompt="saved here")
+    w.comeback("saved")
+    a = w.tmux("split-window", "-hb", "-d", "-P", "-F", "#{pane_id}", "-t", b, "-c", str(w.folder / "shop"))        # opened after the save, left of it
+    A = w.claude(a)
+    w.do(a, event="UserPromptSubmit", prompt="came later")
+    job = w.tab("two", "job", "shop")
+    w.claude(job, "-p", "do a big job")
+    record(job not in w.state()["records"], "a job started with -p is not taken for a conversation", w.state()["records"].get(job))
+    other = w.tab("two", "elsewhere", "shop")
+    n = len(w.starts())
+    w.tmux("send-keys", "-t", other, f"TMUX_PANE={b} claude", "Enter")        # as a Claude in an editor that was started from that tab would report
+    until(lambda: len(w.starts()) > n and "stub claude ready" in (w.tmux("capture-pane", "-p", "-t", other) or ""))
+    same("a Claude that only inherited the tab's name does not replace the one that lives there", w.state()["records"].get(b, {}).get("id"), B["id"])
+    w.kill()
+    w.start()
+    said = w.comeback("forget").stdout
+    record("Forgot 2 conversations" in said and w.comeback("count").stdout.strip() == "0", "forget works as the first thing after a restart", said)
+    w.kill()
+
+    w = World(Path(folder, "again"))
+    w.start()
+    b = w.tab("two", "api", "shop")
+    B = w.claude(b)
+    w.do(b, event="UserPromptSubmit", prompt="saved here")
+    w.comeback("saved")
+    a = w.tmux("split-window", "-hb", "-d", "-P", "-F", "#{pane_id}", "-t", b, "-c", str(w.folder / "shop"))
+    A = w.claude(a)
+    w.do(a, event="UserPromptSubmit", prompt="came later")
+    w.kill()
+    w.start()
+    only = w.tab("two", "api", "shop")                      # the restore rebuilds what was saved: one tab, one split
+    n = len(w.starts())
+    w.comeback("back")
+    back = until(lambda: len(w.resumed(n)) == 2 and w.resumed(n)) or w.resumed(n)
+    at = {s["id"]: s["pane"] for s in back}
+    record(at.get(B["id"]) == only and at.get(A["id"]) not in (only, None), "the conversation whose place was saved gets it; the one opened later gets a new tab", (at, only))
+    record(until(lambda: w.state()["records"].get(only, {}).get("at_save")), "and it still knows its saved place, for a second restart before the next save",
+           w.state()["records"].get(only))
+    w.kill()
+
+
 def resurrect(folder):
     """A restart with the real tmux-resurrect: its own save and restore scripts, in the temporary home."""
     if not PLUGIN:
@@ -455,7 +541,7 @@ def installer(folder):
 
 if __name__ == "__main__":
     chosen = sys.argv[1:]
-    for test in (options, basics, crowd, edges, resurrect, installer):
+    for test in (options, basics, crowd, edges, guards, places, resurrect, installer):
         if chosen and test.__name__ not in chosen:
             continue
         with tempfile.TemporaryDirectory(prefix="comeback-", dir="/tmp") as folder:

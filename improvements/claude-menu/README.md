@@ -27,9 +27,9 @@ Arrows and Enter choose, or the letter. The same letter works without the menu: 
 | --- | --- |
 | Go to who needs you | Jumps to the next Claude that waits for you. Needs the sidebar. |
 | New Claude ... | Asks how hard it should think, then for a name. Opens a tab in the folder you are in, named the same, and starts Claude there. |
-| See what this Claude changed | Types `/diff` for you when Claude's prompt is empty. With words of yours at the prompt, or while Claude works, it types nothing and tells you to type `/diff`. |
+| See what this Claude changed | Types `/diff` for you when Claude's prompt is empty. With words of yours at the prompt it types nothing and tells you to type `/diff`. With the sidebar installed, the same holds while Claude works. |
 | Continue an old conversation | Opens Claude's own list of old conversations in a new tab. |
-| Bring back N conversations | Only there after a restart, when some are not back yet. Needs Claude comeback. |
+| Bring back N conversations | Only there after a restart, when some are not back yet. Needs Claude comeback. The key by itself asks first. |
 | Tabs and splits ... | tmux's own actions in plain words, each with its real key. |
 | Keys and tips | One page with the keys worth knowing. Any key closes it. |
 
