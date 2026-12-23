@@ -1,72 +1,115 @@
 (() => {
-  document.documentElement.classList.add('js');
   const all = (q, from = document) => [...from.querySelectorAll(q)];
-  const one = (q) => document.querySelector(q);
+  const one = (q, from = document) => from.querySelector(q);
   const root = document.documentElement;
+  root.classList.add('js');
 
-  // The walk fills the window and shows one step. The address keeps the step, so a reload comes back to it.
-  const frames = all('.frame'), tabs = all('.case'), back = one('#back'), next = one('#next'), again = all('.again button');
-  let at = 0, place = 0, from = null;
-  const walking = () => root.classList.contains('walking');
+  // Steps and their code. With enough room, the code of the chosen step stands beside the steps and stays in view.
+  // Without it, or without this script, every step has its code in a folded part below it.
+  const wide = matchMedia('(min-width: 900px)');
+  const cases = all('.case').map((el) => {
+    const panel = document.createElement('div');
+    panel.className = 'panel';
+    panel.tabIndex = 0;
+    panel.setAttribute('role', 'region');
+    panel.setAttribute('aria-label', 'Code of the chosen step');
+    panel.innerHTML = '<p class="moves"><button type="button">Back</button> <button type="button">Next step</button></p>';
+    const steps = all('.step', el).map((li) => ({li, fold: one('.look', li), frame: one('.frame', li)}));
+    return {el, panel, steps, at: 0};
+  });
+  const every = cases.flatMap((c) => c.steps.map((s, i) => ({c, s, i})));
+  const find = (node) => every.find(({s}) => s.li === node || s.li.contains(node) || s.frame.contains(node));
+  let held = null, last = every[0], jump = 0;
 
-  function show(n) {
-    if (n < 0 || n >= frames.length) return;
-    const lost = frames[at].contains(document.activeElement);
-    at = n;
-    frames.forEach((f, i) => f.classList.toggle('on', i === n));
-    tabs.forEach((t, i) => {
-      const on = String(i + 1) === frames[n].dataset.case;
-      t.classList.toggle('on', on);
-      t.setAttribute('aria-pressed', String(on));
+  function choose({c, s, i}, hold = true) {
+    c.at = i;
+    c.steps.forEach((x, k) => {
+      x.li.classList.toggle('on', k === i);
+      k === i ? x.li.setAttribute('aria-current', 'step') : x.li.removeAttribute('aria-current');
+      if (wide.matches) k === i ? x.frame.removeAttribute('hidden') : x.frame.setAttribute('hidden', 'until-found');
     });
-    if (n === 0 && document.activeElement === back) next.focus({preventScroll: true});
+    if (hold) { last = {c, s, i}; held = scrollY; c.panel.scrollTop = 0; }
+    const n = every.findIndex((x) => x.s === s), [back, next] = all('.moves button', c.panel);
     back.disabled = n === 0;
-    const last = n === frames.length - 1;
-    const turn = !last && frames[n + 1].dataset.case !== frames[n].dataset.case;
-    [next, again[n]].forEach((b) => b.textContent = last ? 'Done, back to the page' : turn ? `Now see case ${frames[n + 1].dataset.case}` : 'Next step');
-    if (!walking()) return;
-    history.replaceState(null, '', '#' + frames[n].id);
-    scrollTo(0, 0);
-    if (lost) frames[n].querySelector('h3').focus({preventScroll: true});
+    next.disabled = n === every.length - 1;
+    next.textContent = next.disabled ? 'Last step' : every[n + 1].c === c ? 'Next step' : 'Next case';
   }
-  function open(n, opener) {
-    if (!walking()) { place = scrollY; from = opener || null; }
-    root.classList.add('walking');
-    show(n);
-    frames[at].querySelector('h3').focus({preventScroll: true});
+  function move(by) {
+    const n = every.findIndex((x) => x.s === last.s) + by;
+    if (!every[n]) return;
+    choose(every[n]);
+    const box = every[n].s.li.getBoundingClientRect(), top = parseFloat(getComputedStyle(root).scrollPaddingTop) || 0;
+    if (box.top < top || box.bottom > innerHeight - 40 || by && every[n].c.panel.getBoundingClientRect().bottom > innerHeight) scrollBy(0, box.top - innerHeight * 0.25);
+    held = scrollY;
   }
-  function close() {
-    if (!walking()) return;
-    root.classList.remove('walking');
-    history.replaceState(null, '', location.pathname + location.search);
-    if (from) { scrollTo(0, place); from.focus({preventScroll: true}); } else { one('#how').scrollIntoView(); one('#open-walk').focus({preventScroll: true}); }
-    mark();
+  function place() {
+    cases.forEach((c) => {
+      if (wide.matches) {
+        const row = one('.beside', c.el);
+        row.append(c.panel);
+        row.style.minHeight = '';
+        c.steps.forEach((s) => { s.frame.removeAttribute('hidden'); c.panel.append(s.frame); });
+        // As high as the longest step, so that nothing below moves when the step changes.
+        const bar = one('.moves', c.panel).offsetHeight + 30;
+        row.style.minHeight = `min(${Math.ceil(Math.max(...c.steps.map((s) => s.frame.offsetHeight)) + bar)}px, 100vh - var(--top) - 24px)`;
+        choose({c, s: c.steps[c.at], i: c.at}, false);
+      } else {
+        c.steps.forEach((s) => { s.frame.removeAttribute('hidden'); s.fold.append(s.frame); });
+        c.panel.remove();
+        one('.beside', c.el).style.minHeight = '';
+      }
+    });
   }
-  const go = () => at < frames.length - 1 ? show(at + 1) : close();
-  const step = (hash) => frames.findIndex((f) => '#' + f.id === hash);
+  cases.forEach((c) => {
+    const [back, next] = all('.moves button', c.panel);
+    back.onclick = () => { last = {c, s: c.steps[c.at], i: c.at}; move(-1); };
+    next.onclick = () => { last = {c, s: c.steps[c.at], i: c.at}; move(1); };
+    c.steps.forEach((s, i) => {
+      s.li.addEventListener('click', (e) => {
+        if (!wide.matches || e.target.closest('a, .ref') || String(getSelection())) return;
+        if (e.target.closest('summary')) e.preventDefault();
+        choose({c, s, i});
+      });
+      s.frame.addEventListener('beforematch', () => { choose({c, s, i}); jump = performance.now() + 600; });
+    });
+  });
+  wide.addEventListener('change', place);
 
-  one('#open-walk').onclick = (e) => open(at, e.currentTarget);
-  one('#close-walk').onclick = close;
-  back.onclick = () => show(at - 1);
-  [next, ...again].forEach((b) => b.onclick = go);
-  tabs.forEach((t) => t.onclick = () => show(step('#' + t.dataset.go)));
+  // While the reader scrolls, the code follows the step they are at. A chosen step stays until they scroll on.
+  function follow() {
+    // The browser itself jumps to a hit of the page search or to a link. That is not the reader scrolling on.
+    if (performance.now() < jump) { held = scrollY; jump = Math.max(jump, performance.now() + 150); return; }
+    if (!wide.matches || (held !== null && Math.abs(scrollY - held) < innerHeight * 0.35)) return;
+    held = null;
+    cases.forEach((c) => {
+      const box = c.el.getBoundingClientRect();
+      if (box.bottom < 0 || box.top > innerHeight) return;
+      // The reading line starts near the top, so that step 1 is chosen first, and moves to a third of the window.
+      const line = innerHeight * 0.12 + Math.min(innerHeight * 0.22, Math.max(0, -box.top) / 2);
+      let i = c.steps.findIndex((s) => s.li.getBoundingClientRect().bottom > line);
+      if (i < 0) i = c.steps.length - 1;
+      last = {c, s: c.steps[i], i};
+      if (i !== c.at) { choose(last, false); c.panel.scrollTop = 0; }
+    });
+  }
   document.addEventListener('keydown', (e) => {
-    if (!walking() || one('dialog[open]') || e.altKey || e.ctrlKey || e.metaKey) return;
-    if (e.key === 'ArrowRight' && at < frames.length - 1) show(at + 1);
-    if (e.key === 'ArrowLeft') show(at - 1);
-    if (e.key === 'Escape') close();
+    if (!wide.matches || !every.length || one('dialog[open]') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    const seen = last.c.el.getBoundingClientRect();
+    if (seen.bottom < 0 || seen.top > innerHeight) return;
+    if (e.key === 'ArrowRight') move(1);
+    if (e.key === 'ArrowLeft') move(-1);
   });
-  // Links: a step opens the walk there. Any other link inside the walk goes back to the page first.
-  document.addEventListener('click', (e) => {
-    const a = e.target.closest('a[href^="#"]');
-    if (!a) return;
-    const n = step(a.getAttribute('href'));
-    if (n >= 0) { e.preventDefault(); open(n, a); } else if (walking()) { from = null; root.classList.remove('walking'); }
-  });
-  addEventListener('hashchange', () => { const n = step(location.hash); if (n >= 0) open(n); else if (walking()) root.classList.remove('walking'); });
+  const arrive = () => {
+    const hit = location.hash && find(document.getElementById(location.hash.slice(1)));
+    if (!hit) return;
+    choose(hit);
+    if (!wide.matches) hit.s.fold.open = true;
+    jump = performance.now() + 600;
+  };
+  addEventListener('hashchange', arrive);
 
   // Links to code open the real lines in a pop-up.
-  const look = (el) => { const d = document.getElementById(el.dataset.open); if (!d) return; d.showModal(); d.scrollTop = 0; const line = d.querySelector('.mark'); if (line) line.scrollIntoView({block: 'nearest'}); };
+  const look = (el) => { const d = document.getElementById(el.dataset.open); if (!d) return; d.showModal(); d.scrollTop = 0; const line = one('.mark', d); if (line) line.scrollIntoView({block: 'nearest'}); };
   all('[data-open]').forEach((el) => {
     el.addEventListener('click', () => look(el));
     if (el.namespaceURI.includes('svg')) el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); look(el); } });
@@ -77,25 +120,28 @@
     try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = 'Copied'; } catch { getSelection().selectAllChildren(b.previousElementSibling); b.textContent = 'Selected, press Ctrl+C'; }
   });
 
-  // Show where the reader is.
-  const links = all('nav a'), parts = links.map((a) => one(a.getAttribute('href')));
-  const bar = one('nav');
-  let was = -1;
+  // The contents show where the reader is: the section, and the part of it.
+  const bar = one('nav'), links = all('nav a').map((a) => ({a, to: one(a.getAttribute('href')), sub: a.classList.contains('sub')}));
+  let was = null;
   function mark() {
-    if (walking()) return;
-    let n = 0;
-    parts.forEach((p, i) => { if (p.getBoundingClientRect().top < innerHeight * 0.35) n = i; });
-    if (innerHeight + scrollY >= root.scrollHeight - 4) n = parts.length - 1;
-    links.forEach((a, i) => { a.classList.toggle('here', i === n); i === n ? a.setAttribute('aria-current', 'true') : a.removeAttribute('aria-current'); });
-    if (n !== was) bar.scrollTo({left: links[n].offsetLeft - (bar.clientWidth - links[n].offsetWidth) / 2});
-    was = n;
+    let main = links[0], sub = null;
+    links.forEach((l) => { if (l.to.getBoundingClientRect().top < innerHeight * 0.35) l.sub ? sub = l : (main = l, sub = null); });
+    if (innerHeight + scrollY >= root.scrollHeight - 4) { main = links.filter((l) => !l.sub).pop(); sub = null; }
+    if (was && was[0] === main && was[1] === sub) return;
+    was = [main, sub];
+    links.forEach((l) => { l.a.classList.toggle('here', l === main || l === sub); l === (sub || main) ? l.a.setAttribute('aria-current', 'true') : l.a.removeAttribute('aria-current'); });
+    const a = (sub && sub.a.offsetWidth ? sub : main).a;
+    bar.scrollTo({left: a.offsetLeft - (bar.clientWidth - a.offsetWidth) / 2, top: a.offsetTop - (bar.clientHeight - a.offsetHeight) / 2});
   }
-  addEventListener('scroll', mark, {passive: true});
-  addEventListener('resize', () => { was = -1; mark(); });
-  addEventListener('beforeprint', () => all('details').forEach((d) => d.open = true));
+  addEventListener('scroll', () => { follow(); mark(); }, {passive: true});
+  addEventListener('resize', () => { was = null; mark(); });
+  addEventListener('beforeprint', () => {
+    cases.forEach((c) => { c.steps.forEach((s) => { s.frame.removeAttribute('hidden'); s.fold.append(s.frame); }); c.panel.remove(); });
+    all('details').forEach((d) => d.open = true);
+  });
+  addEventListener('afterprint', () => { all('details').forEach((d) => d.open = false); place(); });
 
-  const start = step(location.hash);
-  show(Math.max(0, start));
-  if (start >= 0) open(start);
+  place();
+  arrive();
   mark();
 })();

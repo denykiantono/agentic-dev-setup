@@ -40,8 +40,9 @@ import map_view  # noqa: E402
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 WORDS_PER_MINUTE = 200
 SECONDS_PER_CODE_LINE = 2
-CORE_MINUTES = 7, 8   # the page itself: the aim, and the limit
-WALK_MINUTES = 7, 9   # the optional walk through the code
+CORE_MINUTES = 7, 9   # the page itself: the aim, and the limit
+MORE_MINUTES = 2      # added for each further purpose that has its own chapter
+CODE_MINUTES = 5, 8   # the code beside the steps, which is optional
 SMALL, LARGE = 100, 800  # changed lines of program code: below, answer in the chat; above, sort into parts first
 EMPTY = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # Git's empty tree
 REF = re.compile(r"^(old:)?([^\s:|\]]+):(\d+)(?:-(\d+))?$")
@@ -73,7 +74,7 @@ class Measure(HTMLParser):
             return
         if self.hidden:
             self.hidden += 1
-        elif {"row", "paper", "map-list", "again", "folded"} & set(kinds):
+        elif {"row", "map-list", "folded", "look"} & set(kinds):
             self.lines += "row" in kinds
             self.hidden = 1
 
@@ -490,8 +491,9 @@ class Builder:
 
     def ref_label(self, ref):
         hit = REF.match(ref)
-        path = hit[2]
-        short = "/".join(path.split("/")[-2:])
+        short = hit[2].split("/")[-1]
+        if sum(f["path"].endswith("/" + short) for f in self.target["files"]) > 1 or len(short) < 9:
+            short = "/".join(hit[2].split("/")[-2:])
         tail = f"{hit[3]}-{hit[4]}" if hit[4] and hit[4] != hit[3] else hit[3]
         return html.escape(f"{short}, line{'s' if '-' in tail else ''} {tail}" + (" before the change" if hit[1] else ""))
 
@@ -526,7 +528,17 @@ class Builder:
 
     def overview(self):
         p = self.page
-        self.cap(p.get("what"), 50, "what")
+        what = p.get("what")
+        if isinstance(what, dict):
+            if self.target["kind"] != "change":
+                self.bad("what", "'before' and 'now' are for a change. Write one text here.")
+            before, now = self.get(what, "before", "what"), self.get(what, "now", "what")
+            self.cap(f"{before} {now}", 60, "what")
+            what = (f'<dl class="turn"><dt>Before</dt><dd>{self.prose(before, "what", block=False)}</dd>'
+                    f'<dt>Now</dt><dd>{self.prose(now, "what", block=False)}</dd></dl>')
+        else:
+            self.cap(what, 50, "what")
+            what = self.prose(what, "what")
         self.cap(p.get("idea"), 45, "idea")
         why = self.get(p, "why", "why", dict)
         self.cap(why.get("text"), 45, "why")
@@ -540,7 +552,7 @@ class Builder:
             self.bad("terms", "has more than 6 entries. Keep the ones the reader cannot do without.")
         cards = [
             ("Why it exists", self.prose(why.get("text"), "why") + f'<p class="origin">{self.origin(why, "why")}</p>', ""),
-            ("What it does", self.prose(p.get("what"), "what"), ""),
+            ("What changes" if "turn" in what else "What it does", what, ""),
             ("The main idea", self.prose(p.get("idea"), "idea"), ""),
             ("Look closely here", self.prose(spot.get("text"), "weak_spot")
              + f'<p><a href="#risk-{n}">See risk {n}</a></p>', "warn"),
@@ -618,6 +630,19 @@ class Builder:
                     f'<details><summary>Files</summary><ul class="files folded">{rows}</ul></details></li>')
         return f'<ol class="groups">{out}</ol>'
 
+    def purpose(self, thing, where):
+        """The number of the group that a case, risk or choice belongs to, or None."""
+        n = thing.get("group")
+        if n is not None and (not isinstance(n, int) or not 1 <= n <= len(self.page.get("groups") or [])):
+            self.bad(where, f"'group' {n} does not exist.")
+            return None
+        return n
+
+    @staticmethod
+    def plain(text):
+        """A title without its marks, for the contents."""
+        return html.escape(re.sub(r"\[\[[^\]|]*\||\[\[|\]\]|`|\*\*", "", str(text or "")))
+
     def file_row(self, f):
         if self.target["kind"] != "change":
             return f"<li><code>{html.escape(f['path'])}</code> <span>{f['lines']:,} lines</span></li>"
@@ -681,11 +706,9 @@ class Builder:
             return ""
         try:
             big = map_view.draw(parts, links)
-            map_view.draw(parts, links, small=True)
         except map_view.Problem as e:
             self.bad("map", str(e))
             return ""
-        self.map_small = lambda here, came: map_view.draw(parts, links, small=True, here=here, came=came)
         rows = []
         for i, part in ids.items():
             button = lambda thing, words: f'<button type="button" class="ref" data-open="{thing["open"]}">{html.escape(words)}</button>' if thing.get("open") else html.escape(words)
@@ -711,16 +734,17 @@ class Builder:
         return "changed" if added else ""
 
     def example(self):
-        """Returns (short list for the page, tabs and frames for the walk).
+        """Returns the cases as (group, id, title for the contents, html).
 
+        Every step has its code in a folded part below it. The page's script shows that part beside the steps when there is room.
         Case 1 is the main one. A later case either starts like case 1 and parts from it at 'splits_at',
         or stands alone, for example for another purpose of the same change.
         """
         cases = self.page.get("cases") or []
         if not 1 <= len(cases) <= 3:
             self.bad("cases", f"has {len(cases)} entries. Use 1 to 3: the main one first.")
-            return "", "", ""
-        short, frames, first = "", [], []
+            return []
+        out, first = [], []
         for c, case in enumerate(cases):
             where = f"case {c + 1}"
             name = self.get(case, "name", where)
@@ -769,62 +793,40 @@ class Builder:
                 fresh = {k: v for k, v in values.items() if was.get(k) != v}
                 chips = "".join(f"<li>{html.escape(k)}: <code>{html.escape(v)}</code></li>" for k, v in fresh.items())
                 mark = '<span class="tag partly">From here it differs</span> ' if parts_here else ""
-                rows += (f'<li value="{s}"><p class="title"><strong>{title}</strong> <a class="see" href="#case-{c + 1}-step-{s}" aria-label="Code of step {s}">Code</a></p>'
-                         f'<p>{mark}{say}</p>{f"<ul class=chips>{chips}</ul>" if chips else ""}</li>')
-                body = ""
-                if s == (split or 1):
-                    body += f'<p class="situation"><strong>The example.</strong> {self.prose(case.get("situation"), where, block=False)}</p>'
-                body += f"<p>{say}</p>" + (self.prose(step["more"], spot + " more") if step.get("more") else "")
+                more = self.prose(step["more"], spot + " more") if step.get("more") else ""
                 if parts_here:
                     keys = [*cases[0]["steps"][split - 1].get("values", {}), *changed_start, *values]
-                    body += self.versus(first[split - 1], now, keys, [cases[0], case], c + 1, kind, spot)
-                elif values:
-                    body += self.values_table(values, was, kind)
-                if s == total:
-                    body += f'<p class="outcome"><strong>How it ends.</strong> {self.prose(case.get("outcome"), where, block=False)}</p>'
-                    if case.get("lesson"):
-                        body += f'<p class="lesson"><strong>What this shows.</strong> {self.prose(case["lesson"], where, block=False)}</p>'
-                    if case.get("evidence") == "run" and case.get("command"):
-                        body += f'<p class="how">How it was run: {self.prose(stop(case["command"]), where + " command", block=False)}</p>'
+                    more = self.versus(first[split - 1], now, keys, [cases[0], case], c + 1, kind, spot) + more
                 code = "".join(self.excerpt(x, spot) for x in shows)
-                small = self.map_small(part, came) if hasattr(self, "map_small") and part in self.parts else ""
                 lines = sum(int(r[4] or r[3]) - int(r[3]) + 1 for r in (REF.match(x.get("ref", "")) for x in shows) if r)
                 if lines > 40:
                     self.bad(spot, f"shows {lines} lines of code. Use at most 40 so it fits beside the text.")
-                place = html.escape(self.parts.get(part, {}).get("name", ""))
-                differs = '<p class="split">From here the two cases differ.</p>' if parts_here else ""
-                frames.append(
-                    f'<article class="frame" data-case="{c + 1}" data-step="{s}" id="case-{c + 1}-step-{s}">'
-                    f'<p class="count"><strong class="paper">Case {c + 1}: {html.escape(name)}</strong> <strong>Step {s} of {total}</strong> <span>in <code>{place}</code></span></p>'
-                    f'<div class="small-map">{small}</div>'
-                    f'<div class="beside"><div class="say">{differs}<h3 tabindex="-1">{title}</h3>{body}</div>'
-                    f'<div class="code">{code}</div></div><p class="again"><button type="button" class="button">Next step</button></p></article>')
+                name_of = lambda x: f'<code>{html.escape(self.parts.get(x, {}).get("name", ""))}</code>'
+                place = f"{name_of(came)} \u2192 <strong>{name_of(part)}</strong>" if came and came != part else f"in <strong>{name_of(part)}</strong>"
+                self.frames += (frame := f'<div class="frame"><p class="count"><strong>Step {s} of {total}</strong> <span>{place}</span></p>{code}{more}</div>')
+                rows += (f'<li value="{s}" class="step" id="case-{c + 1}-step-{s}"><p class="title"><strong>{title}</strong></p>'
+                         f'<p>{mark}{say}</p>{f"<ul class=chips>{chips}</ul>" if chips else ""}'
+                         f'<details class="look"><summary>Code<span class="aid"> of step {s}</span></summary>{frame}</details></li>')
                 if c == 0:
                     first.append(dict(now))
                 before = part
             same = f'<p class="same">Steps 1 to {split - 1} are the same as in case 1.</p>' if split and split > 2 else '<p class="same">Step 1 is the same as in case 1.</p>' if split == 2 else ""
-            evidence = {"run": "Values seen in a real run.", "read": "Values worked out by reading, not run."}.get(case.get("evidence"), "")
-            short += (f'<article class="case-short{" goes-wrong" if c else ""}"><h3>Case {c + 1}. {html.escape(name)}</h3>'
-                      f'<p>{self.prose(case.get("situation"), where, block=False)}</p>{same}<ol class="steps" start="{split or 1}">{rows}</ol>'
-                      f'<p class="outcome"><strong>How it ends.</strong> {self.prose(case.get("outcome"), where, block=False)} <span class="how">{evidence}</span></p></article>')
+            evidence = {"run": "Values seen in a real run.", "read": "Values worked out by reading the code, not run."}.get(case.get("evidence"), "")
+            how = f'<p class="how">{evidence}</p>'
+            if case.get("evidence") == "run" and case.get("command"):
+                how = f'<details class="run"><summary>{evidence}</summary><div class="folded">{self.prose(stop(case["command"]), where + " command", block=False)}</div></details>'
+            lesson = f'<p class="lesson"><strong>What this shows.</strong> {self.prose(case["lesson"], where, block=False)}</p>' if case.get("lesson") else ""
+            out.append((self.purpose(case, where), f"case-{c + 1}", f"Case {c + 1}. {self.plain(name)}", "",
+                        f'<article class="case{" goes-wrong" if split else ""}" id="case-{c + 1}"><h3>Case {c + 1}. {html.escape(name)}</h3>'
+                        f'<p class="situation">{self.prose(case.get("situation"), where, block=False)}</p>'
+                        f'<div class="beside"><div class="story">{same}<ol class="steps" start="{split or 1}">{rows}</ol>'
+                        f'<p class="outcome"><strong>How it ends.</strong> {self.prose(case.get("outcome"), where, block=False)}</p>{lesson}{how}</div></div></article>'))
         spot = (self.page.get("weak_spot") or {}).get("risk")
         if len(cases) > 1 and not any(case.get("shows_risk") == spot for case in cases[1:]):
             self.notes.append(f"no case has \"shows_risk\": {spot}. A second case teaches most when it shows the most important risk.")
-        starts = [1] + [case.get("splits_at") if isinstance(case.get("splits_at"), int) else 1 for case in cases[1:]]
-        tabs = "".join(f'<button type="button" class="case" data-go="case-{c}-step-{s}">Case {c}: {html.escape(str(case.get("name", "")))}</button>'
-                       for c, (case, s) in enumerate(zip(cases, starts), 1))
-        return short, tabs, "".join(frames)
+        return out
 
     CAPTION = {"run": "seen in a real run", "read": "worked out by reading, not run"}
-
-    def values_table(self, values, was, kind):
-        rows = ""
-        for k, v in values.items():
-            old = (was or {}).get(k)
-            note = "" if old is None else " <em>as before</em>" if old == v else f" <em>was {html.escape(old)}</em>"
-            rows += (f'<tr{" class=fresh" if old not in (None, v) else ""}><th scope="row">{html.escape(k)}</th>'
-                     f"<td>{html.escape(v)}{note}</td></tr>")
-        return f'<table class="values"><caption>The example now, {self.CAPTION.get(kind, "")}</caption>{rows}</table>'
 
     def versus(self, first, second, keys, cases, number, kind, where):
         """Both cases together: what differs right after this step, and how each one ends."""
@@ -845,7 +847,7 @@ class Builder:
         items = self.page.get("choices") or []
         if not 1 <= len(items) <= 6:
             self.bad("choices", f"has {len(items)} entries. Use 1 to 6.")
-        out = ""
+        out = []
         for i, item in enumerate(items, 1):
             where = f"choice {i}"
             title = self.prose(self.get(item, "title", where), where + " title", block=False)
@@ -862,8 +864,9 @@ class Builder:
                 self.bad(where, "needs 'show', or a [[path:1-2|link]] in 'say' to the code.")
             code = "".join(self.excerpt(x, where) for x in shows)
             code = f'<details><summary>Show the code of choice {i}</summary><div class="folded">{code}</div></details>' if code else ""
-            out += (f'<article class="choice" id="choice-{i}"><h3>Choice {i}. {title}</h3>{self.prose(item.get("say"), where)}'
-                    f'<dl class="why"><dt>Why</dt><dd>{why} <span class="origin">{self.origin(reason, where)}</span></dd>{rest}</dl>{code}</article>')
+            out.append((self.purpose(item, where), f"choice-{i}", f"Choice {i}. {self.plain(item.get('title'))}", "",
+                    f'<article class="choice" id="choice-{i}"><h3>Choice {i}. {title}</h3>{self.prose(item.get("say"), where)}'
+                    f'<dl class="why"><dt>Why</dt><dd>{why} <span class="origin">{self.origin(reason, where)}</span></dd>{rest}</dl>{code}</article>'))
         return out
 
     def also(self):
@@ -906,7 +909,7 @@ class Builder:
         items = self.page.get("risks") or []
         if not 1 <= len(items) <= 6:
             self.bad("risks", f"has {len(items)} entries. Use 1 to 6, most serious first.")
-        out = ""
+        out = []
         for i, r in enumerate(items, 1):
             where = f"risk {i}"
             status = r.get("status")
@@ -920,12 +923,15 @@ class Builder:
             refs = " ".join(self.opener(x, self.ref_label(x), where) for x in self.get(r, "refs", where, list) if self.ref(x, where))
             code = "".join(self.excerpt(x, where, limit=15) for x in r.get("show") or [])
             code = f'<details><summary>Show the code of risk {i}</summary><div class="folded">{code}</div></details>' if code else ""
-            out += (f'<article class="risk {str(status).split()[0]}" id="risk-{i}"><h3>Risk {i}. {self.prose(self.get(r, "title", where), where + " title", block=False)}'
+            shown = next((n for n, c in enumerate(self.page.get("cases") or [], 1) if c.get("shows_risk") == i), None)
+            seen += f' <a href="#case-{shown}">Case {shown} shows it happen.</a>' if shown else ""
+            out.append((self.purpose(r, where), f"risk-{i}", f"Risk {i}. {self.plain(r.get('title'))}", status if status == "not handled" else "",
+                    f'<article class="risk {str(status).split()[0]}" id="risk-{i}"><h3>Risk {i}. {self.prose(self.get(r, "title", where), where + " title", block=False)}'
                     f' <span class="tag {str(status).split()[0]}">{html.escape(str(status)).capitalize()}</span></h3>'
                     f'<dl><dt>When</dt><dd>{self.prose(stop(r.get("when")), where + " when", block=False)}</dd>'
                     f'<dt>Then</dt><dd>{self.prose(stop(r.get("then")), where + " then", block=False)}</dd>'
                     f'<dt>Because</dt><dd>{self.prose(stop(r.get("because")), where + " because", block=False)} <span class="refs">{refs}</span></dd>{avoid}</dl>'
-                    f'<p class="how">{seen}</p>{code}</article>')
+                    f'<p class="how">{seen}</p>{code}</article>'))
         return out
 
     def go_on(self):
@@ -967,7 +973,8 @@ class Builder:
         self.cap(title, 14, "title")
         cards, terms = self.overview()
         big = self.map()
-        short, tabs, frames = self.example() if hasattr(self, "parts") else ("", "", "")
+        self.frames = ""
+        cases = self.example() if hasattr(self, "parts") else []
         choices, risks, also = self.choices(), self.risks(), self.also()
         unchecked = self.get(p, "not_checked", "not_checked", list)
         checks = "<ul>" + "".join(f"<li>{self.prose(x, 'not_checked', block=False)}</li>" for x in unchecked) + "</ul>"
@@ -976,35 +983,61 @@ class Builder:
         self.removed_code()
         groups = self.groups()  # last: it counts what the rest of the page shows
 
-        legend = ("In the code, <strong>+</strong> marks added and <strong>\u2212</strong> marks removed lines. " if t["kind"] == "change" else "") + \
-            "Bold lines with a bar matter most. The arrow keys change the step, and Escape goes back to the page."
+        legend = ('<p class="legend">Choose a step to see its code' + (", where <strong>+</strong> marks added and <strong>\u2212</strong> marks removed lines" if t["kind"] == "change" else "")
+                  + ".<span class='keys'> The left and right arrow keys work too.</span></p>")
         what = {"change": t["label"], "area": "an area of the code", "project": "the whole project"}[t["kind"]]
         commit = f"{t['base'][:8]} to {t['head'][:8]}" if t["kind"] == "change" else t["head"][:8]
-        names = {"start": "Overview", "groups": {"change": "What is in this change", "area": "The files", "project": "The areas, in reading order"}[t["kind"]],
-                 "how": "How it works", "break": "What could break", "why": "Why it is built this way", "on": "Go on with Claude"}
         whole = self.folder.parent / "project" / "page.html"
         up = '<a href="../project/page.html">Part of the whole project</a>' if t["kind"] != "project" and whole.exists() else ""
-        fill = {
-            "TITLE": html.escape(title), "SOURCE": html.escape(f"{Path(t['repo']).name}, {what}"), "COMMIT": commit, "UP": up, "BANNER": banner,
-            "CARDS": cards, "GROUPS": groups, "GROUPS_TITLE": names["groups"], "MAP": big, "TERMS": terms, "SHORT": short, "LEGEND": legend, "TABS": tabs, "FRAMES": frames,
-            "CHOICES": choices, "ALSO": also, "RISKS": risks, "UNCHECKED": checks, "ON": self.go_on(),
-        }
-        # Count what the finished page shows, section by section. The walk is counted apart, because it is optional.
-        body = (ASSETS / "page.html").read_text()
-        body = re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: fill.get(m[1], m[0]), body[body.index("<main>"):body.index("</main>")])
+
+        # The sections: (id, title, html, what the contents list below it).
+        text = lambda items: "".join(x[4] for x in items)
+        lines = lambda items: [x[1:4] for x in items]
+        named = [(f"group-{i}", self.plain(g.get("name")), "") for i, g in enumerate(p.get("groups") or [], 1)]
+        sections = [("groups", {"change": "What is in this change", "area": "The files", "project": "The areas, in reading order"}[t["kind"]], groups, named)]
+        purposes = sorted({x[0] for x in cases if x[0]})
+        more = [("also", "Also worth knowing", "")] if also else []
+        if len(purposes) > 1:
+            # Several purposes with a story of their own: one chapter each, so that nobody has to mix them.
+            for g, key, *_ in cases:
+                if not g:
+                    self.bad(key.replace("-", " "), "needs 'group', because the cases belong to different groups.")
+            sections[0] = (*sections[0][:3], [])  # the chapters below have the same names
+            sections.append(("how", "How the parts connect", big + terms + legend, []))
+            for n, g in enumerate(purposes, 1):
+                mine = [[x for x in items if x[0] == g] for items in (cases, risks, choices)]
+                titles = "", "What could break", "Why it is built this way"
+                sections.append((f"purpose-{n}", f"{n}. {self.plain(p['groups'][g - 1].get('name'))}",
+                                 "".join((f'<h3 class="part">{h}</h3>' if h else "") + text(items) for h, items in zip(titles, mine) if items), [y for items in mine for y in lines(items)]))
+            rest = [x for x in risks + choices if x[0] not in purposes]
+            if rest or also:
+                sections.append(("why", "For the whole change" if t["kind"] == "change" else "For all of it", text(rest) + also, lines(rest) + more))
+        else:
+            sections += [("how", "How it works", big + terms + legend + text(cases), lines(cases)), ("break", "What could break", text(risks), lines(risks)),
+                         ("why", "Why it is built this way", text(choices) + also, lines(choices) + more)]
+        sections.append(("on", "Go on with Claude", f"{self.go_on()}<h3>Not checked</h3>{checks}", []))
+        body = "".join(f'<section id="{key}"><h2>{name}</h2>{inner}</section>' for key, name, inner, _ in sections)
+        fill = {"TITLE": html.escape(title), "SOURCE": html.escape(f"{Path(t['repo']).name}, {what}"), "COMMIT": commit, "UP": up, "BANNER": banner, "CARDS": cards, "SECTIONS": body}
+
+        # Count what the finished page shows, section by section. The code beside the steps is counted apart, because it is optional.
+        page = (ASSETS / "page.html").read_text()
+        body = re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: fill.get(m[1], m[0]), page[page.index("<main>"):page.index("</main>")])
         minutes = lambda seen: seen.words / WORDS_PER_MINUTE + seen.lines * SECONDS_PER_CODE_LINE / 60
-        at = [(body.index(f'id="{key}"'), key) for key in (*names, "walk")] + [(len(body), "")]
-        nav, core, words, each = "", 0, 0, []
+        names = {"start": ("Overview", [])} | {key: (name, below) for key, name, _, below in sections}
+        at = [(body.index(f'id="{key}"'), key) for key in names] + [(len(body), "")]
+        nav, core, words, each, beside = "", 0, 0, [], minutes(Measure(self.frames))
         for (a, key), (b, _) in zip(at, at[1:]):
             seen = Measure("<div " + body[a:b])
-            if key == "walk":
-                walk = minutes(seen)
-                continue
             words, core = words + seen.words, core + minutes(seen)
-            each.append(f"{names[key]} {minutes(seen):.1f}")
-            nav += f'<a href="#{key}">{names[key]} <span>{max(1, round(minutes(seen)))} min</span></a>'
-        for name, took, (aim, limit), tip in (("page", core, CORE_MINUTES, f"Now: {', '.join(each)}. Cut terms, repeated facts and steps in which nothing changes. Never cut a written reason or a risk to save length."),
-                                              ("walk", walk, WALK_MINUTES, "Shorten 'more', or show fewer lines of code.")):
+            name, below = names[key]
+            each.append(f"{html.unescape(name)} {minutes(seen):.1f}")
+            long = f" <span>{round(minutes(seen))} min</span>" if minutes(seen) >= 0.75 else ""  # shorter parts carry no time
+            nav += f'<a href="#{key}">{name}{long}</a>'
+            nav += "".join(f'<a class="sub" href="#{i}">{re.sub(r"^(Risk .*?[.])", r"<b>\1</b>", label) if status else label}</a>' for i, label, status in below)
+        extra = MORE_MINUTES * max(0, len(purposes) - 1)
+        aims = CORE_MINUTES[0] + extra, CORE_MINUTES[1] + extra
+        for name, took, (aim, limit), tip in (("page", core, aims, f"Now: {', '.join(each)}. Cut terms, repeated facts and steps in which nothing changes. Never cut a written reason or a risk to save length."),
+                                              ("code beside the steps", beside, CODE_MINUTES, "Shorten 'more', or show fewer lines of code.")):
             text = f"the {name} takes {took:.1f} minutes. Aim for {aim}: that is about {math.ceil((took - aim) * WORDS_PER_MINUTE)} words less. {tip}"
             if took > limit:
                 self.bad("length", text)
@@ -1021,7 +1054,7 @@ class Builder:
 
         dialogs = "".join(f'<dialog id="{i}" aria-label="Code"><form method="dialog"><button>Close</button></form>{b}</dialog>'
                           for i, b in self.dialogs.values())
-        fill |= {"MINUTES": str(max(1, round(core))), "WALK_MINUTES": str(max(1, round(walk))), "NAV": nav, "DIALOGS": dialogs,
+        fill |= {"MINUTES": str(max(1, round(core))), "CODE_MINUTES": str(max(1, round(beside))), "NAV": nav, "DIALOGS": dialogs,
                  "CSS": (ASSETS / "page.css").read_text(), "JS": (ASSETS / "page.js").read_text()}
         out = re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: fill[m[1]], (ASSETS / "page.html").read_text())
         (self.folder / "page.html").write_text(out)
@@ -1030,7 +1063,7 @@ class Builder:
         if quiet:
             return 0
         print(f"BUILT {self.folder / 'page.html'}")
-        print(f"The page takes about {core:.1f} minutes ({words} words with all labels), the optional walk {walk:.1f} more. {len(t['files'])} files in {len(p['groups'])} groups.")
+        print(f"The page takes about {core:.1f} minutes ({words} words with all labels), the code beside the steps {beside:.1f} more. {len(t['files'])} files in {len(p['groups'])} groups.")
         if self.notes:
             print("Look at these once. They do not stop the build:")
             for x in self.notes:

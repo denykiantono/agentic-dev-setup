@@ -7,7 +7,6 @@ class Problem(Exception):
 
 
 BIG = dict(w=224, h=92, gx=116, lane=30, pad=20, name=14.5, text=12.5)
-SMALL = dict(w=230, h=34, gx=64, lane=15, pad=9, name=13, text=0)
 
 
 def wrap(text, chars):
@@ -21,8 +20,8 @@ def wrap(text, chars):
     return rows + [row] if row else rows
 
 
-def draw(parts, links, small=False, here=None, came=None):
-    z = SMALL if small else BIG
+def draw(parts, links):
+    z = BIG
     cell, ids = {}, {p["id"]: p for p in parts}
     for p in parts:
         at = p.get("at")
@@ -69,7 +68,7 @@ def draw(parts, links, small=False, here=None, came=None):
             continue
         l = links[i]
         a, b = port(l["from"], i, gap), port(l["to"], i, gap)
-        text = 0 if small else len(l["label"]) * 6.7 + 14
+        text = len(l["label"]) * 6.7 + 14
         lo, hi = min(a, b), max(a, b)
         if hi - lo < text:
             lo, hi = lo - 6, hi + text + 8  # the label stands beside the arrow
@@ -115,71 +114,59 @@ def draw(parts, links, small=False, here=None, came=None):
             pairs.setdefault(frozenset((links[i]["from"], links[i]["to"])), []).append(i)
     for i, how, gap in plan:
         l = links[i]
-        ends = (l["from"], l["to"])
-        live = bool(here) and ends == (came, here)
-        cls = " live" if live else ""
         if how == "straight":
             (c1, r), (c2, _) = ids[l["from"]]["at"], ids[l["to"]]["at"]
             same = pairs[frozenset((l["from"], l["to"]))]
-            shift = 0 if len(same) == 1 else (same.index(i) - (len(same) - 1) / 2) * (12 if small else 40)
+            shift = 0 if len(same) == 1 else (same.index(i) - (len(same) - 1) / 2) * 40
             yy = y[r] + z["h"] / 2 + shift
             a, b = (x(c1) + z["w"], x(c2) - 7) if c2 > c1 else (x(c1), x(c2) + z["w"] + 7)
-            lines += f'<path class="arrow{cls}" d="M{a:.0f} {yy:.0f}H{b:.0f}" marker-end="url(#tip{"-live" if live else ""})"/>'
+            lines += f'<path class="arrow" d="M{a:.0f} {yy:.0f}H{b:.0f}" marker-end="url(#tip)"/>'
             room = abs(b - a) - 14
             rows_ = wrap(l["label"], max(8, int(room / 6.7)))
-            if not small and any(len(t) * 6.7 > room + 10 for t in rows_):
+            if any(len(t) * 6.7 > room + 10 for t in rows_):
                 raise Problem(f"a word in the arrow label '{l['label']}' is too long for the gap between boxes. Use shorter words.")
-            if not small and len(rows_) * 14 > z["h"] / 2 + 8 and len(same) > 1:
+            if len(rows_) * 14 > z["h"] / 2 + 8 and len(same) > 1:
                 raise Problem(f"the arrow label '{l['label']}' is too long, because two arrows share this gap. Use at most 2 short lines.")
-            texts += label(l, (a + b) / 2, yy - 7, rows_, small)
+            texts += label(l, (a + b) / 2, yy - 7, rows_)
         else:
             a, b, g, n, lo, hi = spans[i]
             yy = lane_y(g, n)
             r1, r2 = ids[l["from"]]["at"][1], ids[l["to"]]["at"][1]
             start = y[r1] if g < r1 else y[r1] + z["h"]
             end = y[r2] - 7 if g < r2 else y[r2] + z["h"] + 7
-            lines += f'<path class="arrow{cls}" d="M{a:.0f} {start:.0f}V{yy:.0f}H{b:.0f}V{end:.0f}" marker-end="url(#tip{"-live" if live else ""})"/>'
+            lines += f'<path class="arrow" d="M{a:.0f} {start:.0f}V{yy:.0f}H{b:.0f}V{end:.0f}" marker-end="url(#tip)"/>'
             wide = len(l["label"]) * 6.7
             spots = [(lo + hi) / 2 - wide / 2, max(a, b) + 8, min(a, b) - 8 - wide]
             if abs(a - b) <= 30:
                 spots = spots[1:] + spots[:1]
-            left = next((s for s in spots if small or free(i, s, wide, yy - 6)), None)
+            left = next((s for s in spots if free(i, s, wide, yy - 6)), None)
             if left is None:
                 raise Problem(f"there is no room for the arrow label '{l['label']}'. Shorten it, or move the two parts next to each other.")
             placed.append((left, left + wide, yy - 6))
-            texts += label(l, left + wide / 2, yy - 6, [l["label"]], small)
+            texts += label(l, left + wide / 2, yy - 6, [l["label"]])
 
     for p in parts:
         c, r = p["at"]
         state = "outside" if p.get("outside") else p.get("state", "")
-        on = p["id"] == here
-        cls = f"box {state}{' here' if on else ''}"
-        opens = f' data-open="{p["open"]}" tabindex="0" role="button"' if p.get("open") and not small else ""
-        boxes += f'<g class="{cls}"{opens}><rect x="{x(c)}" y="{y[r]:.0f}" width="{z["w"]}" height="{z["h"]}" rx="8"/>'
+        opens = f' data-open="{p["open"]}" tabindex="0" role="button"' if p.get("open") else ""
+        boxes += f'<g class="box {state}"{opens}><rect x="{x(c)}" y="{y[r]:.0f}" width="{z["w"]}" height="{z["h"]}" rx="8"/>'
         mid = x(c) + z["w"] / 2
-        if small:
-            size = min(z["name"], (z["w"] - 12) / (len(p["name"]) * 0.58))
-            boxes += f'<text class="name" x="{mid}" y="{y[r] + 22:.0f}" style="font-size:{size:.1f}px">{html.escape(p["name"])}</text>'
-        else:
-            size = min(z["name"], (z["w"] - 16) / (len(p["name"]) * 0.58))
-            boxes += f'<text class="name" x="{mid}" y="{y[r] + 23:.0f}" style="font-size:{size:.1f}px">{html.escape(p["name"])}</text>'
-            rows_ = wrap(p["does"], 33)
-            if len(rows_) > 3:
-                raise Problem(f"'does' of '{p['id']}' is too long for its box. Use fewer or shorter words.")
-            for k, t in enumerate(rows_):
-                boxes += f'<text class="does" x="{mid}" y="{y[r] + 42 + 15 * k:.0f}">{html.escape(t)}</text>'
-            tag = {"new": "new", "changed": "changed", "removed": "removed", "outside": "outside this code"}.get(state)
-            if tag:
-                boxes += f'<text class="state" x="{mid}" y="{y[r] + z["h"] - 7:.0f}">{tag}</text>'
+        size = min(z["name"], (z["w"] - 16) / (len(p["name"]) * 0.58))
+        boxes += f'<text class="name" x="{mid}" y="{y[r] + 23:.0f}" style="font-size:{size:.1f}px">{html.escape(p["name"])}</text>'
+        rows_ = wrap(p["does"], 33)
+        if len(rows_) > 3:
+            raise Problem(f"'does' of '{p['id']}' is too long for its box. Use fewer or shorter words.")
+        for k, t in enumerate(rows_):
+            boxes += f'<text class="does" x="{mid}" y="{y[r] + 42 + 15 * k:.0f}">{html.escape(t)}</text>'
+        tag = {"new": "new", "changed": "changed", "removed": "removed", "outside": "outside this code"}.get(state)
+        if tag:
+            boxes += f'<text class="state" x="{mid}" y="{y[r] + z["h"] - 7:.0f}">{tag}</text>'
         boxes += "</g>"
-    say = f"Map. You are at {ids[here]['name']}." if here else "Map of the parts and what they pass to each other."
-    return (f'<svg class="{"small" if small else "big"}" viewBox="0 0 {width:.0f} {height:.0f}" style="max-width:{width:.0f}px" role="img" aria-label="{html.escape(say)}">'
+    return (f'<svg class="big" viewBox="0 0 {width:.0f} {height:.0f}" style="max-width:{width:.0f}px" role="img" aria-label="Map of the parts and what they pass to each other.">'
             f"{lines}{boxes}{texts}</svg>")
 
 
-def label(link, x, y, rows, small):
-    if small:
-        return ""
+def label(link, x, y, rows):
     opens = f' data-open="{link["open"]}" tabindex="0" role="button"' if link.get("open") else ""
     texts = "".join(f'<text x="{x:.0f}" y="{y - 15 * (len(rows) - 1 - k):.0f}">{html.escape(t)}</text>' for k, t in enumerate(rows))
     return f'<g class="pass"{opens}>{texts}</g>'

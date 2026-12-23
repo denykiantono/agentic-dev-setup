@@ -10,29 +10,16 @@
 <body>
 <svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
 <marker id="tip" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z"/></marker>
-<marker id="tip-live" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L8 4L0 8z"/></marker>
 </defs></svg>
-<nav aria-label="Sections">{{NAV}}</nav>
+<nav aria-label="Contents">{{NAV}}</nav>
 <main>
 <header id="start">
 <p class="source">{{SOURCE}} <span>{{COMMIT}}</span> {{UP}}</p>
-<div class="top"><h1>{{TITLE}}</h1><p class="go">About {{MINUTES}} minutes. The code is behind the links.</p></div>
+<div class="top"><h1>{{TITLE}}</h1><p class="go">About {{MINUTES}} minutes. The code beside the steps is optional, about {{CODE_MINUTES}} more.</p></div>
 {{BANNER}}
 {{CARDS}}
 </header>
-<section id="groups"><h2>{{GROUPS_TITLE}}</h2>{{GROUPS}}</section>
-<section id="how"><h2>How it works</h2>{{MAP}}{{TERMS}}
-<div class="story">{{SHORT}}</div>
-<p class="open"><button type="button" class="button" id="open-walk">Walk through it in the code</button> <span>Optional, about {{WALK_MINUTES}} minutes. One step at a time.</span></p>
-</section>
-<section id="break"><h2>What could break</h2>{{RISKS}}</section>
-<section id="why"><h2>Why it is built this way</h2>{{CHOICES}}{{ALSO}}</section>
-<section id="on"><h2>Go on with Claude</h2>{{ON}}<h3>Not checked</h3>{{UNCHECKED}}</section>
-<section id="walk" aria-label="Walk through the code">
-<div class="bar"><button type="button" id="close-walk">Back to the page</button><div class="cases">{{TABS}}</div><div class="moves"><button type="button" id="back">Back</button><button type="button" id="next" class="button">Next step</button></div></div>
-{{FRAMES}}
-<p class="legend">{{LEGEND}}</p>
-</section>
+{{SECTIONS}}
 </main>
 {{DIALOGS}}
 <script>{{JS}}</script>

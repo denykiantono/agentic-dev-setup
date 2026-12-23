@@ -71,17 +71,17 @@ Try to disprove each sentence in the code before you send it. End with one line:
 
 ## 4. Write page.json
 
-Read `references/page-json.md` for the exact shape, with an example. The page has two layers. The page itself takes about 7 minutes and has to make sense alone. Behind it, a walk shows the real code step by step for those who want proof or depth.
+Read `references/page-json.md` for the exact shape, with an example. It is one page to scroll, with its contents at the side. The text takes about 7 minutes and has to make sense alone. The real code of each step stands beside the steps, for those who want proof or depth.
 
 The order of work that gives the best page:
 
 1. **The groups.** Sort all files by what they are for, not by folder. Each group gets a name that says its purpose, one sentence, and whether to read it closely, quickly or not at all. If a change has two purposes, the first screen must show that. Point out what nobody announced: an unrelated change, code that nothing uses yet, packages that move to an older version.
-2. **The cases.** Case 1 is the main job of the most important group, from start to end, with one concrete input. Case 2 shows the most important risk happening: it starts like case 1 and then goes wrong. If that cannot be shown as a story, choose the case that teaches the most. If a second group needs its own story, give it a case that stands alone.
+2. **The cases.** Case 1 is the main job of the most important group, from start to end, with one concrete input. Case 2 shows the most important risk happening: it starts like case 1 and then goes wrong. If that cannot be shown as a story, choose the case that teaches the most. If a second group needs its own story, give it a case that stands alone, and give every case, risk and choice its `group`. The page then tells one story per purpose, in chapters, instead of mixing them.
 3. **The map.** The parts that the cases pass through, plus outside systems. Every box is a named piece of code. Every arrow says what passes.
 4. **The risks.** Most serious first: what breaks something that worked, or stops the user's main job, comes before what happens rarely. Each has a trigger, a result, a cause in named lines and, if there is one, what to do about it. If the sentence would fit any project, it is not a risk of this code.
 5. **The choices.** The decisions that shape this code, with the reason and where it is written. Name an alternative only if it is a real one.
 6. **Also worth knowing.** What someone who takes over this code would ask next: smaller decisions and their written reasons, who is let through or refused, defaults when a setting is missing, what a new role or type would get, what the tests do not catch.
-7. **The top.** Why it exists, what it does, the main idea and the most important weak spot. Write this last.
+7. **The top.** Why it exists, what it does (for a change: before and now), the main idea and the most important weak spot. Write this last. Many readers stop after it.
 
 Then compare with your list of reasons from section 2. Each one is on the page, or you know why not.
 

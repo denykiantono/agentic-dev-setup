@@ -1,6 +1,6 @@
 # page.json
 
-The script checks all of this and lists every problem at once. It counts 200 words a minute and 2 seconds per line of visible code. The page itself aims at 7 minutes, about 1,400 words with all labels, and stops at 8. The walk is counted apart: aim 7, limit 9. Code in folded parts and pop-ups is not counted. When it is too long, cut terms, repeats and steps in which nothing changes. Never cut a written reason or a risk to save length.
+The script checks all of this and lists every problem at once. It counts 200 words a minute and 2 seconds per line of visible code. The page itself aims at 7 minutes, about 1,400 words with all labels, and stops at 9. Each further purpose with its own chapter adds 2. The code beside the steps is counted apart: aim 5, limit 8. Code in other folded parts and in pop-ups is not counted. When it is too long, cut terms, repeats and steps in which nothing changes. Never cut a written reason or a risk to save length.
 
 ## Writing in the fields
 
@@ -32,7 +32,7 @@ A made-up shop, shortened. A real page has 1 to 6 groups, 3 to 7 steps in case 1
 {
  "title": "How an order is paid exactly once",
  "why": {"from": "stated", "text": "Up to 45 words. The problem that this code solves, or what was wrong before.", "source": "issue:12", "quote": "customers were charged twice"},
- "what": "Up to 50 words. What the code does for the person who uses it. For a change: what is different now.",
+ "what": {"before": "For a change. What happened before.", "now": "What happens now. Together up to 60 words."},
  "idea": "Up to 45 words. The one idea that makes the rest easy to follow.",
  "weak_spot": {"text": "Up to 45 words. The most important place to look closely.", "risk": 1},
  "terms": [{"term": "Hold", "meaning": "money that is reserved but not yet taken."}],
@@ -63,7 +63,7 @@ A made-up shop, shortened. A real page has 1 to 6 groups, 3 to 7 steps in case 1
    "outcome": "Up to 25 words. How this case ends.",
    "steps": [
     {"part": "route", "title": "The form arrives", "say": "One or two sentences that make sense without the code.",
-     "more": "Up to 70 words, only shown in the walk, beside the code.",
+     "more": "Up to 70 words, shown under the code of this step.",
      "show": [{"ref": "app/PayController.php:18-26", "mark": "21"}],
      "values": {"order": "1042", "amount": "250.00"}},
     {"part": "once", "title": "The guard writes a row first", "say": "...",
@@ -113,11 +113,15 @@ A made-up shop, shortened. A real page has 1 to 6 groups, 3 to 7 steps in case 1
 
 ## Fields that need care
 
+- **what.** For an area or a project, write one text of up to 50 words instead of `before` and `now`: what the code does for the person who uses it.
 - **groups.** Every file belongs to exactly one group: name it, or use a pattern. A full name beats a pattern, and an earlier group beats a later one. Most important first. `read` is `closely`, `quickly` or `skip`. A group marked `closely` needs some of its code on the page. `note` is for what would surprise the reader: not announced, not used yet, moved to an older version. `risk` links the group to its risk.
+- **group,** in a case, risk or choice: the number of the group it belongs to. Use it when a change has two or more purposes and each has its own case. The page then has one chapter per purpose, with its cases, risks and choices together. Every case needs it then. Risks and choices without it come under "For the whole change". Leave it out everywhere if there is one story.
 - **map.** 3 to 9 parts. `at` is `[column 1 to 4, row 1 to 3]`. Put the main path from left to right. Arrows connect parts in the same row or in neighbouring rows. `does` has at most 9 words. A name has at most 30 characters, an arrow label at most 34, with short words. Every part has at least one arrow. A part without `outside` needs a `ref`.
-- **say and more.** `say` is on the page and in the walk, so it has to make sense alone. `more` is only in the walk. Do not repeat `say` there.
+- **say and more.** `say` is always visible, so it has to make sense without the code. `more` stands under the code: what the marked lines do, and what is easy to miss. Do not repeat `say` there.
+- **shows_risk.** The number of the risk that this case shows happening. The risk then links to the case.
+- **lesson.** One sentence that the reader could repeat to a colleague. Give it to the last case of each story, and leave it out where it repeats the outcome.
 - **values.** Up to 5 facts about the example after this step, as `name: value`. The page shows those that changed. Use the same name for the same thing in all cases. A step that changes nothing and decides nothing can go.
-- **from.** The step lights the arrow from the part before it. If no arrow joins the two parts, name another part in `from`, for example the outside system that starts this step. When the work only returns to a part, name that part itself.
+- **from.** The page says from which part the work comes to this step: the part of the step before. If no arrow joins the two parts, name another part in `from`, for example the outside system that starts this step. When the work only returns to a part, name that part itself.
 - **splits_at.** The first step of case 1 that goes differently. The case starts there and keeps the values from before it. Its first step has to show a value that differs. `start_values` can change values, for example a different setting. Leave `splits_at` out for a case that stands alone.
 - **evidence.** `run` if you saw the values in a real run, `read` if you worked them out. A case with `run` needs `command`: how the values can be seen again, with commands in backticks. A single step can have its own `evidence`. Put what you only simulated under `not_checked`.
 - **status.** `not handled`, `partly handled` or `handled`. A risk that the code handles well is worth showing when the handling is the clever part.

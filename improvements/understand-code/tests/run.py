@@ -115,14 +115,14 @@ def main():
 
         code, said, html = build(None, "--draft")
         ok(code == 0 and html, "a good page builds", said)
-        core = html[html.index("<main>"):html.index('<section id="walk"')] if html else ""
+        core = re.sub(r'<details class="look">.*?</details></li>', "</li>", html[html.index("<main>"):html.index("</main>")], flags=re.S) if html else ""
         ok("Draft." in core and "corrected since" not in core, "a draft says so, and shows no corrections")
         ok(all(core.find(a) < core.find(b) for a, b in (("Why it exists", 'id="groups"'), ('id="groups"', 'id="how"'), ('id="how"', 'id="break"'), ('id="break"', 'id="why"'))),
            "the order is reason, groups, how it works, risks, choices")
         ok("your notes (brief.md), not in Git" in core, "a reason from the notes is marked as such")
         ok("claude --resume abc-123" in core, "the page can open its session again")
         ok("old:shop/pay.py" in said and "2" in said, "removed code that the page never mentions is reported", said)
-        ok("So it goes on." not in core and "So it goes on." in html, "'more' is only in the walk")
+        ok("So it goes on." not in core and "So it goes on." in html, "'more' stands beside the code, not in the text")
         ok(html and "<b>here</b>" not in html and "&lt;b&gt;here" in html, "HTML in the text is shown as text")
         ok(html and "&lt;img" in html and "<img" not in html, "HTML in a file name is shown as text")
         ok(html and not re.search(r'(?:src|href)="(?:https?:)?//(?!github\.com)', html), "the page loads nothing from the internet")
@@ -152,6 +152,23 @@ def main():
         ok(code == 0, "one case is enough", said)
         code, said, html = build(lambda p: (p["cases"][1].pop("splits_at"), p["cases"][1]["steps"].append(copy.deepcopy(p["cases"][0]["steps"][0]) | {"from": "find"})))
         ok(code == 0 and "From here it differs" not in html, "a case can stand alone", said)
+
+        nav = html[html.index("<nav"):html.index("</nav>")]
+        ok('href="#risk-1"' in nav and "Two clicks at once" in nav, "the contents name every risk")
+        code, said, html = build(lambda p: p.update(what={"before": "`pay` charged every time.", "now": "It looks for an earlier payment first."}))
+        ok(code == 0 and "<dt>Before</dt>" in html, "a change can say what was before and what is now", said)
+
+        # two purposes with a story each become two chapters
+        def two(p):
+            second = copy.deepcopy(p["cases"][0]) | {"name": "Another colour", "group": 3}
+            p["cases"] = [c | {"group": 1} for c in p["cases"]] + [second]
+            p["risks"][0]["group"] = p["choices"][0]["group"] = 1
+        code, said, html = build(two)
+        ok(code == 0 and html.index('id="purpose-1"') < html.index('id="risk-1"') < html.index('id="choice-1"') < html.index('id="purpose-2"') < html.index('id="case-3"'),
+           "a change with two stories has one chapter for each", said)
+        ok('id="break"' not in html and "2. Look" in html, "and no mixed list of risks")
+        refused("a case without its purpose", lambda p: (two(p), p["cases"][0].pop("group")), "case 1: needs 'group'")
+        refused("a purpose that does not exist", lambda p: p["risks"][0].update(group=9), "'group' 9 does not exist")
 
         # a project page links to the page of an area
         project = copy.deepcopy(base)
