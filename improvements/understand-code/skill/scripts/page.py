@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import html
 from html.parser import HTMLParser
 import json
@@ -31,6 +32,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import quote as url_quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.dont_write_bytecode = True
@@ -45,9 +47,9 @@ MORE_MINUTES = 2      # added for each further purpose that has its own chapter
 CODE_MINUTES = 5, 8   # the code beside the steps, which is optional
 SMALL, LARGE = 100, 800  # changed lines of program code: below, answer in the chat; above, sort into parts first
 EMPTY = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # Git's empty tree
-REF = re.compile(r"^(old:)?([^\s:|\]]+):(\d+)(?:-(\d+))?$")
+REF = re.compile(r"^(old:)?([^:|\n]+):(\d+)(?:-(\d+))?$")  # a path may hold spaces and brackets, such as app/[id]/page.tsx
 ABSOLUTE = re.compile(r"(?<!-)\b(always|never|only|every\w*|any\w*|all|none|no one|nobody|nothing|nowhere|each|must|cannot|impossible)\b(?!-)", re.I)
-INLINE_REF = re.compile(r"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]")
+INLINE_REF = re.compile(r"\[\[([^:|`\n]+(?:(?<=old):[^:|`\n]+)?:\d+(?:-\d+)?)(?:\|(.+?))?\]\](?!\])")
 
 
 # ---------------------------------------------------------------- git and gh
@@ -97,14 +99,21 @@ def sort_of(path):
         return "generated"
     if re.search(r"(^|/)(tests?|specs?|__tests__|testdata|fixtures)/|[._-](test|spec)\.|(^|/)test_|Tests?\.\w+$", path):
         return "tests"
-    known = code_view.kind_of(path) not in ("plain", "markup")
-    return "program" if known or name.endswith((".blade.php", ".html", ".css", ".scss", ".tmpl", ".proto", ".graphql")) or name == "dockerfile" else "other"
+    if name.startswith(".") or name.split(".")[0] in ("license", "licence", "readme", "changelog", "notice", "authors", "copying") or re.search(
+            r"\.(md|mdx|txt|rst|adoc|json|jsonl|ya?ml|toml|ini|conf|cfg|properties|example|sample|env|log|ipynb|map|csv|tsv|xml|lock|svg|png|jpe?g|gif|webp|ico|pdf|mp4|webm|woff2?|ttf|zip|gz|po|pot)$", name):
+        return "other"
+    return "program"
 
 
 def stop(text):
     """The parts of a risk end with a full stop."""
     text = str(text or "").strip()
     return text if not text or text[-1] in ".:!" else text + "."
+
+
+def matches(path, pattern):
+    """fnmatch, but [ ] are ordinary letters: many frameworks use them in the names of files."""
+    return path == pattern or fnmatch.fnmatchcase(path, pattern.replace("[", "[[]"))
 
 
 def rows_of(text):
@@ -121,10 +130,10 @@ class Repo:
 
     def git(self, *args, check=True):
         # The user's own Git settings must not change what is read.
-        plain = ("-c", "color.ui=false", "-c", "core.quotePath=false")
+        plain = [x for s in ("color.ui=false", "core.quotePath=false", "color.grep=false", "grep.lineNumber=false", "grep.column=false") for x in ("-c", s)]
         if args[0] == "diff":
-            args = ("diff", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", *args[1:])
-        return run("git", "-C", self.path, *plain, *args, check=check)
+            args = ("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--inter-hunk-context=0", "--src-prefix=a/", "--dst-prefix=b/", *args[1:])
+        return run("git", "-C", self.path, "--literal-pathspecs", *plain, *args, check=check)
 
     def commit(self, ref):
         return self.git("rev-parse", "--verify", f"{ref}^{{commit}}").strip()
@@ -164,10 +173,10 @@ class Repo:
         rows = (r.split("\t", 2) for r in self.git("diff", "--numstat", "--no-renames", EMPTY, sha).splitlines())
         return {r[2]: int(r[0]) if r[0].isdigit() else 0 for r in rows if len(r) == 3}
 
-    def changed_lines(self, base, head, path):
-        """Line numbers added (in head) and removed (in base) for one file."""
+    def changed_lines(self, base, head, *paths):
+        """Line numbers added (in head) and removed (in base) for one file. Give both names of a renamed file."""
         added, removed = set(), set()
-        for line in self.git("diff", "-U0", "-M", base, head, "--", path).splitlines():
+        for line in self.git("diff", "-U0", "-M", base, head, "--", *paths).splitlines():
             hit = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
             if hit:
                 a, an, b, bn = (int(x) if x is not None else 1 for x in hit.groups())
@@ -192,6 +201,26 @@ def slug(text):
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60] or "page"
 
 
+def repo_name(target):
+    """The name on the page. A pull request can come from another repository than the folder it is read in."""
+    return target["github"].split("/")[-1] if target["name"].startswith("pr-") and target.get("github") else Path(target["repo"]).name
+
+
+def pages_of(target):
+    """The folder for the pages of one repository. Another repository with the same name gets its own."""
+    who = lambda x: x.get("github") or x["repo"]
+    root = Path.home() / "code-pages" / repo_name(target)
+    others = {who(json.loads(f.read_text())) for f in root.glob("*/target.json")}
+    return root if not others or who(target) in others else root.with_name(f"{root.name}-{hashlib.sha1(who(target).encode()).hexdigest()[:6]}")
+
+
+def linked_issues(text, github):
+    """[(repository, number)] of the issues that a pull request names. Those it closes come first."""
+    closes, one = r"(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?):?\s+", r"(?:https://github\.com/([\w.-]+/[\w.-]+)/issues/|([\w.-]+/[\w.-]+)?#)(\d+)\b"
+    found = re.findall(closes + one, text, re.I) + re.findall(r"(?:^|[\s(])" + one, text)
+    return list(dict.fromkeys((a or b or github, n) for a, b, n in found))
+
+
 def start(args):
     repo = Repo(Path(args.repo).expanduser().resolve())
     repo.git("rev-parse", "--git-dir")
@@ -207,13 +236,15 @@ def start(args):
         url = f"https://github.com/{github}"
         # Fetch the objects only. No branch, tag or FETCH_HEAD is written.
         repo.git("fetch", "-q", "--no-write-fetch-head", "--no-tags", url, f"refs/pull/{number}/head", base_tip)
+        if github != target["github"] and not repo.git("merge-base", head, "HEAD", check=False).strip():
+            print(f"Careful: {repo.path} is not a clone of {github}. The pull request is read all the same, and the page carries the name {github}.")
         target.update(kind="change", github=github, name=f"pr-{number}", label=f"PR {number}: {pr['title']}",
                       base=repo.git("merge-base", base_tip, head).strip(), head=head)
         sources["pr"] = f"{pr['title']}\n\n{pr.get('body') or ''}"
 
-        def said(kind, path):
+        def said(kind, path, where=github):
             """What people wrote, from every page of results. Robots are left out."""
-            text, found, at = run("gh", "api", "--paginate", f"repos/{github}/{path}", check=False).strip(), [], 0
+            text, found, at = run("gh", "api", "--paginate", f"repos/{where}/{path}", check=False).strip(), [], 0
             while at < len(text):  # one list per page of results, one after the other
                 page, at = json.JSONDecoder().raw_decode(text, at)
                 found += page
@@ -226,13 +257,14 @@ def start(args):
         said("review", f"pulls/{number}/reviews")
         said("line-comment", f"pulls/{number}/comments")
         # The reason for a change is often in the discussion of the issue, not in the pull request.
-        closing = re.findall(r"(?:fix(?:es|ed)?|close[sd]?|resolve[sd]?):?\s+(?:https://github\.com/[\w./-]+/issues/|#)(\d+)", sources["pr"], re.I)
-        named = re.findall(r"(?:^|[\s(])#(\d+)\b", sources["pr"])
-        for n in list(dict.fromkeys(closing + named))[:6]:
-            issue = json.loads(run("gh", "api", f"repos/{github}/issues/{n}", check=False) or "{}")
-            if issue.get("title") and n != number:
-                sources[f"issue:{n}"] = f"{issue['title']}\n\n{issue.get('body') or ''}"
-                said(f"issue:{n}:comment", f"issues/{n}/comments")
+        for where, n in linked_issues(sources["pr"], github)[:6]:
+            if (where, n) == (github, number):
+                continue
+            issue = json.loads(run("gh", "api", f"repos/{where}/issues/{n}", check=False) or "{}")
+            if issue.get("title"):
+                key = f"issue:{n}" if where == github else f"issue:{where}#{n}"
+                sources[key] = f"{issue['title']}\n\n{issue.get('body') or ''}"
+                said(f"{key}:comment", f"issues/{n}/comments", where)
     elif args.project:
         head = repo.commit(args.at)
         target.update(kind="project", name="project", label="The whole project", base=head, head=head,
@@ -242,8 +274,8 @@ def start(args):
             sys.exit("--area needs --files: the paths or patterns that make up the area.")
         head = repo.commit(args.at)
         every = repo.git("ls-tree", "-r", "--name-only", head).splitlines()
-        chosen = [p for p in every if any(p == f or fnmatch.fnmatch(p, f) for f in args.files)]
-        lost = [f for f in args.files if not any(p == f or fnmatch.fnmatch(p, f) for p in every)]
+        chosen = [p for p in every if any(matches(p, f) for f in args.files)]
+        lost = [f for f in args.files if not any(matches(p, f) for p in every)]
         if lost or not chosen:
             sys.exit(f"No file at {head[:8]} matches: {', '.join(lost or args.files)}")
         target.update(kind="area", name=slug(args.area), label=args.area, base=head, head=head, area=chosen)
@@ -260,7 +292,9 @@ def start(args):
             label, name = f"Branch {args.branch}", slug(args.branch)
         elif args.diff and ".." in args.diff:
             first, last = re.split(r"\.{2,3}", args.diff)
-            base, head = repo.commit(first), repo.commit(last or "HEAD")
+            base, head = repo.commit(first or "HEAD"), repo.commit(last or "HEAD")
+            if "..." in args.diff:  # as Git and GitHub mean it: since the two went apart
+                base = repo.git("merge-base", base, head).strip()
             label, name = f"{first} to {last or 'HEAD'}", slug(args.diff)
         else:
             sys.exit("Say what to explain: --pr, --commit, --branch, --diff, --area or --project.")
@@ -279,13 +313,15 @@ def start(args):
         file = Path(note).expanduser()
         if not file.is_file():
             sys.exit(f"There is no file {note}.")
-        sources[f"notes:{file.name}"] = file.read_text(errors="replace")
+        twins = sum(Path(n).name == file.name for n in args.notes) > 1
+        sources[f"notes:{file.resolve().parent.name}/{file.name}" if twins else f"notes:{file.name}"] = file.read_text(errors="replace")
     if os.environ.get("CLAUDE_CODE_SESSION_ID"):
         target["session"] = os.environ["CLAUDE_CODE_SESSION_ID"]
 
-    root = Path(args.out).expanduser() if args.out else Path.home() / "code-pages" / Path(repo.path).name
+    root = Path(args.out).expanduser() if args.out else pages_of(target)
     folder = (root / target["name"]).resolve()
     folder.mkdir(parents=True, exist_ok=True)
+    was = json.loads((folder / "target.json").read_text()) if (folder / "target.json").exists() else target
     (folder / "target.json").write_text(json.dumps(target, indent=1))
     (folder / "sources.json").write_text(json.dumps(sources, indent=1, ensure_ascii=False))
     if not (folder / "page.json").exists():
@@ -293,6 +329,8 @@ def start(args):
     if target["kind"] == "change":
         (folder / "change.diff").write_text(repo.git("diff", "-M", target["base"], target["head"]))
     print(f"Folder:  {folder}\nHead:    {target['head']}")
+    if (was["base"], was["head"]) != (target["base"], target["head"]):
+        print(f"Careful: the page.json in this folder was written for {was['base'][:8]} to {was['head'][:8]}. Check every statement again, or start with an empty one.")
     if target["kind"] == "change":
         print(f"Base:    {target['base']}")
     size = {"program": 0, "tests": 0, "generated": 0, "other": 0}
@@ -342,6 +380,26 @@ class Builder:
     def bad(self, where, what):
         self.problems.append(f"{where}: {what}")
 
+    CODE = [{"notes": {}}]
+    SHAPE = {
+        "why": {}, "weak_spot": {}, "groups": [{"files": [str]}], "terms": [{}], "map": {"parts": [{}], "links": [{}]},
+        "cases": [{"start_values": {}, "steps": [{"values": {}, "show": CODE}]}], "risks": [{"refs": [str], "show": CODE}],
+        "choices": [{"reason": {}, "instead": {}, "show": CODE}], "also": [str], "not_checked": [str], "made_up": [str], "corrected": [str],
+    }
+
+    def shape(self, thing, form, where):
+        """Is this a text, a list or an object, as page-json.md says. What is missing is reported later."""
+        want = str if form is str else type(form)
+        if not isinstance(thing, want):
+            self.bad(where, f"should be {({str: 'a text', list: 'a list [...]', dict: 'an object {...}'})[want]}, not {type(thing).__name__}.")
+        elif want is list:
+            for i, x in enumerate(thing, 1):
+                self.shape(x, form[0], f"{where} {i}")
+        elif want is dict:
+            for k, f in form.items():
+                if thing.get(k) is not None:
+                    self.shape(thing[k], f, f"{where}, {k}" if where != "page.json" else k)
+
     # ---- references
 
     def ref(self, ref, where):
@@ -368,9 +426,7 @@ class Builder:
             return set()
         if path not in self._changed:
             names = next(([f["old"], f["path"]] for f in self.target["files"] if path in (f["old"], f["path"])), None)
-            self._changed[path] = self.repo.changed_lines(self.target["base"], self.target["head"], names[1]) if names else (set(), set())
-            if names and names[0] != names[1]:
-                self._changed[path] = (self._changed[path][0], set())
+            self._changed[path] = self.repo.changed_lines(self.target["base"], self.target["head"], *dict.fromkeys(names)) if names else (set(), set())
         return self._changed[path][1 if old else 0]
 
     def excerpt(self, item, where, limit=30):
@@ -383,12 +439,18 @@ class Builder:
             self.bad(where, f"{item['ref']} shows {last - first + 1} lines. Show at most {limit}: pick the lines that matter.")
         mark = set()
         for piece in filter(None, re.split(r"[,\s]+", str(item.get("mark", "")))):
+            if not re.fullmatch(r"\d+(-\d+)?", piece):
+                self.bad(where, f"mark '{item['mark']}' should be lines such as 12 or 12-14, 20.")
+                continue
             a, _, b = piece.partition("-")
             mark.update(range(int(a), int(b or a) + 1))
         if mark - set(range(first, last + 1)):
             self.bad(where, f"mark {item['mark']} is outside {item['ref']}.")
         notes = {}
         for line, note in (item.get("notes") or {}).items():
+            if not str(line).isdigit():
+                self.bad(where, f"the note on '{line}' needs the number of one line.")
+                continue
             if not first <= int(line) <= last:
                 self.bad(where, f"the note on line {line} is outside {item['ref']}.")
             notes[int(line)] = self.prose(note, f"{where}, note on line {line}", block=False)
@@ -397,7 +459,7 @@ class Builder:
         if self.target.get("github"):
             sha = self.target["base" if old else "head"]
             plain = "?plain=1" if path.endswith(".md") else ""
-            link = f"https://github.com/{self.target['github']}/blob/{sha}/{path}{plain}#L{first}-L{last}"
+            link = f"https://github.com/{self.target['github']}/blob/{sha}/{url_quote(path)}{plain}#L{first}-L{last}"
         return code_view.block(path, text, first, last, mark, notes, self.marks(old, path), old, link)
 
     # ---- prose
@@ -407,7 +469,7 @@ class Builder:
         if not isinstance(text, str) or not text.strip():
             self.bad(where, "is empty.")
             return ""
-        bare = re.sub(r"`[^`]*`|\"[^\"]*\"|\[\[[^\]|]*(\|)?", " ", text)
+        bare = re.sub(r"`[^`]*`|\"[^\"]*\"", " ", INLINE_REF.sub(r" \2 ", text))
         for sentence in re.split(r"(?<=[.!])\s+", text):
             if ABSOLUTE.search(re.sub(r"`[^`]*`|\"[^\"]*\"", " ", sentence)):
                 self.absolute.append((where, sentence.strip()))
@@ -434,6 +496,8 @@ class Builder:
 
             s = INLINE_REF.sub(link, s)
             s = re.sub(r"`([^`]+)`", code, s)
+            if "[[" in s:
+                self.bad(where, "has a link that is not complete. Write [[path:10-20|words]].")
             s = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", html.escape(s, quote=False))
             s = re.sub(r"\b([Rr]isk) (\d)\b", lambda m: f'<a href="#risk-{m[2]}">{m[0]}</a>', s)
             for n in re.findall(r"\b[Rr]isk (\d)\b", s):
@@ -452,22 +516,25 @@ class Builder:
                 out.append(f"<p>{inline(' '.join(rows))}</p>")
         return "".join(out)
 
+    NAME_PARTS = re.compile(r"\.|::|->|\\|/|\(\)")
+
     def name(self, code, where):
         """Remember names written as `code`, to confirm later that they exist in the repository."""
         if re.fullmatch(r"[A-Za-z_$@][\w$]*(?:(?:\.|::|->|\\|/)[\w$]+)*(?:\(\))?", code):
-            for part in re.split(r"\.|::|->|\\|/|\(\)", code):
+            for part in self.NAME_PARTS.split(code):
                 if len(part) > 2:
                     self.names.setdefault(part.lstrip("$@"), where)
 
     def check_names(self):
-        names = {n: w for n, w in self.names.items() if n not in set(self.page.get("made_up") or [])}
+        known = {part.lstrip("$@") for x in self.page.get("made_up") or [] for part in [x, *self.NAME_PARTS.split(x)]}
+        names = {n: w for n, w in self.names.items() if n not in known}
         if not names:
             return
         found = set()
         for sha in {self.target["head"], self.target["base"]}:
             flags = [x for n in names for x in ("-e", n)]
             found |= set(self.repo.git("grep", "-ohFw", *flags, sha, check=False).split("\n"))
-        paths = " ".join(f["path"] + " " + f["old"] for f in self.target["files"])
+        paths = "\n".join(self.repo.git("ls-tree", "-r", "--name-only", sha) for sha in {self.target["head"], self.target["base"]})
         for n, where in names.items():
             if n not in found and not re.search(rf"\b{re.escape(n)}\b", paths):
                 self.bad(where, f"`{n}` does not appear anywhere in the repository. Correct it, or list it in made_up if it is an example value or an outside name.")
@@ -487,7 +554,8 @@ class Builder:
             block = self.excerpt(shown, where, limit=200)
             self.used = used
             self.dialogs[key] = (f"code-{len(self.dialogs) + 1}", block)
-        return f'<button type="button" class="ref" data-open="{self.dialogs[key][0]}">{label}</button>'
+        at = "" if re.search(r"\d$", label) or not label else f' data-at="{html.escape(ref)}"'  # on paper, and without the script
+        return f'<button type="button" class="ref" data-open="{self.dialogs[key][0]}"{at}>{label}</button>'
 
     def ref_label(self, ref):
         hit = REF.match(ref)
@@ -574,14 +642,17 @@ class Builder:
         most = 9 if t["kind"] == "project" else 6
         if not 1 <= len(items) <= most:
             self.bad("groups", f"has {len(items)} entries. Use 1 to {most}, most important first.")
-        exact = {f: i for i, g in enumerate(items) for f in g.get("files") or []}
+        exact = {}
+        for i, g in enumerate(items):
+            for f in g.get("files") or []:
+                exact.setdefault(f, i)
         mine = [[] for _ in items]
         lost, hit = [], set()
         for f in t["files"]:
             i = exact.get(f["path"])
             pattern = f["path"]
             if i is None:
-                i, pattern = next(((i, p) for i, g in enumerate(items) for p in g.get("files") or [] if fnmatch.fnmatch(f["path"], p)), (None, None))
+                i, pattern = next(((i, p) for i, g in enumerate(items) for p in g.get("files") or [] if matches(f["path"], p)), (None, None))
             if i is None:
                 lost.append(f["path"])
             else:
@@ -641,7 +712,7 @@ class Builder:
     @staticmethod
     def plain(text):
         """A title without its marks, for the contents."""
-        return html.escape(re.sub(r"\[\[[^\]|]*\||\[\[|\]\]|`|\*\*", "", str(text or "")))
+        return html.escape(re.sub(r"`|\*\*", "", INLINE_REF.sub(lambda m: m[2] or m[1], str(text or ""))))
 
     def file_row(self, f):
         if self.target["kind"] != "change":
@@ -676,6 +747,7 @@ class Builder:
         for i, part in enumerate(parts, 1):
             where = f"map part {part.get('name') or i}"
             ids[self.get(part, "id", where)] = part
+            self.get(part, "name", where)
             self.cap(self.get(part, "does", where), 9, where)
             if not part.get("outside"):
                 # A box on the map names a file but does not explain its lines.
@@ -707,7 +779,8 @@ class Builder:
         try:
             big = map_view.draw(parts, links)
         except map_view.Problem as e:
-            self.bad("map", str(e))
+            for x in e.args[0] if isinstance(e.args[0], list) else e.args:
+                self.bad("map", x)
             return ""
         rows = []
         for i, part in ids.items():
@@ -717,21 +790,18 @@ class Builder:
             rows.append(f"<li><strong>{button(part, part['name'])}</strong>{f' ({state})' if state else ''}: {html.escape(part['does'])}"
                         + (f"<ul>{sends}</ul>" if sends else "") + "</li>")
         return (f'<figure class="map">{big}<ul class="map-list">{"".join(rows)}</ul></figure>'
-                '<p class="legend">Boxes and arrow labels open their code.</p>')
+                '<p class="legend"><span class="keys">Boxes and arrow labels open their code.</span></p>')
 
     def state(self, ref):
         """Was the code behind this part added or changed by this change."""
         if self.target["kind"] != "change":
             return ""
         old, path, first, last = self.ref(ref, "map")
-        if old:
-            return "removed"
-        added = self.marks(False, path) & set(range(first, last + 1))
-        code = [n for n, row in enumerate(rows_of(self.repo.text(self.target["head"], path)), 1)
-                if first <= n <= last and row.strip()]
-        if code and len(added & set(code)) == len(code):
-            return "new"
-        return "changed" if added else ""
+        touched = self.marks(old, path) & set(range(first, last + 1))
+        code = {n for n, row in enumerate(rows_of(self.repo.text(self.target["base" if old else "head"], path)), 1) if first <= n <= last and row.strip()}
+        if code and code <= touched:
+            return "removed" if old else "new"
+        return "before the change" if old else "changed" if touched else ""
 
     def example(self):
         """Returns the cases as (group, id, title for the contents, html).
@@ -785,6 +855,9 @@ class Builder:
                 was, parts_here = dict(now), split and s == split
                 now.update(values)
                 kind = step.get("evidence") or case.get("evidence")
+                if kind not in ("run", "read"):
+                    self.bad(spot, "'evidence' must be 'run' or 'read'.")
+                other = f'<p class="how">This step: {self.CAPTION.get(kind, "")}.</p>' if kind != case.get("evidence") else ""
                 title = self.prose(self.get(step, "title", spot), spot + " title", block=False)
                 self.cap(step.get("title"), 10, spot + " title")
                 self.cap(step.get("say"), 40, spot + " say")
@@ -805,7 +878,7 @@ class Builder:
                 place = f"{name_of(came)} \u2192 <strong>{name_of(part)}</strong>" if came and came != part else f"in <strong>{name_of(part)}</strong>"
                 self.frames += (frame := f'<div class="frame"><p class="count"><strong>Step {s} of {total}</strong> <span>{place}</span></p>{code}{more}</div>')
                 rows += (f'<li value="{s}" class="step" id="case-{c + 1}-step-{s}"><p class="title"><strong>{title}</strong></p>'
-                         f'<p>{mark}{say}</p>{f"<ul class=chips>{chips}</ul>" if chips else ""}'
+                         f'<p>{mark}{say}</p>{f"<ul class=chips>{chips}</ul>" if chips else ""}{other}'
                          f'<details class="look"><summary>Code<span class="aid"> of step {s}</span></summary>{frame}</details></li>')
                 if c == 0:
                     first.append(dict(now))
@@ -878,16 +951,28 @@ class Builder:
         rows = ""
         for i, text in enumerate(items, 1):
             if "[[" not in str(text):
-                self.bad(f"also {i}", "needs a [[path:1-2|link]] to the lines that show it.")
+                self.bad(f"also {i}", "needs a [[path:1-2|link]] to the lines that show it. If something is missing in the code, link to the place where it would be.")
             self.cap(text, 35, f"also {i}")
             rows += f"<li>{self.prose(text, f'also {i}', block=False)}</li>"
         return f'<article class="choice" id="also"><h3>Also worth knowing</h3><ul>{rows}</ul></article>' if rows else ""
+
+    def whereabouts(self, quote, source, flat):
+        """Helps with a quote that has the wrong source."""
+        hit = REF.match(source)
+        if hit and source not in self.sources:
+            rows = rows_of(self.repo.text(self.target["base" if hit[1] else "head"], hit[2]) or "")
+            for size in range(1, 9):
+                for a in range(len(rows) - size + 1):
+                    if quote in flat("\n".join(rows[a:a + size])):
+                        return f"It is in lines {a + 1}-{a + size}."
+        other = next((k for k, v in self.sources.items() if quote in flat(v)), None)
+        return f"It is in {other}." if other else "Copy it word for word."
 
     def quoted(self, reason, where):
         source, quote = self.get(reason, "source", where), self.get(reason, "quote", where)
         flat = lambda s: re.sub(r"[\s*#/`>\"']+", " ", s).strip().lower()
         label, text = source, self.sources.get(source)
-        if text is None and REF.match(source):
+        if text is None and REF.match(source) and not source.startswith("commit:"):
             got = self.ref(source, where)
             if not got:
                 return ""
@@ -902,7 +987,8 @@ class Builder:
         if not text:
             self.bad(where, f"source '{source}' was not found. Known: {', '.join(self.sources) or 'none'}, commit:<sha>, or path:10-20.")
         elif flat(quote) not in flat(text):
-            self.bad(where, f"the quote is not in {source}. Copy it word for word.")
+            self.bad(where, f"the quote is not in {source}. {self.whereabouts(flat(quote), source, flat)}")
+        self.cap(quote, 30, f"{where} quote")
         return f'<span class="tag stated">Stated</span> in {label}: <q>{html.escape(quote)}</q>'
 
     def risks(self):
@@ -917,6 +1003,7 @@ class Builder:
                 self.bad(where, "'status' must be 'not handled', 'partly handled' or 'handled'.")
             if r.get("evidence") not in ("run", "read"):
                 self.bad(where, "'evidence' must be 'run' or 'read'.")
+            kind = (str(status).split() or [""])[0]
             self.cap(r.get("avoid"), 30, where + " avoid")
             avoid = f'<dt>What to do</dt><dd>{self.prose(stop(r["avoid"]), where + " avoid", block=False)}</dd>' if r.get("avoid") else ""
             seen = "Seen in a real run." if r.get("evidence") == "run" else "Worked out by reading the code."
@@ -926,8 +1013,8 @@ class Builder:
             shown = next((n for n, c in enumerate(self.page.get("cases") or [], 1) if c.get("shows_risk") == i), None)
             seen += f' <a href="#case-{shown}">Case {shown} shows it happen.</a>' if shown else ""
             out.append((self.purpose(r, where), f"risk-{i}", f"Risk {i}. {self.plain(r.get('title'))}", status if status == "not handled" else "",
-                    f'<article class="risk {str(status).split()[0]}" id="risk-{i}"><h3>Risk {i}. {self.prose(self.get(r, "title", where), where + " title", block=False)}'
-                    f' <span class="tag {str(status).split()[0]}">{html.escape(str(status)).capitalize()}</span></h3>'
+                    f'<article class="risk {kind}" id="risk-{i}"><h3>Risk {i}. {self.prose(self.get(r, "title", where), where + " title", block=False)}'
+                    f' <span class="tag {kind}">{html.escape(str(status)).capitalize()}</span></h3>'
                     f'<dl><dt>When</dt><dd>{self.prose(stop(r.get("when")), where + " when", block=False)}</dd>'
                     f'<dt>Then</dt><dd>{self.prose(stop(r.get("then")), where + " then", block=False)}</dd>'
                     f'<dt>Because</dt><dd>{self.prose(stop(r.get("because")), where + " because", block=False)} <span class="refs">{refs}</span></dd>{avoid}</dl>'
@@ -938,9 +1025,9 @@ class Builder:
         """How to continue with Claude after reading."""
         t, home = self.target, str(Path.home())
         short = lambda path: str(path).replace(home, "~", 1) if str(path).startswith(home) else str(path)
-        text = ("<p>Ask in the Claude session that made this page, and name the part: <code>explain step 3</code>, <code>risk 1 in the code</code>, <code>choice 2 in simpler words</code>. "
+        text = ("<p>Ask in the Claude session that made this page, and name the part: <code>explain case 1, step 3</code>, <code>risk 1 in the code</code>, <code>choice 2 in simpler words</code>. "
                 "Or say in your own words how it works, and Claude tells you what is missing.</p>")
-        later = f"<p>Start Claude in the repository and say: <code>read {html.escape(short(self.folder / 'page.json'))} and explain step 3</code>.</p>"
+        later = f"<p>Start Claude in the repository and say: <code>read {html.escape(short(self.folder / 'page.json'))} and explain case 1, step 3</code>.</p>"
         if t.get("session"):
             command = html.escape(f"cd {short(t['repo'])} && claude --resume {t['session']}")
             later = (f'<p>This opens it again: <code class="command">{command}</code> <button type="button" class="copy" data-copy="{command}">Copy</button></p>'
@@ -969,6 +1056,12 @@ class Builder:
 
     def build(self, state=None, quiet=False):
         p, t = self.page, self.target
+        self.shape(p, self.SHAPE, "page.json")
+        if self.problems:
+            print(f"NOT BUILT. {len(self.problems)} part(s) of page.json have the wrong form. Correct them first:")
+            for x in self.problems:
+                print(f"  - {x}")
+            return 1
         title = self.get(p, "title", "title")
         self.cap(title, 14, "title")
         cards, terms = self.overview()
@@ -993,31 +1086,30 @@ class Builder:
         # The sections: (id, title, html, what the contents list below it).
         text = lambda items: "".join(x[4] for x in items)
         lines = lambda items: [x[1:4] for x in items]
-        named = [(f"group-{i}", self.plain(g.get("name")), "") for i, g in enumerate(p.get("groups") or [], 1)]
-        sections = [("groups", {"change": "What is in this change", "area": "The files", "project": "The areas, in reading order"}[t["kind"]], groups, named)]
+        sections = [("groups", {"change": "What is in this change", "area": "The files", "project": "The areas, in reading order"}[t["kind"]], groups, [])]
         purposes = sorted({x[0] for x in cases if x[0]})
         more = [("also", "Also worth knowing", "")] if also else []
+        # Parts, reasons, risks and then the case: who stops after five minutes knows what matters most.
         if len(purposes) > 1:
             # Several purposes with a story of their own: one chapter each, so that nobody has to mix them.
             for g, key, *_ in cases:
                 if not g:
                     self.bad(key.replace("-", " "), "needs 'group', because the cases belong to different groups.")
-            sections[0] = (*sections[0][:3], [])  # the chapters below have the same names
-            sections.append(("how", "How the parts connect", big + terms + legend, []))
+            sections.append(("how", "How the parts connect", big + terms, []))
             for n, g in enumerate(purposes, 1):
-                mine = [[x for x in items if x[0] == g] for items in (cases, risks, choices)]
-                titles = "", "What could break", "Why it is built this way"
+                mine = [[x for x in items if x[0] == g] for items in (choices, risks, cases)]
+                titles = "Why it is built this way", "What could break", "Step by step"
                 sections.append((f"purpose-{n}", f"{n}. {self.plain(p['groups'][g - 1].get('name'))}",
-                                 "".join((f'<h3 class="part">{h}</h3>' if h else "") + text(items) for h, items in zip(titles, mine) if items), [y for items in mine for y in lines(items)]))
+                                 "".join(f'<h3 class="part">{h}</h3>{legend if h == titles[2] and n == 1 else ""}{text(items)}' for h, items in zip(titles, mine) if items), [y for items in mine for y in lines(items)]))
             rest = [x for x in risks + choices if x[0] not in purposes]
             if rest or also:
                 sections.append(("why", "For the whole change" if t["kind"] == "change" else "For all of it", text(rest) + also, lines(rest) + more))
         else:
-            sections += [("how", "How it works", big + terms + legend + text(cases), lines(cases)), ("break", "What could break", text(risks), lines(risks)),
-                         ("why", "Why it is built this way", text(choices) + also, lines(choices) + more)]
+            sections += [("how", "How the parts connect", big + terms, []), ("why", "Why it is built this way", text(choices) + also, lines(choices) + more),
+                         ("break", "What could break", text(risks), lines(risks)), ("steps", "Step by step", legend + text(cases), lines(cases))]
         sections.append(("on", "Go on with Claude", f"{self.go_on()}<h3>Not checked</h3>{checks}", []))
         body = "".join(f'<section id="{key}"><h2>{name}</h2>{inner}</section>' for key, name, inner, _ in sections)
-        fill = {"TITLE": html.escape(title), "SOURCE": html.escape(f"{Path(t['repo']).name}, {what}"), "COMMIT": commit, "UP": up, "BANNER": banner, "CARDS": cards, "SECTIONS": body}
+        fill = {"TITLE": html.escape(title), "SOURCE": html.escape(f"{repo_name(t)}, {what}"), "COMMIT": commit, "UP": up, "BANNER": banner, "CARDS": cards, "SECTIONS": body}
 
         # Count what the finished page shows, section by section. The code beside the steps is counted apart, because it is optional.
         page = (ASSETS / "page.html").read_text()
@@ -1025,6 +1117,7 @@ class Builder:
         minutes = lambda seen: seen.words / WORDS_PER_MINUTE + seen.lines * SECONDS_PER_CODE_LINE / 60
         names = {"start": ("Overview", [])} | {key: (name, below) for key, name, _, below in sections}
         at = [(body.index(f'id="{key}"'), key) for key in names] + [(len(body), "")]
+        open_risk = lambda label: re.sub(r"^(Risk .*?[.])", r"<b>\1</b>", label)
         nav, core, words, each, beside = "", 0, 0, [], minutes(Measure(self.frames))
         for (a, key), (b, _) in zip(at, at[1:]):
             seen = Measure("<div " + body[a:b])
@@ -1033,7 +1126,7 @@ class Builder:
             each.append(f"{html.unescape(name)} {minutes(seen):.1f}")
             long = f" <span>{round(minutes(seen))} min</span>" if minutes(seen) >= 0.75 else ""  # shorter parts carry no time
             nav += f'<a href="#{key}">{name}{long}</a>'
-            nav += "".join(f'<a class="sub" href="#{i}">{re.sub(r"^(Risk .*?[.])", r"<b>\1</b>", label) if status else label}</a>' for i, label, status in below)
+            nav += "".join(f'<a class="sub" href="#{i}">{open_risk(label) if status else label}</a>' for i, label, status in below)
         extra = MORE_MINUTES * max(0, len(purposes) - 1)
         aims = CORE_MINUTES[0] + extra, CORE_MINUTES[1] + extra
         for name, took, (aim, limit), tip in (("page", core, aims, f"Now: {', '.join(each)}. Cut terms, repeated facts and steps in which nothing changes. Never cut a written reason or a risk to save length."),

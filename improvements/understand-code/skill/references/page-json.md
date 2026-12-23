@@ -1,6 +1,8 @@
 # page.json
 
-The script checks all of this and lists every problem at once. It counts 200 words a minute and 2 seconds per line of visible code. The page itself aims at 7 minutes, about 1,400 words with all labels, and stops at 9. Each further purpose with its own chapter adds 2. The code beside the steps is counted apart: aim 5, limit 8. Code in other folded parts and in pop-ups is not counted. When it is too long, cut terms, repeats and steps in which nothing changes. Never cut a written reason or a risk to save length.
+The script checks all of this and lists the problems together. It counts 200 words a minute and 2 seconds per line of visible code. The page itself aims at 7 minutes, about 1,400 words with all labels, and stops at 9. Each further purpose with its own chapter adds 2. The code beside the steps is counted apart: aim 5, limit 8. Code in other folded parts and in pop-ups is not counted. When it is too long, cut terms, repeats and steps in which nothing changes. Never cut a written reason or a risk to save length.
+
+Write to these sizes from the start, in words: the top 170, a group 25, a risk 70, a choice 60, a step 35, a case around its steps 60, a fact under `also` 20. The labels of the page add about a third. The limits below are higher than this, and all of them together make a page that is too long.
 
 ## Writing in the fields
 
@@ -15,18 +17,18 @@ The script checks all of this and lists every problem at once. It counts 200 wor
 - `path:10-20` is the code at the commit the page explains. `old:path:10-20` is the code before the change.
 - Count lines with `git -C REPO show SHA:path | cat -n`. For `old:`, use the base commit.
 
-Blocks of code (`show`) are lists of `{"ref": "...", "mark": "12,15-16", "notes": {"15": "words"}}`. `mark` makes the lines that matter stand out. A note is placed under its line. Both are optional. At most 30 lines each and 40 lines per step. Fewer is better.
+Blocks of code (`show`) are lists of `{"ref": "...", "mark": "12,15-16", "notes": {"15": "words"}}`. `mark` makes the lines that matter stand out. A note is placed under its line. Both are optional. At most 30 lines each, 15 in a risk, and 40 lines per step. Fewer is better.
 
 ## Reasons
 
 `{"from": "stated", "text": "The reason in your words.", "source": "commit:1a2b3c4", "quote": "word for word from that source"}`
 
-- `stated` needs `source` and `quote`, and the quote has to support the whole reason. A source is a name that `start` printed, such as `pr`, `comment:2`, `issue:12`, `issue:12:comment:3` or `notes:brief.md`, or `commit:abc1234`, or lines in a file such as `docs/setup.md:10-12`.
+- `stated` needs `source` and `quote`, and the quote has to support the whole reason. Quote only the part that decides, at most 30 words. A source is a name that `start` printed, such as `pr`, `comment:2`, `issue:12`, `issue:12:comment:3` or `notes:brief.md`, or `commit:abc1234`, or lines in a file such as `docs/setup.md:10-12`.
 - `guess` is a reason you infer. `unknown` is for when even a guess has no support: then write only what the choice gains.
 
 ## Example
 
-A made-up shop, shortened. A real page has 1 to 6 groups, 3 to 7 steps in case 1, 1 to 6 choices and 1 to 6 risks.
+A made-up shop, shortened. A real page has 1 to 6 groups (up to 9 for a whole project), 3 to 7 steps in case 1, 1 to 6 choices and 1 to 6 risks.
 
 ```json
 {
@@ -114,16 +116,20 @@ A made-up shop, shortened. A real page has 1 to 6 groups, 3 to 7 steps in case 1
 ## Fields that need care
 
 - **what.** For an area or a project, write one text of up to 50 words instead of `before` and `now`: what the code does for the person who uses it.
+- **terms.** At most 6. They stand below the map, after the top and the groups. If the top or a group uses such a word, explain it in that sentence.
 - **groups.** Every file belongs to exactly one group: name it, or use a pattern. A full name beats a pattern, and an earlier group beats a later one. Most important first. `read` is `closely`, `quickly` or `skip`. A group marked `closely` needs some of its code on the page. `note` is for what would surprise the reader: not announced, not used yet, moved to an older version. `risk` links the group to its risk.
 - **group,** in a case, risk or choice: the number of the group it belongs to. Use it when a change has two or more purposes and each has its own case. The page then has one chapter per purpose, with its cases, risks and choices together. Every case needs it then. Risks and choices without it come under "For the whole change". Leave it out everywhere if there is one story.
-- **map.** 3 to 9 parts. `at` is `[column 1 to 4, row 1 to 3]`. Put the main path from left to right. Arrows connect parts in the same row or in neighbouring rows. `does` has at most 9 words. A name has at most 30 characters, an arrow label at most 34, with short words. Every part has at least one arrow. A part without `outside` needs a `ref`.
+- **map.** 3 to 9 parts. `at` is `[column 1 to 4, row 1 to 3]`. Put the main path from left to right. Arrows connect parts in the same row or in neighbouring rows. `does` has at most 9 words. A name has at most 30 characters, an arrow label at most 34, with short words. Every part has at least one arrow. A part without `outside` needs a `ref`, and so does every arrow, also one from or to an outside part.
+- **cases.** At most 3. `situation` has at most 45 words, `lesson` 35, a step title 10, `say` 40. A case has 2 to 7 steps, or 1 to 7 if it has `splits_at`.
 - **say and more.** `say` is always visible, so it has to make sense without the code. `more` stands under the code: what the marked lines do, and what is easy to miss. Do not repeat `say` there.
 - **shows_risk.** The number of the risk that this case shows happening. The risk then links to the case.
 - **lesson.** One sentence that the reader could repeat to a colleague. Give it to the last case of each story, and leave it out where it repeats the outcome.
 - **values.** Up to 5 facts about the example after this step, as `name: value`. The page shows those that changed. Use the same name for the same thing in all cases. A step that changes nothing and decides nothing can go.
 - **from.** The page says from which part the work comes to this step: the part of the step before. If no arrow joins the two parts, name another part in `from`, for example the outside system that starts this step. When the work only returns to a part, name that part itself.
-- **splits_at.** The first step of case 1 that goes differently. The case starts there and keeps the values from before it. Its first step has to show a value that differs. `start_values` can change values, for example a different setting. Leave `splits_at` out for a case that stands alone.
-- **evidence.** `run` if you saw the values in a real run, `read` if you worked them out. A case with `run` needs `command`: how the values can be seen again, with commands in backticks. A single step can have its own `evidence`. Put what you only simulated under `not_checked`.
+- **splits_at.** The first step of case 1 that goes differently. The case starts there and keeps the values from before it. Its first step has to show a value that differs and that is known in both cases. `start_values` can change values, for example a different setting. Leave `splits_at` out for a case that stands alone.
+- **evidence.** `run` if you saw the values in a real run, `read` if you worked them out. A case with `run` needs `command`: how the values can be seen again, with commands in backticks. A single step can have its own `evidence`, and the page then says so at that step. Put what you only simulated under `not_checked`.
 - **status.** `not handled`, `partly handled` or `handled`. A risk that the code handles well is worth showing when the handling is the clever part.
 - **show** in a choice or a risk is folded, so it costs no reading time. In a choice, leave it out if `say` links to the code.
+- **also.** At most 8 facts of up to 35 words, each with a link. For something that is missing, link to the place where it would be, such as the list of routes or the test file.
+- **not_checked.** At least one entry. Nobody checks everything.
 - **corrected.** What the second agent found, as "It said X. In fact Y." Only shown on a page built with `--checked`.

@@ -32,7 +32,7 @@ python3 SKILL/scripts/page.py start --repo PATH --project            # the whole
 - **Reasons outside Git.** If a brief or progress notes for this repository exist, for example in `~/Documents/dev/briefs/`, add them with `--notes FILE ...`. For code that Claude wrote alone they are often the only place where a reason is written down.
 - **If the target is unclear,** take the reading that fits the request best and say which one you took.
 
-The script prints the folder, the files, the size, an advice, and the names of the sources you can quote. The folder is `~/code-pages/<repo>/<name>/`. It also has `sources.json` (what people wrote: the pull request, reviews, linked issues with their discussion, commits, your notes) and, for a change, `change.diff`.
+The script prints the folder, the files, the size, an advice, and the names of the sources you can quote. The folder is `~/code-pages/<repo>/<name>/`, or `DIR/<name>/` with `--out DIR`. It also has `sources.json` (what people wrote: the pull request, reviews, linked issues with their discussion, commits, your notes) and, for a change, `change.diff`.
 
 Then choose the form:
 
@@ -71,12 +71,12 @@ Try to disprove each sentence in the code before you send it. End with one line:
 
 ## 4. Write page.json
 
-Read `references/page-json.md` for the exact shape, with an example. It is one page to scroll, with its contents at the side. The text takes about 7 minutes and has to make sense alone. The real code of each step stands beside the steps, for those who want proof or depth.
+Read `references/page-json.md` for the exact shape, with an example. It is one page to scroll, with its contents at the side. The script puts it in this order: the top, the groups, the map, the choices, the risks, and last the cases step by step. In tests, readers who stopped after five minutes knew more this way than with the cases first. So the choices and risks have to make sense to someone who has only seen the top, the groups and the map. The text takes about 7 minutes and has to make sense alone. The real code of each step stands beside the steps, for those who want proof or depth.
 
-The order of work that gives the best page:
+Work in this order, which is not the order of the page:
 
 1. **The groups.** Sort all files by what they are for, not by folder. Each group gets a name that says its purpose, one sentence, and whether to read it closely, quickly or not at all. If a change has two purposes, the first screen must show that. Point out what nobody announced: an unrelated change, code that nothing uses yet, packages that move to an older version.
-2. **The cases.** Case 1 is the main job of the most important group, from start to end, with one concrete input. Case 2 shows the most important risk happening: it starts like case 1 and then goes wrong. If that cannot be shown as a story, choose the case that teaches the most. If a second group needs its own story, give it a case that stands alone, and give every case, risk and choice its `group`. The page then tells one story per purpose, in chapters, instead of mixing them.
+2. **The cases.** Case 1 is the main job of the most important group, from start to end, with one concrete input. Case 2 shows the most important risk happening. If it belongs to the same story, it starts like case 1 and then goes wrong. Otherwise it stands alone. If a second group needs its own story, give it a case that stands alone, and give every case, risk and choice its `group`. The page then tells one story per purpose, in chapters, instead of mixing them.
 3. **The map.** The parts that the cases pass through, plus outside systems. Every box is a named piece of code. Every arrow says what passes.
 4. **The risks.** Most serious first: what breaks something that worked, or stops the user's main job, comes before what happens rarely. Each has a trigger, a result, a cause in named lines and, if there is one, what to do about it. If the sentence would fit any project, it is not a risk of this code.
 5. **The choices.** The decisions that shape this code, with the reason and where it is written. Name an alternative only if it is a real one.
@@ -129,7 +129,7 @@ python3 SKILL/scripts/page.py build FOLDER --checked
 
 Tell the user what was wrong, in one line each, and to reload the page. If you skipped the check, build without a flag and say that nobody else checked it.
 
-**Stay for the conversation.** The page names its parts: step 3, choice 2, risk 1, group 2.
+**Stay for the conversation.** The page names its parts: case 1 step 3, choice 2, risk 1, or a group by its name.
 
 - **When they ask about a part,** answer in a few sentences with the lines. If the answer shows a gap or a mistake in the page, correct the page too.
 - **When they tell you in their own words how it works,** compare it with the code. Say in at most three lines what is right, the one most important thing that is missing or different, and the line that shows it. If nothing important is missing, say that. Do not invent gaps, and do not turn it into questions.
@@ -139,7 +139,7 @@ Tell the user what was wrong, in one line each, and to reload the page. If you s
 For code the user owns but never read, for example because Claude built it alone. The page is an overview that says where to go deeper, not a summary of every file.
 
 - **Groups are areas,** 4 to 8 of them, in the order to read them. Start with the one that the others depend on. Mark the one or two that carry the most risk as `closely`, and be generous with `skip`.
-- **One case** follows one thing through the whole program, across the areas, such as an order from the first click to the report.
+- **One case** follows one thing through the whole program, across the areas, such as an order from the first click to the report. A second case is worth its place only if it shows the most important risk happening.
 - **Choices** are the decisions that shape everything: the platform, where the data lives, who may do what.
-- **Also worth knowing** holds what crosses the areas and gets lost on separate pages: rules that two places must keep the same, data that several areas write, and what the program cannot do.
+- **Also worth knowing** holds what crosses the areas and gets lost on separate pages: rules that two places must keep the same, data that several areas write, and what the program cannot do. Name the framework and the main libraries in **what it does** or in a choice: a reader who knows them understands half of the project from that.
 - Do not make pages for the areas now. In the hand-over, name the area to read first and the words that start it: `/understand-code <name of the area>`. Use the exact name, so the overview links to that page.

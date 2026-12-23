@@ -81,7 +81,7 @@ def block(path, text, first, last, mark, notes, changed, old, link):
             sign = "\u2212" if old else "+"
         if n in mark:
             cls.append("mark")
-        rows += (f'<div class="row {" ".join(cls)}" style="--in:{spaces - cut}ch"><span class="no">{n}</span>'
+        rows += (f'<div class="row {" ".join(cls)}" style="--in:{spaces - cut}ch"><span class="no">{"<span class=aid>marked </span>" if n in mark else ""}{n}</span>'
                  f'<span class="sign">{sign}</span><code>{code or " "}</code></div>')
         if n in notes:
             rows += f'<div class="note"><strong>Note.</strong> {notes[n]}</div>'

@@ -12,7 +12,6 @@
     panel.className = 'panel';
     panel.tabIndex = 0;
     panel.setAttribute('role', 'region');
-    panel.setAttribute('aria-label', 'Code of the chosen step');
     panel.innerHTML = '<p class="moves"><button type="button">Back</button> <button type="button">Next step</button></p>';
     const steps = all('.step', el).map((li) => ({li, fold: one('.look', li), frame: one('.frame', li)}));
     return {el, panel, steps, at: 0};
@@ -28,6 +27,7 @@
       k === i ? x.li.setAttribute('aria-current', 'step') : x.li.removeAttribute('aria-current');
       if (wide.matches) k === i ? x.frame.removeAttribute('hidden') : x.frame.setAttribute('hidden', 'until-found');
     });
+    c.panel.setAttribute('aria-label', `Code of case ${s.li.id.split('-')[1]}, step ${s.li.value}`);
     if (hold) { last = {c, s, i}; held = scrollY; c.panel.scrollTop = 0; }
     const n = every.findIndex((x) => x.s === s), [back, next] = all('.moves button', c.panel);
     back.disabled = n === 0;
@@ -37,7 +37,10 @@
   function move(by) {
     const n = every.findIndex((x) => x.s === last.s) + by;
     if (!every[n]) return;
+    const inside = document.activeElement.closest('.panel');
     choose(every[n]);
+    // From one case to the next the keyboard goes along, or the old button would start its own case again.
+    if (inside && inside !== every[n].c.panel) every[n].c.panel.focus({preventScroll: true});
     const box = every[n].s.li.getBoundingClientRect(), top = parseFloat(getComputedStyle(root).scrollPaddingTop) || 0;
     if (box.top < top || box.bottom > innerHeight - 40 || by && every[n].c.panel.getBoundingClientRect().bottom > innerHeight) scrollBy(0, box.top - innerHeight * 0.25);
     held = scrollY;
@@ -48,7 +51,7 @@
         const row = one('.beside', c.el);
         row.append(c.panel);
         row.style.minHeight = '';
-        c.steps.forEach((s) => { s.frame.removeAttribute('hidden'); c.panel.append(s.frame); });
+        c.steps.forEach((s) => { s.frame.removeAttribute('hidden'); s.fold.open = false; c.panel.append(s.frame); });
         // As high as the longest step, so that nothing below moves when the step changes.
         const bar = one('.moves', c.panel).offsetHeight + 30;
         row.style.minHeight = `min(${Math.ceil(Math.max(...c.steps.map((s) => s.frame.offsetHeight)) + bar)}px, 100vh - var(--top) - 24px)`;
@@ -66,14 +69,17 @@
     next.onclick = () => { last = {c, s: c.steps[c.at], i: c.at}; move(1); };
     c.steps.forEach((s, i) => {
       s.li.addEventListener('click', (e) => {
-        if (!wide.matches || e.target.closest('a, .ref') || String(getSelection())) return;
-        if (e.target.closest('summary')) e.preventDefault();
+        const button = e.target.closest('summary');
+        if (!wide.matches || e.target.closest('a, .ref') || (!button && String(getSelection()))) return;
+        if (button) e.preventDefault();
         choose({c, s, i});
+        if (button && e.detail === 0) c.panel.focus({preventScroll: true});  // by keyboard: go to the code
       });
       s.frame.addEventListener('beforematch', () => { choose({c, s, i}); jump = performance.now() + 600; });
     });
   });
-  wide.addEventListener('change', place);
+  let shut = null;  // while printing: the parts that were closed before
+  wide.addEventListener('change', () => { if (!shut) place(); });
 
   // While the reader scrolls, the code follows the step they are at. A chosen step stays until they scroll on.
   function follow() {
@@ -88,8 +94,9 @@
       const line = innerHeight * 0.12 + Math.min(innerHeight * 0.22, Math.max(0, -box.top) / 2);
       let i = c.steps.findIndex((s) => s.li.getBoundingClientRect().bottom > line);
       if (i < 0) i = c.steps.length - 1;
-      last = {c, s: c.steps[i], i};
-      if (i !== c.at) { choose(last, false); c.panel.scrollTop = 0; }
+      const here = {c, s: c.steps[i], i};
+      if (box.top <= innerHeight * 0.35 && box.bottom > innerHeight * 0.12) last = here;  // the arrow keys act on the case being read
+      if (i !== c.at) { choose(here, false); c.panel.scrollTop = 0; }
     });
   }
   document.addEventListener('keydown', (e) => {
@@ -136,10 +143,11 @@
   addEventListener('scroll', () => { follow(); mark(); }, {passive: true});
   addEventListener('resize', () => { was = null; mark(); });
   addEventListener('beforeprint', () => {
+    shut = all('details:not([open])');
     cases.forEach((c) => { c.steps.forEach((s) => { s.frame.removeAttribute('hidden'); s.fold.append(s.frame); }); c.panel.remove(); });
     all('details').forEach((d) => d.open = true);
   });
-  addEventListener('afterprint', () => { all('details').forEach((d) => d.open = false); place(); });
+  addEventListener('afterprint', () => { (shut || []).forEach((d) => d.open = false); shut = null; place(); });
 
   place();
   arrive();

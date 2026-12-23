@@ -99,7 +99,7 @@ td{font-family:var(--mono);font-size:12.8px}
 .row .no{text-align:right;padding-right:6px;color:var(--c);font-family:var(--mono);font-size:11.5px;user-select:none} .row .sign{font-family:var(--mono);font-weight:700;user-select:none}
 .row code{font-size:inherit;white-space:pre-wrap;overflow-wrap:anywhere;padding:0 10px 0 calc(var(--in) + 2ch);text-indent:calc(-1*var(--in) - 2ch)}
 .row.added{background:var(--new-bg)} .row.added .sign{color:var(--new)} .row.gone{background:var(--bad-bg)} .row.gone .sign{color:var(--bad)}
-.row.mark{border-left-color:var(--ink)} .row.mark code{font-weight:700}
+.aid{user-select:none} .row.mark{border-left-color:var(--ink)} .row.mark code{font-weight:700}
 .k{color:var(--k)} .s{color:var(--s)} .c{color:var(--c)} .n{color:var(--n)} i{font-style:normal} i.c{font-style:italic}
 .note{margin:4px 12px 6px 60px;padding:5px 10px;background:var(--card);border:1px solid var(--line);border-radius:6px;font-size:14px;line-height:1.45}
 .legend{color:var(--soft);font-size:14px;margin:14px 0 0}
@@ -121,7 +121,7 @@ dialog{width:min(900px,94vw);max-height:88vh;overflow:auto;overscroll-behavior:c
 dialog form{text-align:right;position:sticky;top:0;z-index:1;background:var(--paper);padding:10px 0}
 
 /* Wide: the chosen step is marked, and its code stands beside it. */
-@media (min-width:900px){
+@media screen and (min-width:900px){
   .js .step{cursor:pointer} .js .step:hover{background:var(--code)} .js .step.on{background:var(--here-bg);box-shadow:inset 4px 0 0 var(--here)}
   .js .step{position:relative} .js .step .title{padding-right:52px} .js .look{position:absolute;top:8px;right:10px;margin:0}
   .js .step.on .look>summary{color:var(--here);text-decoration:none;font-weight:600} .js .look>summary{list-style:none} .js .look>summary::-webkit-details-marker{display:none}
@@ -142,4 +142,5 @@ dialog form{text-align:right;position:sticky;top:0;z-index:1;background:var(--pa
   .steps{padding-left:22px} .step{padding:8px 0} .outcome,.lesson,.run,.story>.how{margin-left:0}
   .row{grid-template-columns:34px 12px minmax(0,1fr)} .note{margin-left:12px} .legend .keys{display:none}
 }
-@media print{body{display:block} nav,dialog,.go,.copy,.legend{display:none!important} .beside{grid-template-columns:1fr} main{max-width:none} details::details-content{content-visibility:visible;block-size:auto}}
+:is(html:not(.js)) .ref[data-at]::after{content:" (" attr(data-at) ")"}
+@media print{.ref[data-at]::after{content:" (" attr(data-at) ")"} body{display:block} nav,dialog,.go,.copy,.legend{display:none!important} .beside{grid-template-columns:1fr} main{max-width:none} details::details-content{content-visibility:visible;block-size:auto}}

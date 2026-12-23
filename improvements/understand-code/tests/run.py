@@ -3,7 +3,7 @@
 
   python3 tests/run.py        needs Python 3 and Git, no network, no browser
 """
-import copy, json, os, re, subprocess, sys, tempfile
+import copy, io, json, os, re, subprocess, sys, tempfile, tokenize
 from pathlib import Path
 
 PAGE = Path(__file__).resolve().parent.parent / "skill/scripts/page.py"
@@ -48,6 +48,22 @@ OLD = '''def pay(order, amount):
 '''
 
 
+def old_python(path):
+    """Lines that Python before 3.12 cannot read: inside the braces of an f-string, a backslash or the same quotes."""
+    if sys.version_info < (3, 12):
+        return []
+    open_, found = [], []
+    for k in tokenize.generate_tokens(io.StringIO(path.read_text()).readline):
+        name = tokenize.tok_name[k.type]
+        if open_ and name in ("STRING", "FSTRING_START") and (k.string.lstrip("rbfuRBFU")[:1] == open_[-1][0] and len(open_[-1]) == 1 or "\\" in k.string):
+            found.append(k.start[0])
+        if name == "FSTRING_START":
+            open_.append(k.string.lstrip("rbfuRBFU"))
+        elif name == "FSTRING_END":
+            open_.pop()
+    return found
+
+
 def sample():
     return {
         "title": "An order is paid once",
@@ -74,6 +90,77 @@ def sample():
                      "reason": {"from": "stated", "text": "The brief asks for it.", "source": "notes:brief.md", "quote": "never charge twice"}}],
         "also": [], "not_checked": ["The real bank."], "made_up": [], "corrected": ["It said that `lock_order` is called. In fact there is no lock."],
     }
+
+
+def slips(repo, out, folder, build, refused):
+    """What a writer gets wrong is reported in words, never as a crash."""
+    refused("a list where an object belongs", lambda p: p["cases"][0]["steps"][0].update(values=["rows"]), "steps 1, values: should be an object")
+    refused("a mark that is no line", lambda p: p["cases"][0]["steps"][0]["show"][0].update(mark="line 3"), "should be lines such as")
+    refused("a note on two lines", lambda p: p["cases"][0]["steps"][0]["show"][0].update(notes={"1-2": "both"}), "needs the number of one line")
+    refused("an empty status", lambda p: p["risks"][0].update(status=""), "'status' must be")
+    refused("a link that is not complete", lambda p: p.update(idea="See [[shop/pay.py|here]]."), "link that is not complete")
+    refused("a quote with the wrong lines", lambda p: p["choices"][0]["reason"].update(source="shop/pay.py:1", quote="already paid"), "It is in lines 5-5")
+    refused("a long quote", lambda p: (p["why"].update(source="notes:long.md", quote="so " * 40)), "why quote: has 40 words")
+    code, said, _ = build(lambda p: (p["map"]["parts"][0].update(name="a name that is much too long for a box"), p["map"]["links"][0].update(label="a label that is much too long for any arrow")))
+    ok(code == 1 and "is too long for its box" in said and "the arrow label" in said, "two faults in the map are reported together", said)
+    code, said, html = build(lambda p: p["cases"][0].update(evidence="run", command="Run `pay`.") or p["cases"][0]["steps"][1].update(evidence="read"))
+    ok(code == 0 and "This step: worked out by reading, not run." in html, "a step that was only read says so", said)
+    code, said, html = build(lambda p: p.update(made_up=["Stripe.Charge"], idea="Like `Stripe.Charge`, see `look.css`."))
+    ok(code == 0, "an outside name with a dot, and a file of the repository, are accepted", said)
+    for f in sorted(PAGE.parent.glob("*.py")):
+        ok(not old_python(f), f"{f.name} also runs on Python before 3.12", old_python(f))
+
+
+def names(tmp):
+    """A second repository, with a renamed file and awkward names."""
+    repo, out = tmp / "other/shop", tmp / "pages"
+    repo.mkdir(parents=True)
+    git(repo, "init", "-q", "-b", "main")
+    body = [f"line_{i} = {i}" for i in range(1, 31)]
+    write(repo, {"old_name.py": "\n".join(body) + "\n", "app/[id]/my page.tsx": "export const a = 1\n", "Makefile": "all:\n\ttrue\n"})
+    git(repo, "add", "."); git(repo, "commit", "-qm", "Start")
+    git(repo, "checkout", "-qb", "feature")
+    body[19] = "line_20 = 0"
+    git(repo, "mv", "old_name.py", "new_name.py")
+    write(repo, {"new_name.py": "\n".join(body) + "\n", "app/[id]/my page.tsx": "export const a = 2\n"})
+    git(repo, "add", "."); git(repo, "commit", "-qm", "Rename")
+    git(repo, "checkout", "-q", "main")
+    write(repo, {"later.py": "x = 1\n"}); git(repo, "add", "."); git(repo, "commit", "-qm", "Later on main")
+    for d in ("a", "b"):
+        write(tmp, {f"{d}/PROGRESS.md": f"notes of {d}\n"})
+    code, said = page("start", "--repo", repo, "--diff", "main...feature", "--out", out, "--notes", tmp / "a/PROGRESS.md", tmp / "b/PROGRESS.md")
+    ok(code == 0 and "later.py" not in said, "three dots compare with the point where the two went apart", said)
+    ok("notes:a/PROGRESS.md" in said and "notes:b/PROGRESS.md" in said, "two notes with the same name are both kept", said)
+    folder = next(out.glob("*"))
+    page_ = sample() | {"why": {"from": "unknown", "text": "Nobody said."}, "idea": "See [[app/[id]/my page.tsx:1|the page]].", "what": "A new name."}
+    page_["groups"] = [{"name": "All", "say": "Everything.", "files": ["new_name.py", "app/[id]/*"], "read": "closely"}]
+    part = lambda i, ref, x: {"id": i, "name": i, "does": "holds lines", "ref": ref, "at": [x, 1]}
+    page_["map"] = {"parts": [part("new", "new_name.py:1-10", 1), part("mid", "new_name.py:18-22", 2), part("old", "old:old_name.py:1-10", 3)],
+                    "links": [{"from": "new", "to": "mid", "label": "lines", "ref": "new_name.py:1"}, {"from": "mid", "to": "old", "label": "lines", "ref": "new_name.py:20"}]}
+    step = lambda part, ref: {"part": part, "title": "A step", "say": "It is read.", "show": [{"ref": ref}], "values": {"a": ref}}
+    page_["cases"] = [{"name": "One", "situation": "Now.", "evidence": "read", "outcome": "Done.", "steps": [step("new", "new_name.py:1-3"), step("mid", "new_name.py:19-21")]}]
+    page_["risks"][0]["refs"] = page_["choices"][0]["show"] = ["new_name.py:20"]
+    page_["choices"][0] |= {"show": [{"ref": "app/[id]/my page.tsx:1"}], "reason": {"from": "guess", "text": "Simple."}}
+    page_["corrected"] = []
+    (folder / "page.json").write_text(json.dumps(page_))
+    code, said = page("build", folder)
+    html = (folder / "page.html").read_text() if code == 0 else ""
+    ok(code == 0 and "the page</button>" in html, "a path with brackets and spaces can be shown and linked", said)
+    ok(html.count('class="row added"') and 'line_1 = 1' not in "".join(re.findall(r'<div class="row added".*?</div>', html)), "in a renamed file only the changed line is marked as added")
+    ok("old:old_name.py lines 20" in said, "and its removed line is reported", said)
+    boxes = re.findall(r'<g class="box ([^"]*)"', html)
+    ok(boxes == ["", "changed", "before the change"], "the map says what is changed and what is old code", boxes)
+    home = tmp / "home"
+    for r in (tmp / "shop", repo):
+        page("start", "--repo", r, "--project", HOME=str(home))
+    ok(len(list((home / "code-pages").iterdir())) == 2, "two repositories with the same name get two folders")
+    code, said = page("start", "--repo", repo, "--project", "--at", "HEAD~1", HOME=str(home))
+    ok("was written for" in said, "an old page.json is pointed out", said)
+    sys.path.insert(0, str(PAGE.parent))
+    import page as script
+    ok(script.linked_issues("Fixes https://github.com/acme/tracker/issues/12, closes #5", "me/shop") == [("acme/tracker", "12"), ("me/shop", "5")], "an issue of another repository is read there")
+    kinds = {n: script.sort_of(n) for n in ("Makefile", "init.lua", "main.tf", "install", "README", ".gitignore", "a.yml", "LICENSE")}
+    ok([n for n, k in kinds.items() if k == "program"] == ["Makefile", "init.lua", "main.tf", "install"], "scripts without a known ending count as code", kinds)
 
 
 def main():
@@ -117,8 +204,8 @@ def main():
         ok(code == 0 and html, "a good page builds", said)
         core = re.sub(r'<details class="look">.*?</details></li>', "</li>", html[html.index("<main>"):html.index("</main>")], flags=re.S) if html else ""
         ok("Draft." in core and "corrected since" not in core, "a draft says so, and shows no corrections")
-        ok(all(core.find(a) < core.find(b) for a, b in (("Why it exists", 'id="groups"'), ('id="groups"', 'id="how"'), ('id="how"', 'id="break"'), ('id="break"', 'id="why"'))),
-           "the order is reason, groups, how it works, risks, choices")
+        ok(all(core.find(a) < core.find(b) for a, b in (("Why it exists", 'id="groups"'), ('id="groups"', 'id="how"'), ('id="how"', 'id="why"'), ('id="why"', 'id="break"'), ('id="break"', 'id="steps"'))),
+           "the order is reason, groups, map, choices, risks, step by step")
         ok("your notes (brief.md), not in Git" in core, "a reason from the notes is marked as such")
         ok("claude --resume abc-123" in core, "the page can open its session again")
         ok("old:shop/pay.py" in said and "2" in said, "removed code that the page never mentions is reported", said)
@@ -164,7 +251,7 @@ def main():
             p["cases"] = [c | {"group": 1} for c in p["cases"]] + [second]
             p["risks"][0]["group"] = p["choices"][0]["group"] = 1
         code, said, html = build(two)
-        ok(code == 0 and html.index('id="purpose-1"') < html.index('id="risk-1"') < html.index('id="choice-1"') < html.index('id="purpose-2"') < html.index('id="case-3"'),
+        ok(code == 0 and html.index('id="purpose-1"') < html.index('id="choice-1"') < html.index('id="risk-1"') < html.index('id="case-1"') < html.index('id="purpose-2"') < html.index('id="case-3"'),
            "a change with two stories has one chapter for each", said)
         ok('id="break"' not in html and "2. Look" in html, "and no mixed list of risks")
         refused("a case without its purpose", lambda p: (two(p), p["cases"][0].pop("group")), "case 1: needs 'group'")
@@ -188,6 +275,8 @@ def main():
         ok("A second agent checked" in whole, "and is still marked as checked")
         ok("Part of the whole project" in (out / "paying/page.html").read_text(), "the page of an area links back")
 
+        slips(repo, out, folder, build, refused)
+        names(tmp)
         ok(before == git(repo, "status", "--porcelain") + git(repo, "for-each-ref") + git(repo, "rev-parse", "HEAD"), "the repository did not change")
     print(f"\n{wrong} WRONG" if wrong else "\nAll checks passed.")
     return bool(wrong)
