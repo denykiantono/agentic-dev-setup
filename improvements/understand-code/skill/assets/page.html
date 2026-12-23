@@ -15,21 +15,24 @@
 <nav aria-label="Sections">{{NAV}}</nav>
 <main>
 <header id="start">
-<p class="source">{{SOURCE}} <span>{{COMMIT}}</span></p>
-<div class="top"><h1>{{TITLE}}</h1><p class="go"><a class="button" href="#walk">Follow the example</a> <span>The whole page takes about {{MINUTES}} minutes.</span></p></div>
+<p class="source">{{SOURCE}} <span>{{COMMIT}}</span> {{UP}}</p>
+<div class="top"><h1>{{TITLE}}</h1><p class="go">About {{MINUTES}} minutes. The code is behind the links.</p></div>
+{{BANNER}}
 {{CARDS}}
 </header>
-<section id="map"><h2>The parts and how they connect</h2>{{MAP}}{{TERMS}}</section>
-<section id="walk"><h2>Follow one example</h2><p class="legend">{{LEGEND}}</p>
-<div class="stepper">
-<div class="bar"><div class="cases">{{TABS}}</div><div class="moves"><button type="button" id="back">Back</button><button type="button" id="next" class="button">Next step</button></div></div>
-{{FRAMES}}
-</div>
+<section id="groups"><h2>{{GROUPS_TITLE}}</h2>{{GROUPS}}</section>
+<section id="how"><h2>How it works</h2>{{MAP}}{{TERMS}}
+<div class="story">{{SHORT}}</div>
+<p class="open"><button type="button" class="button" id="open-walk">Walk through it in the code</button> <span>Optional, about {{WALK_MINUTES}} minutes. One step at a time.</span></p>
 </section>
-<section id="why"><h2 tabindex="-1">Why it is built this way</h2>{{CHOICES}}</section>
 <section id="break"><h2>What could break</h2>{{RISKS}}</section>
-{{RECAP}}
-<section id="files"><h2>Files and limits</h2><h3>Not checked</h3>{{UNCHECKED}}{{FILES}}</section>
+<section id="why"><h2>Why it is built this way</h2>{{CHOICES}}{{ALSO}}</section>
+<section id="on"><h2>Go on with Claude</h2>{{ON}}<h3>Not checked</h3>{{UNCHECKED}}</section>
+<section id="walk" aria-label="Walk through the code">
+<div class="bar"><button type="button" id="close-walk">Back to the page</button><div class="cases">{{TABS}}</div><div class="moves"><button type="button" id="back">Back</button><button type="button" id="next" class="button">Next step</button></div></div>
+{{FRAMES}}
+<p class="legend">{{LEGEND}}</p>
+</section>
 </main>
 {{DIALOGS}}
 <script>{{JS}}</script>
