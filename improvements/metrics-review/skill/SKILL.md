@@ -50,9 +50,16 @@ Keep a candidate only if it passes all of these:
 
 1. **It has a use.** You can write down the question somebody will ask or the action it leads to (R1). "Good to know" is not one.
 2. **Nothing shows it already**, in files or live, under any name. If a fitting metric exists and only the alert is missing, add only the alert (R32\*). If the failure always comes out as a failed request that is already counted, drop it, unless somebody would act differently on knowing it was this part (R9\*). One exception: a rarely used path can hide inside a busy one (R21). Go runtime and process metrics come with the client's default registry (R10).
-3. **It has to be a metric.** Use a metric for how often and how many, or when somebody must be told. If the question is "which one" or "why", the existing log line is enough: give me the log query instead (R11\*).
+3. **It has to be a metric.** Use a metric for how often and how many, or when somebody must be told. If the question is "which one" or "why", the existing log line is enough: give me the log query instead (R11\*). Something lost for good is different: see below.
 4. **A shared place would not be better.** For outside calls, one metric in the shared client or caller, with a label for which one, beats one metric per call (R5).
 5. **For how full something is:** only where this code can fill it up (R6\*).
+
+**Lost for good:** if something can be thrown away that no retry or later fix brings back, such as a message deleted after the last try or a broken record that is skipped, keep a metric for it (R36\*). These are not reasons to drop it:
+
+- "There is already a log line." Nobody reads it in time.
+- "This PR does not change that part." It counts if the loss is on the path this PR touches. Do not go looking for losses in the rest of the project.
+
+Still drop it if the loss is already counted (test 2). Leaving something out on purpose, such as by a filter the user set, is not a loss.
 
 Usually none to three metrics and at most one alert remain (R7\*). Going over needs a reason in the result. Then look at your main risk once more: does what remains show it? If not, you cut the wrong thing (R35 J).
 

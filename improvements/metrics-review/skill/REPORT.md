@@ -82,6 +82,12 @@ No rule rests on a paid book. What was read, and how much, is listed at the end.
 - Alerting from log lines is possible. [Loki alerting](https://grafana.com/docs/loki/latest/alert/) suggests it for code you do not control, for single events ("Sometimes you want to know whether any instance of something has occurred.") and for values with too many labels.
 - Judgement: if you can change the code and somebody must be told, use a metric, as the Workbook does. If the line only helps to explain, the log is enough. The skill writes a rule on log lines only where the project already has such rules, because otherwise nothing is set up to run them.
 
+**R36. If something can be lost for good, keep a metric for it, even if a log line exists and even if the PR did not change that part.** [source + judgement]
+- Prometheus, [Instrumentation](https://prometheus.io/docs/practices/instrumentation/): "Every time there is a failure, a counter should be incremented".
+- Prometheus, [Alerting](https://prometheus.io/docs/practices/alerting/): "if some failures are not user-visible, but are otherwise severe enough to require human involvement (for example, you are losing a lot of money), add pages to be sent on those."
+- Judgement: R11 and R1 would drop most failure counters. This is the exception, because a loss cannot be repaired once somebody finds the log line. Limiting it to the path the PR touches, and not counting what is left out on purpose, is my choice too.
+- Added on 23 Dec 2026, after the blind comparison: the skill had dropped a counter for plays that a music server throws away, because a log line existed and the PR did not change that part. The reviewer called it an important miss.
+
 ## C. Shaping a metric
 
 **R12. Type: something that only goes up is a counter; something that can go down is a gauge.** [source]
@@ -178,7 +184,7 @@ No rule rests on a paid book. What was read, and how much, is listed at the end.
 | Question | One side | Other side | Choice |
 |---|---|---|---|
 | How many metrics? | [The Zen of Prometheus](https://prometheus.io/docs/practices/the_zen/): "Instrument first, ask questions later" | [SRE Workbook](https://sre.google/workbook/monitoring/): "Each exposed metric should serve a purpose." | The Workbook, because of your goal (R1). |
-| A counter for every log line? | [Prometheus](https://prometheus.io/docs/practices/instrumentation/): "for every line of logging code you should also have a counter that is incremented" | R1 and R11 | No. Only where the rate would change what somebody does. |
+| A counter for every log line? | [Prometheus](https://prometheus.io/docs/practices/instrumentation/): "for every line of logging code you should also have a counter that is incremented" | R1 and R11 | No. Only where the rate would change what somebody does, or where something is lost for good (R36). |
 | Rate, errors and duration on everything? | [RED method](https://grafana.com/blog/the-red-method-how-to-instrument-your-services/): "You model this for every single service in your architecture" | R9: do not repeat what is already shown | RED is the list of questions, not a list to add. Often the server's own middleware already has it. |
 | Metrics for each dependency? | [SRE Workbook](https://sre.google/workbook/monitoring/): "you should also monitor responses coming from direct dependencies" | R9: do not repeat what is already shown | Yes if its failure shows nowhere else. Otherwise only if it changes what somebody does. My judgement. |
 | A rare single event | [SRE Workbook](https://sre.google/workbook/monitoring/): "you can increment a counter metric when a particular event happens, and configure an alert based on that metric’s value" | [Brazil](https://www.robustperception.io/existential-issues-with-metrics/): metrics do not suit "anything that cares about individual increments" | A counter if somebody must be told; the log line if it only helps to explain. |

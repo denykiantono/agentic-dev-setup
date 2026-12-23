@@ -30,7 +30,7 @@ It needs Python 3 and Git, and either Docker or both Go and promtool. For pull r
 
 ## Why it is the way it is
 
-[REPORT.md](skill/REPORT.md) has the 35 rules, each with a link and the exact words it rests on. 17 come from a source, 13 are partly judgement, and 5 are only judgement. The skill marks which is which.
+[REPORT.md](skill/REPORT.md) has the 36 rules, each with a link and the exact words it rests on. 17 come from a source, 14 are partly judgement, and 5 are only judgement. The skill marks which is which.
 
 - **Every metric needs a use:** from [Google's SRE Workbook](https://sre.google/workbook/monitoring/). [Prometheus](https://prometheus.io/docs/practices/instrumentation/) says to instrument everything. This follows Google, because the goal is few metrics.
 - **Few alerts, about what users notice:** here [Google](https://docs.google.com/document/d/199PqyG3UsyXlwieHaqbGiWVa8eMWi8zzAn0YfcApr8Q/edit) and [Prometheus](https://prometheus.io/docs/practices/alerting/) agree.
@@ -43,14 +43,14 @@ The limits of three metrics and one alert are judgement, not research.
 
 | Tested on 2026-12-22 and 23 | Result |
 | --- | --- |
-| Every rule against its linked page, by a fresh agent | 35 of 35 hold |
+| Every rule against its linked page, by a fresh agent | 35 of 35 hold (R36 came later) |
 | Container registry, a background refresh that can fail silently | Added one metric and one alert, seen working on the running program |
 | A pull request that only makes code faster | Added nothing |
 | Grafana that already has the metric and alert | Did not propose them again |
 | Blind comparison with plain Claude on one unseen pull request | **Plain Claude won.** Both had no useless items, but the skill missed one important risk |
 | Grafana Cloud, Mimir, real Loki rules, a real Mac | **Not yet tried** |
 
-**It can cut too hard.** In the comparison it dropped a counter for data that is lost for good, because a log line existed. So read the "Considered and dropped" list, not only what was added.
+**It can cut too hard.** In the comparison it dropped a counter for data that is lost for good, because a log line existed and the pull request did not change that part. Rule R36 was added afterwards to prevent this. The tests above were not repeated with it, so still read the "Considered and dropped" list, not only what was added.
 
 ## Good to know
 
