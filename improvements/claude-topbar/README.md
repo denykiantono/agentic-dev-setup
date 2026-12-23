@@ -11,10 +11,11 @@
 | Orange, hops and waves: **Needs you: alerts** | It is waiting for a permission, an answer or a plan review. With more than one: **2 need you** |
 | Purple, dances: **3 working** | One dancer for each Claude that is busy, five at most; the number is always right |
 | Green: **Finished: search** | Done, and you have not looked yet. It throws confetti once when it happens, then stands still |
-| Blue-green: **2 your turn** | You have seen the answer. Only shown when there is nothing newer |
+| Blue-green: **Your turn: 2** | You have seen the answer, and Claude waits for yours. With characters when there is nothing newer, otherwise only these words |
 | Grey, asleep: **All quiet** | Nobody works or waits |
+| Grey: **Cannot read the list** | Reading it failed three times. It is tried again every half a minute; `claude-sidebar watch` in a terminal shows what is wrong |
 
-The list has the same cards, words and colours as the sidebar, most urgent first, and blue only means "here". A click on a card brings Ghostty to the front on that Claude. At the bottom you choose the dance: **Calm** or **Lively**.
+The list has the same words and colours as the sidebar, most urgent first. Each card says what the conversation is about, the start of the answer (two lines) or of the question (three lines), then the session and tab, the status and since when. A blue "here" instead of the time marks the tab you are in. A click on a card brings Ghostty to the front on that Claude; if that fails, for example because its tab was just closed, a notification says so. At the bottom you choose the dance: **Calm** or **Lively**.
 
 Every Claude has hair, headphones, a cap or an antenna, and keeps it for as long as its tab is open.
 
@@ -34,7 +35,8 @@ The bar is hidden while an app is fullscreen. The notifications of the sidebar s
 - **Words next to every character:** icons alone were not clear enough.
 - **Showing an answer here does not count as seeing it:** only opening it does.
 - **Twelve pictures a second, and none when nobody moves:** dancing takes about 3% of one processor core, standing still nothing. Reading the list takes about 1%.
-- **It stands still when animations are switched off in GNOME.**
+- **It stands still when animations are switched off in GNOME, and after five minutes without mouse or keyboard.** It moves again as soon as you are back. While an app keeps the screen awake, such as a video player, it goes on dancing.
+- **Only what finished in the last half a minute is celebrated:** after a restart, yesterday's answers are not news.
 
 ## Requirements
 
@@ -42,18 +44,26 @@ GNOME 46, as in Ubuntu 24.04, and claude-sidebar. On a Mac or another desktop th
 
 GNOME only loads an extension that names its version. After an upgrade: add the new version to `extension/metadata.json`, run the checks, fix what broke, and run `./install`.
 
-After installing or updating, GNOME has to start again: on X11 press `Alt+F2`, type `r` and press `Enter`; your windows stay open. On Wayland log out and in.
+GNOME only reads an extension when you log in. To see it after installing or updating it: save your work, then log out and in again. Logging out closes your windows.
 
 ## Checking it
 
+| Checks | What they do | Where they are safe |
+| --- | --- | --- |
+| `tests/without_desktop.py` | The words, the drawings and the installer, and the real extension with stand-ins for GNOME and a clock that runs ahead. A few seconds | Everywhere, also while you work. They open no window and use no graphics hardware |
+| `tests/run.py`, `tests/shell.py` | The extension in a real GNOME Shell without a window, about half a minute. `shell.py` takes pictures | **Not on a laptop with an NVIDIA chip.** They start a hidden desktop, which can crash the desktop you are working in. Elsewhere: save your work first |
+
 ```sh
-python3 tests/run.py                # everything, about half a minute
-python3 tests/run.py words bar      # only some groups: words, install, bar, list
-python3 tests/shell.py some-folder  # pictures of the bar and the list
+python3 tests/without_desktop.py                # everything that needs no desktop
+python3 tests/without_desktop.py words install  # only some groups: syntax, words, logic, install
+
+python3 tests/run.py                # starts hidden desktops; groups: words, install, bar, list
+python3 tests/shell.py some-folder  # starts one too: pictures of the bar and the list
 ```
 
-The checks run the extension in a real GNOME Shell without a window, with made-up Claudes and an empty window that plays Ghostty. So also try it once for real.
+The stand-ins only know the rules of GNOME that we wrote into them. So after a change, also log out and in once and look at it.
 
 | Tested on | Result |
 | --- | --- |
-| Ubuntu 24.04, GNOME 46, hidden shell on Wayland | All checks pass |
+| Ubuntu 24.04, GNOME 46, without a desktop | All checks pass |
+| Ubuntu 24.04, GNOME 46, hidden shell on Wayland | All checks passed on 23 December 2026. The changes since then have not run in a real GNOME yet: the new cards, "Your turn" next to other news, resting while you are away, and the messages when something fails |

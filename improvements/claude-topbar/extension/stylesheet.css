@@ -10,7 +10,7 @@
 .claude-topbar-turn { color: #94e2d5; padding: 1px 0; }
 .claude-topbar-idle { color: #a6adc8; padding: 1px 0; font-weight: normal; }
 
-.claude-topbar-menu { background-color: #181825; border: 1px solid #313244; border-radius: 16px; padding: 12px; width: 430px; color: #cdd6f4; }
+.claude-topbar-menu { background-color: #181825; border: 1px solid #313244; border-radius: 16px; padding: 12px; width: 480px; color: #cdd6f4; }
 .claude-topbar-cards { spacing: 8px; }
 .claude-topbar-none { color: #a6adc8; padding: 8px 12px; }
 
@@ -35,6 +35,6 @@
 .popup-menu-item.claude-topbar-line { spacing: 8px; border-radius: 8px; padding: 3px 12px; border: 2px solid transparent; }
 .popup-menu-item.claude-topbar-line:selected, .popup-menu-item.claude-topbar-line:focus, .popup-menu-item.claude-topbar-line:hover { background-color: #27283a; border: 2px solid #eff1f5; }
 .popup-menu-item.claude-topbar-dance { spacing: 8px; padding: 10px 14px 0 14px; }
-.claude-topbar-tempo { border-radius: 8px; padding: 4px 12px; color: #a6adc8; background-color: #27283a; }
-.claude-topbar-tempo:hover, .claude-topbar-tempo:focus { background-color: #45475a; color: #cdd6f4; }
-.claude-topbar-tempo:checked { background-color: #cdd6f4; color: #181825; font-weight: bold; }
+.claude-topbar-tempo { border-radius: 8px; padding: 4px 12px; color: #a6adc8; background-color: transparent; }
+.claude-topbar-tempo:hover, .claude-topbar-tempo:focus { background-color: #313244; color: #cdd6f4; }
+.claude-topbar-tempo:checked { background-color: #45475a; color: #cdd6f4; font-weight: bold; }

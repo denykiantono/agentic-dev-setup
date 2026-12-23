@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Checks for Claude in the top bar. They need GNOME Shell 46 and tmux, so they only run on Linux.
+"""Checks for Claude in the top bar in a real GNOME Shell. THIS STARTS HIDDEN DESKTOPS.
 
-  python3 run.py               run everything
-  python3 run.py words shell   run only these groups
+A hidden desktop uses the graphics hardware, and on a laptop with an NVIDIA chip that can crash the desktop you see.
+Save your work first, or run without_desktop.py instead: that is safe everywhere.
 
-Nothing of yours is touched. The words and the drawing are checked on their own. The rest runs in a real
-GNOME Shell without a window, in a temporary home folder, with made-up Claudes and a stand-in for Ghostty.
+  python3 run.py            run everything
+  python3 run.py bar list   run only these groups
+
+They need GNOME Shell 46 and tmux, so they only run on Linux. None of your files are touched: it all happens in a
+temporary home folder, with made-up Claudes and a stand-in for Ghostty.
 """
 import json, os, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
@@ -64,10 +67,11 @@ def bar(r, desk, folder):
     desk.claudes()
     desk.start()
     text = lambda: desk.js("bar.accessible_name")
-    r.check("it shows who needs you, who works and who finished", lambda: text() == "Claude: Needs you: alerts, 3 working, Finished: Board for all jobs", text)
+    r.check("it shows who needs you, who works and who finished", lambda: text() == "Claude: Needs you: alerts, 3 working, Finished: Board for all jobs, Your turn: 1", text)
     r.record(desk.js("bar.container.get_parent() === Main.panel._centerBox && bar.container.get_previous_sibling() === Main.panel.statusArea.dateMenu.container"), "right next to the clock")
     crowd = "bar._bar.get_children().map(group => group.get_first_child().get_n_children())"
-    r.same("one character for each Claude", desk.js(crowd), [1, 3, 1])
+    r.same("one character for each Claude", desk.js(crowd), [1, 3, 1, 0])
+    r.record(desk.js("bar._stage._leaving") > 0 and not desk.js("bar._stage.still"), "it is told when you leave, and you are there now")
     r.same("nobody celebrates what finished before", desk.js("bar._stage._finished.size"), 0)
     desk.set("alpha:export", "done", "Exported.")
     r.check("one that finishes now does", lambda: "2 finished" in text() and desk.js("bar._stage._finished.size") == 1, text)
@@ -92,7 +96,7 @@ def bar(r, desk, folder):
     r.check("and they move when you switch them on again", runs)
     for tab in ("alpha:export", "beta:claude", "beta:search", "gamma:docs", "alpha:alerts"):
         desk.set(tab, "turn", "Done.", 60)
-    r.check("nothing runs when nobody moves", lambda: not runs() and "your turn" in text(), text)
+    r.check("nothing runs when nobody moves", lambda: not runs() and "Your turn" in text(), text)
     desk.set("beta:search", "work")
     r.check("and it dances again after that", lambda: "1 working" in text() and runs(), text)
 
@@ -112,6 +116,12 @@ def list_(r, desk, folder):
     desk.js("bar.menu.open() ?? 0")
     r.same("the open list has everybody, most urgent first", names(), ["Needs you: Alerts for slow requests", "Finished: Board for all jobs", "Your turn: Login page",
            "Working: Export to CSV", "Working: Faster search", "Working: Write the guide", "Idle: Tidy the notes"])
+    # Whether the last line of each card ends above the bottom of its card.
+    inside = "bar._cards.get_children().filter(card => card.style_class.includes('card')).map(card => { const foot = card.get_last_child().get_last_child(); " \
+             "return foot.get_transformed_position()[1] + foot.height <= card.get_transformed_position()[1] + card.height; })"
+    desk.set("beta:search", "done", "A long answer that needs a few lines in the list. " * 5)
+    r.check("the last line of every card is inside its card", lambda: any("Finished: Faster search" in name for name in names()) and all(desk.js(inside)), lambda: str(desk.js(inside)))
+    desk.set("beta:search", "work")
     desk.set("alpha:alerts", "work")
     r.check("it follows changes while it is open", lambda: "Working: Alerts for slow requests" in names(), lambda: str(names()))
 
@@ -128,12 +138,14 @@ def list_(r, desk, folder):
     r.check("a click goes to that Claude", lambda: at() == "beta:login", at)
     r.check("and brings Ghostty to the front", lambda: front() == "com.mitchellh.ghostty", front)
     r.record(desk.js("bar.menu.isOpen") is False, "and closes the list")
+    desk.js("bar._open('%999') ?? 0")
+    r.check("a Claude that is gone is said in a notification", lambda: "That Claude could not be opened" in desk.js("Main.messageTray.getSources().flatMap(source => source.notifications).map(it => it.title)"))
     desk.js("bar.menu.open() ?? 0")
     r.check("where you are says here", lambda: desk.js("bar._claudes.filter(c => c.here).map(c => c.window)") == ["login"])
 
     desk.claudes([("work", "delta", f"tab{i}", f"Task number {i}", 60, "") for i in range(20)])
     r.check("a long list stays on the screen", lambda: len(names()) == 27 and desk.js("bar.menu.actor.height") < 1080 - 32, lambda: str(desk.js("bar.menu.actor.height")))
-    r.same("and the bar shows five of them at most", desk.js("bar._bar.get_children().map(group => group.get_first_child().get_n_children())"), [5, 1])
+    r.same("and the bar shows five of them at most", desk.js("bar._bar.get_children().map(group => group.get_first_child().get_n_children())"), [5, 1, 0])
 
     before = desk.watching()
     os.utime(desk.home / ".local/bin/claude-sidebar")
@@ -142,9 +154,9 @@ def list_(r, desk, folder):
     r.check("without tmux it says so", lambda: desk.js("bar.accessible_name") == "Claude: No Claude open")
     r.same("all that without errors", desk.errors(), [])
     (desk.home / ".local/bin/claude-sidebar").write_text("#!/bin/sh\necho 'claude-sidebar: how to use it'\n")
-    r.check("with a claude-sidebar that is too old it says that", lambda: "too old" in desk.js("bar.accessible_name"))
+    r.check("with a claude-sidebar that is too old it says that", lambda: "too old" in desk.js("bar.accessible_name"), wait=35)
     (desk.home / ".local/bin/claude-sidebar").unlink()
-    r.check("and without claude-sidebar too", lambda: "not installed" in desk.js("bar.accessible_name"))
+    r.check("and without claude-sidebar too", lambda: "not installed" in desk.js("bar.accessible_name"), wait=35)
 
 
 GROUPS = {"words": words, "install": install, "bar": bar, "list": list_}
