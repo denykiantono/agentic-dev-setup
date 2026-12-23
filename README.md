@@ -19,6 +19,15 @@ Claude follows [CLAUDE.md](CLAUDE.md). To do it yourself:
 
 The installer only adds its own lines to your settings files, and copies each file to `~/.local/share/agentic-dev-setup/backups` before changing it.
 
+## A day with it
+
+1. Open Ghostty. The list of your Claudes is on the left and your tabs are as you left them. After a restart of the computer, each conversation comes back in its own tab.
+2. Press your tmux prefix and then Space. A short menu shows what you can do, and each line names the key that does it directly. It is the one key to remember; the prefix and ? show all keys on one page.
+3. Start a Claude from the menu. You choose how hard it thinks and you name its tab.
+4. Work on something else. Each Claude has a card in the list with its tab, its status and its last words: Needs you, Finished, Your turn, Working or Idle. In another app, a notification and GNOME's top bar tell you who needs you or finished.
+5. The prefix and u take you to who is up next. Alt and a number go to the tab with that number, and Ctrl+Shift+T opens a new tab.
+6. Close the window when you are done. Nothing stops: open Ghostty again and everything is as it was.
+
 ## What is in here
 
 | Improvement | What it solves | Since | Set up by |
@@ -28,7 +37,7 @@ The installer only adds its own lines to your settings files, and copies each fi
 | [claude-comeback](improvements/claude-comeback/README.md) | A restart ending every Claude: each conversation is resumed in its own tab when tmux starts again, and the sidebar shows the status it had | 2026-12-23 | `./install` |
 | [claude-menu](improvements/claude-menu/README.md) | Keys nobody remembers: one key opens a short menu of what you can do with your Claudes, and each line names the key that does it directly. A new Claude with the thinking level you choose, in a named tab | 2026-12-23 | `./install` |
 | [terminal-fixes](improvements/terminal-fixes/README.md) | Small things that grate all day: Esc reaching Claude half a second late, new tabs opening in the home folder, conversations deleted after 30 days | 2026-12-23 | `./install` |
-| [look](improvements/look/README.md) | Parts that do not match and a status line that says little: one palette for Ghostty, tmux, the sidebar and Claude Code, a status line with model, context, limits and branch, and own spinner words | 2026-12-22 | `./install` |
+| [look](improvements/look/README.md) | Parts that do not match and a status line that says little: one palette for Ghostty, tmux, the sidebar and Claude Code, a status line that says how full the context is and what is not committed yet, your usage limits once in the bar at the bottom, and own spinner words | 2026-12-22 | `./install` |
 | [brief](improvements/brief/README.md) | Vague requests: `/brief` asks what is missing and shows a short brief to approve before any work starts | 2026-12-22 | `./install` |
 | [understand-code](improvements/understand-code/README.md) | Not understanding a pull request or a part of the code: `/understand-code` makes a page that explains it with the real code | 2026-12-23 | `./install` |
 | [metrics-review](improvements/metrics-review/README.md) | Metrics nobody looks at, and failures nobody sees: `/metrics-review` adds the few metrics and alerts worth having for a pull request | 2026-12-23 | `./install` |
