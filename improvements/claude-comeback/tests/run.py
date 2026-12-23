@@ -1,0 +1,470 @@
+#!/usr/bin/env python3
+"""Checks for Claude comeback: the hook, the restart, the installer. They need Python 3.9 and tmux.
+
+Nothing of yours is touched: everything happens in temporary home folders, on tmux servers of their own,
+and with a stand-in for Claude Code. One group uses tmux-resurrect when it is installed: a copy of it,
+saving into the temporary home.
+"""
+import importlib.machinery, importlib.util, json, os, shlex, shutil, subprocess, sys, tempfile, time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+COMEBACK = HERE.parent
+ALL = COMEBACK.parent
+TMUX = shutil.which("tmux") or shutil.which("tmux", path="/opt/homebrew/bin:/usr/local/bin:/opt/local/bin")
+PLUGIN = next((p for p in (Path.home() / ".tmux/plugins/tmux-resurrect", Path.home() / ".config/tmux/plugins/tmux-resurrect") if (p / "scripts/save.sh").exists()), None)
+RESULTS = []
+CUT_OFF = "Cut off by the restart. Say: continue"
+
+STUB = r'''#!/usr/bin/python3 -IS
+"""Stands in for Claude Code: it fires the hooks that the real one fires, when the checks tell it to."""
+import json, os, re, signal, subprocess, sys, time, uuid
+home, pane, args, me = os.environ["HOME"], os.environ.get("TMUX_PANE", ""), sys.argv[1:], os.getpid()
+sid = args[args.index("--resume") + 1] if "--resume" in args else str(uuid.uuid4())
+folder = os.getcwd()
+project = os.path.join(home, ".claude/projects", re.sub(r"[^A-Za-z0-9]", "-", folder))
+path = lambda: os.path.join(project, sid + ".jsonl")
+if "--resume" in args and not os.path.exists(path()):
+    sys.exit("No conversation found with session ID: " + sid)
+with open(os.path.join(home, "starts.log"), "a") as f:
+    f.write(json.dumps({"pane": pane, "args": args, "cwd": folder, "id": sid, "pid": me}) + "\n")
+
+
+def fire(event, **more):
+    ev = dict({"hook_event_name": event, "session_id": sid, "transcript_path": path(), "cwd": folder}, **more)
+    if event == "UserPromptSubmit":
+        os.makedirs(project, exist_ok=True)
+        open(path(), "a").write("{}\n")
+    env = dict(os.environ)
+    if os.path.exists(home + "/stopping"):
+        env["CLAUDE_COMEBACK_STOPPING"] = open(home + "/stopping").read().strip()
+    subprocess.run([home + "/.local/bin/claude-comeback", "hook"], input=json.dumps(ev), text=True, env=env)
+
+
+def bye(*_):
+    fire("SessionEnd", reason="other")
+    os._exit(0)
+
+
+signal.signal(signal.SIGHUP, bye)
+signal.signal(signal.SIGTERM, bye)
+os.makedirs(home + "/.claude/sessions", exist_ok=True)
+json.dump({"pid": me, "sessionId": sid, "cwd": folder, "kind": "interactive", "tmux": "x:@0." + pane, "status": "idle"}, open(f"{home}/.claude/sessions/{me}.json", "w"))
+if "--unseen" not in args:          # --unseen: as if it was opened before the hooks were installed
+    fire("SessionStart", source="resume" if "--resume" in args else "startup")
+    # what the sidebar's own hook writes at this moment
+    subprocess.run(["tmux", "set", "-p", "-t", pane, "@claude_state", "idle", ";", "set", "-p", "-t", pane, "@claude_pid", str(me), ";",
+                    "set", "-p", "-t", pane, "@claude_since", str(int(time.time()))])
+print("stub claude ready", flush=True)
+order = os.path.join(home, "ctl", pane.lstrip("%"))
+while True:
+    if os.path.exists(order):
+        todo = json.load(open(order))
+        if todo.get("new_id"):
+            fire("SessionEnd", reason="clear")
+            sid = str(uuid.uuid4())
+            fire("SessionStart", source="clear")
+        elif todo.get("exit"):
+            fire("SessionEnd", reason=todo["exit"])
+            os.remove(order)
+            sys.exit(0)
+        else:
+            fire(todo.pop("event"), **todo)
+        os.remove(order)
+    time.sleep(0.03)
+'''
+
+
+def record(good, label, detail=""):
+    RESULTS.append(bool(good))
+    print(("ok    " if good else "FAIL  ") + label + ("" if good else "\n      " + str(detail)[:1500]), flush=True)
+
+
+def same(label, got, want):
+    record(got == want, label, f"got  {got!r}\n      want {want!r}")
+
+
+def until(ready, wait=10):
+    end = time.time() + wait
+    while time.time() < end:
+        found = ready()
+        if found:
+            return found
+        time.sleep(0.05)
+    return ready()
+
+
+def new_home(place):
+    place.mkdir(parents=True)
+    if (Path.home() / ".local/opt").is_dir():               # a tmux unpacked there looks for its files through $HOME
+        (place / ".local").mkdir()
+        (place / ".local/opt").symlink_to(Path.home() / ".local/opt")
+    return place
+
+
+def program():
+    """The program as a module, for the parts that need no tmux."""
+    loader = importlib.machinery.SourceFileLoader("comeback", str(COMEBACK / "claude-comeback"))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("comeback", loader))
+    sys.dont_write_bytecode = True
+    loader.exec_module(module)
+    return module
+
+
+class World:
+    """A temporary home, a tmux server of its own, and stand-in Claudes."""
+
+    def __init__(self, folder):
+        self.folder, self.home = Path(folder), new_home(Path(folder, "home"))
+        for path in ("bin", ".local/bin", "ctl"):
+            (self.home / path).mkdir(parents=True, exist_ok=True)
+        (self.home / "bin/claude").write_text(STUB)
+        (self.home / "bin/claude").chmod(0o755)
+        shutil.copy(COMEBACK / "claude-comeback", self.home / ".local/bin/claude-comeback")
+        self.sock = Path(folder, f"tmux-{os.getuid()}", "cb")
+        self.env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "XDG_STATE_HOME", "XDG_DATA_HOME") and not k.startswith("CLAUDE")}
+        self.env.update(HOME=str(self.home), TMUX_TMPDIR=str(folder), SHELL="/bin/sh", PATH=f"{self.home}/bin:{os.path.dirname(TMUX)}:{os.environ['PATH']}",
+                        CLAUDE_COMEBACK_BOOT="boot-1", CLAUDE_COMEBACK_WAIT="0", CLAUDE_COMEBACK_PATIENCE="1", CLAUDE_COMEBACK_STOPPING="0")
+
+    def tmux(self, *args):
+        r = subprocess.run([TMUX, "-L", "cb", *args], env=self.env, capture_output=True, text=True)
+        return r.stdout.rstrip("\n") if r.returncode == 0 else None
+
+    def start(self, conf=""):
+        (self.home / "tmux.conf").write_text("set -g default-shell /bin/sh\nset -g base-index 1\nset -g renumber-windows on\n" + conf)
+        self.tmux("-f", str(self.home / "tmux.conf"), "new-session", "-d", "-s", "main", "-n", "first", "-c", str(self.home), "-x", "120", "-y", "30")
+
+    def comeback(self, *args, **env):
+        pid = self.tmux("display", "-p", "#{pid}")
+        return subprocess.run([str(self.home / ".local/bin/claude-comeback"), *args], capture_output=True, text=True,
+                              env=dict(self.env, **env, **({"TMUX": f"{self.sock},{pid},0"} if pid else {})))
+
+    def tab(self, session, name, folder, *command):
+        work = self.folder / folder
+        work.mkdir(exist_ok=True)
+        named = ["-n", name] if name else []
+        if self.tmux("has-session", "-t", "=" + session) is None:
+            return self.tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", session, "-c", str(work), *named, *command)
+        return self.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={session}:", "-c", str(work), *named, *command)
+
+    def starts(self):
+        log = self.home / "starts.log"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def claude(self, pane, *args):
+        n = len(self.starts())
+        self.tmux("send-keys", "-t", pane, "-l", "claude " + " ".join(map(shlex.quote, args)))
+        self.tmux("send-keys", "-t", pane, "Enter")
+        until(lambda: len(self.starts()) > n and "stub claude ready" in (self.tmux("capture-pane", "-p", "-t", pane) or ""))
+        return self.starts()[-1]
+
+    def order(self, pane, **todo):
+        path = self.home / "ctl" / pane.lstrip("%")
+        Path(str(path) + ".new").write_text(json.dumps(todo))
+        os.replace(str(path) + ".new", path)
+        return path
+
+    def do(self, pane, **todo):
+        path = self.order(pane, **todo)
+        until(lambda: not path.exists())
+
+    def state(self):
+        try:
+            return json.loads((self.home / ".local/state/claude-comeback/cb.json").read_text())
+        except (OSError, ValueError):
+            return {"records": {}, "before": {}, "life": {}}
+
+    def resumed(self, since=0):
+        return [s for s in self.starts()[since:] if "--resume" in s["args"]]
+
+    def where(self, pane):
+        return self.tmux("display", "-p", "-t", pane, "#{session_name}|#{window_index}|#{window_name}|#{pane_current_path}") or ""
+
+    def option(self, pane, name):
+        return self.tmux("display", "-p", "-t", pane, "#{%s}" % name) or ""
+
+    def kill(self):
+        """What a crash or a shutdown does: everything dies at once."""
+        self.tmux("kill-server")
+        alive = lambda pid: not subprocess.run(["kill", "-0", str(pid)], capture_output=True).returncode
+        until(lambda: self.tmux("list-sessions") is None and not any(alive(s["pid"]) for s in self.starts()))
+        time.sleep(0.2)
+
+
+def options(folder):
+    """Which start options are passed again. Needs no tmux."""
+    c = program()
+    table = [("claude", []),
+             ("claude 'do the whole task now'", []),
+             ("claude --settings x.json --permission-mode acceptEdits -n name 'do the thing'", ["--settings", "x.json", "--permission-mode", "acceptEdits"]),
+             ("claude --add-dir a b -- task", ["--add-dir", "a", "b"]),
+             ("claude --allowedTools 'Bash(git:*)' Edit", ["--allowedTools", "Bash(git:*)", "Edit"]),
+             ("claude --model opus --effort high", []),
+             ("claude --resume 12345678-aaaa --settings=x.json --dangerously-skip-permissions -p 'print this'", ["--settings=x.json", "--dangerously-skip-permissions"]),
+             ("claude --continue --mcp-config one.json two.json --strict-mcp-config --unknown value task", ["--mcp-config", "one.json", "two.json", "--strict-mcp-config"])]
+    for line, want in table:
+        same(f"kept from: {line}", c.kept_options(shlex.split(line)), want)
+    Path(folder, "here.json").write_text("{}")
+    same("an option whose file is gone is left out, and named",
+         c.still_there(["--settings", "gone.json", "--mcp-config", "here.json", "lost.json", "--permission-mode", "plan", "--settings={\"a\": 1}"], folder),
+         (["--mcp-config", "here.json", "--permission-mode", "plan", "--settings={\"a\": 1}"], ["gone.json", "lost.json"]))
+    rec = {"ended": 100, "id": "12345678-aaaa"}
+    same("ended long before everything ended: stays closed. In the last moments: comes back",
+         [c.worth(rec, 1000), c.worth(rec, 150), c.worth(dict(rec, closed=True), 150), c.worth(dict(rec, ended_by_user=True), 150), c.worth({"id": "x; rm"}, 0)],
+         [False, True, False, False, False])
+
+
+def basics(folder):
+    """The hook, and a restart without tmux-resurrect."""
+    w = World(folder)
+    w.start()
+    a, b, c, d = w.tab("work", "api", "webshop"), w.tab("work", "", "docs"), w.tab("work", "left", "webshop"), w.tab("work", "closed", "docs")
+    (w.folder / "webshop/mine.json").write_text("{}")
+    A, B, C, D = w.claude(a, "--settings", "mine.json", "-n", "login", "do the whole task"), w.claude(b), w.claude(c), w.claude(d)
+    w.do(a, event="UserPromptSubmit", prompt="Fix the login page")
+    w.do(a, event="Stop", last_assistant_message="**Done.** The login page works again.")
+    for pane, prompt in ((b, "Write the guide"), (c, "x"), (d, "y")):
+        w.do(pane, event="UserPromptSubmit", prompt=prompt)
+    s = w.state()["records"]
+    same("it notes the conversation, its tab and the name you gave the tab", [(s[p]["id"], s[p]["session"], s[p]["window_name"]) for p in (a, b)],
+         [(A["id"], "work", "api"), (B["id"], "work", "")])
+    same("it keeps the start options worth keeping, never the task", s[a]["options"], ["--settings", "mine.json"])
+    same("it knows who finished and who is in the middle of an answer", [(s[p]["turn_open"], s[p]["said"]) for p in (a, b)],
+         [(False, "Done. The login page works again."), (True, "")])
+    w.do(b, new_id=True)
+    w.do(b, event="UserPromptSubmit", prompt="Write the guide again")
+    new = w.state()["records"][b]["id"]
+    record(new != B["id"] and len(new) == 36, "after /clear it follows the new conversation in the same tab", new)
+    w.do(c, exit="prompt_input_exit")
+    record(until(lambda: w.state()["records"][c].get("ended_by_user")), "a conversation you left yourself is marked as left")
+    w.tmux("kill-pane", "-t", d)
+    record(until(lambda: w.state()["records"][d].get("closed")), "a tab you closed is marked as closed", w.state()["records"][d])
+    listed = w.comeback("list").stdout
+    record("Open now" in listed and "work, tab 1 (api)" in listed and "Fix the login page" in listed and "left" not in listed, "the list shows what is open now", listed)
+    w.kill()
+    s = w.state()["records"]
+    same("when everything dies at once, nobody is marked as closed", [bool(s[p].get("ended")) for p in (a, b)], [False, False])
+
+    w.start()
+    same("after the restart it counts the two that were open", w.comeback("count").stdout.strip(), "2")
+    listed = w.comeback("list").stdout
+    record("Open before the restart, not back yet" in listed and "work, tab 1 (api)" in listed and "Write the guide again" in listed, "and lists them", listed)
+    n = len(w.starts())
+    said = w.comeback("back", "--dry-run").stdout
+    record(said.count("would reopen in a new tab") == 2 and len(w.starts()) == n, "--dry-run says what it would do and types nothing", said)
+    w.comeback("back", "--auto", "--at-start", CLAUDE_COMEBACK_YOUNG="-1")
+    same("when tmux did not just start, nothing happens by itself", len(w.starts()), n)
+    w.comeback("back", "--auto", "--at-start")
+    back = until(lambda: len(w.resumed(n)) == 2 and w.resumed(n))
+    same("when tmux starts, both conversations are resumed, each once", sorted(s["id"] for s in back), sorted([A["id"], new]))
+    mine = next(s for s in back if s["id"] == A["id"])
+    same("with the options it had, and never the task", mine["args"], ["--resume", A["id"], "--settings", "mine.json"])
+    record(w.where(mine["pane"]).startswith("work|") and "|api|" in w.where(mine["pane"]) and w.where(mine["pane"]).endswith("/webshop"),
+           "in a session and a tab with the old names, in the old folder", w.where(mine["pane"]))
+    other = next(s for s in back if s["id"] == new)
+    record(until(lambda: w.option(mine["pane"], "@claude_state") == "done") and w.option(mine["pane"], "@claude_said") == "Done. The login page works again."
+           and w.option(mine["pane"], "@claude_task") == "Fix the login page", "the sidebar shows the finished one as Finished again, with what Claude said",
+           [w.option(mine["pane"], o) for o in ("@claude_state", "@claude_said", "@claude_task")])
+    record(until(lambda: w.option(other["pane"], "@claude_state") == "needs") and w.option(other["pane"], "@claude_why") == CUT_OFF,
+           "and the one that was cut off under Needs you, saying so", [w.option(other["pane"], o) for o in ("@claude_state", "@claude_why")])
+    same("the mark it used for that is gone again", [w.option(s["pane"], "@comeback_id") for s in back], ["", ""])
+    same("it tells you in one line", until(lambda: w.tmux("show", "-sv", "@comeback_note")), "Welcome back. 2 conversations are open again.")
+    w.comeback("back", "--auto", "--at-start")
+    w.comeback("back", "--auto", "--after-restore")
+    time.sleep(0.5)
+    same("asking again in the same start of tmux types nothing more", len(w.starts()), n + 2)
+    same("and nothing is left to bring back", (w.comeback("back").stdout.strip(), w.comeback("count").stdout.strip(), w.state()["before"]), ("Nothing to bring back.", "0", {}))
+    w.kill()
+
+
+def crowd(folder):
+    """Seven at once, a damaged file, a shutdown, and tabs that are busy."""
+    w = World(folder)
+    w.start()
+    panes = [w.tab("seven", f"tab{i}", "shop") for i in range(7)]
+    ids = [w.claude(p)["id"] for p in panes]
+    paths = [w.order(p, event="UserPromptSubmit", prompt=f"job {i}") for i, p in enumerate(panes)]
+    until(lambda: not any(p.exists() for p in paths))
+    same("seven hooks at the same moment leave seven records", sorted(r["id"] for r in w.state()["records"].values()), sorted(ids))
+    state = w.home / ".local/state/claude-comeback/cb.json"
+    record(oct(state.stat().st_mode)[-3:] == "600" and oct(state.parent.stat().st_mode)[-3:] == "700", "only you can read what it remembers")
+    state.write_text('{"records": {"%1": {"id": ')
+    w.do(panes[0], event="Stop", last_assistant_message="ok")
+    record(len(w.state()["records"]) == 1 and Path(str(state) + ".broken").exists(), "a damaged file does not stop the hook; a copy is kept", w.state())
+    paths = [w.order(p, event="Stop", last_assistant_message="ok") for p in panes[1:]]
+    until(lambda: not any(p.exists() for p in paths))
+    same("and everybody is remembered again after their next event", len(w.state()["records"]), 7)
+    w.comeback("saved")
+    same("when tmux-resurrect saves, each one's place is noted", sorted(r["at_save"]["window"] for r in w.state()["records"].values()), [1, 2, 3, 4, 5, 6, 7])
+    (w.home / "stopping").write_text("x")               # we cannot tell whether the computer is shutting down
+    for pane in panes[:3]:
+        w.tmux("kill-pane", "-t", pane)
+    w.kill()
+    w.start()
+    same("three that vanished in the last moment before everything died still count as open", w.comeback("count").stdout.strip(), "7")
+    busy, typing = w.tab("seven", "tab0", "shop", "sleep 100"), w.tab("seven", "tab1", "shop")     # both sit where a conversation was
+    w.tmux("send-keys", "-t", typing, "sleep 100", "Enter")
+    until(lambda: w.tmux("display", "-p", "-t", typing, "#{pane_current_command}") == "sleep")
+    spare = w.tab("other", "tab1", "shop")
+    n = len(w.starts())
+    w.tmux("set", "-g", "@claude-comeback", "off")
+    w.comeback("back", "--auto", "--at-start")
+    same("switched off, nothing happens by itself", (len(w.starts()), w.state()["life"].get("auto")), (n, None))
+    w.tmux("set", "-g", "@claude-comeback", "ask")
+    w.comeback("back", "--auto", "--at-start")
+    record(len(w.starts()) == n and "7 conversations from before the restart can come back" in (w.tmux("show", "-sv", "@comeback_note") or ""),
+           "set to ask, it only tells you", w.tmux("show", "-sv", "@comeback_note"))
+    said = w.comeback("back").stdout
+    back = until(lambda: len(w.resumed(n)) == 7 and w.resumed(n)) or w.resumed(n)
+    same("by hand, all seven are resumed, each once", sorted(s["id"] for s in back), sorted(ids))
+    record(not any("claude" in (w.tmux("capture-pane", "-p", "-t", pane) or "") for pane in (busy, typing, spare)), "nothing is typed into a tab that runs a program, or into a tab of another session", said)
+    record("Welcome back. 7 conversations are open again." in said, "and it says so", said)
+    w.kill()
+    w.start()
+    same("forget empties the list", (w.comeback("count").stdout.strip(), "Forgot 7" in w.comeback("forget").stdout, w.comeback("count").stdout.strip()), ("7", True, "0"))
+    w.kill()
+
+
+def edges(folder):
+    """Claudes opened before the install, and a conversation that went on under a new id."""
+    w = World(folder)
+    w.start()
+    a, b = w.tab("work", "old", "shop"), w.tab("work", "bg", "shop")
+    A, B = w.claude(a, "--unseen"), w.claude(b)
+    same("a Claude opened before the install is not known yet", list(w.state()["records"]), [b])
+    said = w.comeback("adopt").stdout
+    record(w.state()["records"].get(a, {}).get("id") == A["id"] and "1 conversation that was already open" in said, "adopt remembers it", said)
+    w.do(a, event="UserPromptSubmit", prompt="hello")
+    record(w.state()["records"][a]["turn_open"] and w.state()["records"][a]["task"] == "hello", "and its next message is followed as usual")
+    w.do(b, event="UserPromptSubmit", prompt="long job")
+    project = next((w.home / ".claude/projects").iterdir())
+    newer = "0f0f0f0f-1111-2222-3333-444444444444"
+    with open(project / f"{B['id']}.jsonl", "a") as f:
+        f.write(json.dumps({"type": "continued-in", "sessionId": B["id"], "continuedInSessionId": newer}) + "\n")
+    (project / f"{newer}.jsonl").write_text("{}\n")
+    w.kill()
+    w.start()
+    n = len(w.starts())
+    w.comeback("back", "--auto", "--at-start")
+    back = until(lambda: len(w.resumed(n)) == 2 and w.resumed(n))
+    same("a conversation that went on under a new id is resumed under the new one", sorted(s["id"] for s in back), sorted([A["id"], newer]))
+    moved = next(s for s in back if s["id"] == newer)
+    record(until(lambda: w.option(moved["pane"], "@claude_state") == "needs") and until(lambda: not w.state()["before"]),
+           "and it is still recognised when it starts", (w.option(moved["pane"], "@claude_state"), w.state()["before"]))
+    w.kill()
+    shutil.rmtree(w.folder / "shop")
+    w.start()
+    said = w.comeback("back").stdout
+    record(said.count("its folder is gone") == 2 and "2 could not be reopened" in said, "a conversation whose folder is gone is reported, not reopened", said)
+    w.kill()
+
+
+def resurrect(folder):
+    """A restart with the real tmux-resurrect: its own save and restore scripts, in the temporary home."""
+    if not PLUGIN:
+        print("skip  tmux-resurrect is not installed here, so the checks with it are left out", flush=True)
+        return
+    w = World(folder)
+    shutil.copytree(PLUGIN, w.home / "plugin", ignore=shutil.ignore_patterns(".git"))
+    conf = (f"set -g @resurrect-dir '{w.home}/resurrect'\nrun-shell '{w.home}/plugin/resurrect.tmux'\n" + (COMEBACK / "tmux.conf").read_text())
+    w.start(conf)
+    same("(tmux-resurrect saves into the temporary home)", until(lambda: w.tmux("show", "-gv", "@resurrect-dir")), f"{w.home}/resurrect")
+    w.tab("alpha", "notes", "shop")
+    api, web = w.tab("alpha", "api", "shop"), w.tab("alpha", "web", "shop")          # two Claudes in the same folder
+    docs = w.tab("beta", "docs", "guide")
+    w.tab("beta", "plain", "guide")
+    solo, extra = w.tab("gamma", "solo", "lab"), w.tab("gamma", "", "lab")
+    claudes = {name: w.claude(pane) for name, pane in (("api", api), ("web", web), ("docs", docs), ("solo", solo), ("extra", extra))}
+    for name, pane in (("api", api), ("web", web), ("docs", docs), ("solo", solo), ("extra", extra)):
+        w.do(pane, event="UserPromptSubmit", prompt=f"work on {name}")
+    w.do(api, event="Stop", last_assistant_message="All tests pass.")
+    w.do(solo, event="Stop", last_assistant_message="Nothing to do.")
+    w.tmux("run-shell", f"{w.home}/plugin/scripts/save.sh")
+    record(until(lambda: (w.home / "resurrect/last").exists() and all(r.get("at_save") for r in w.state()["records"].values())),
+           "tmux-resurrect saves, and tells us", list(w.state()["records"].values())[:1])
+    want = {name: w.where(pane).rsplit("|", 1)[0] for name, pane in (("api", api), ("web", web), ("docs", docs), ("solo", solo), ("extra", extra))}
+    w.tmux("kill-window", "-t", "=alpha:1")             # after the save a tab is closed, so the others are renumbered
+    w.do(web, event="Stop", last_assistant_message="Web is done.")
+    record(w.state()["records"][web]["window"] == 2 and w.state()["records"][web]["at_save"]["window"] == 3, "(the tabs were renumbered after the save)", w.state()["records"][web])
+    w.kill()
+
+    w.start(conf)
+    n = len(w.starts())
+    until(lambda: w.tmux("show", "-gv", "@resurrect-restore-script-path"))
+    time.sleep(0.5)
+    same("with tmux-resurrect and no automatic restore, it waits for your restore", len(w.starts()), n)
+    w.tmux("run-shell", f"{w.home}/plugin/scripts/restore.sh")
+    back = until(lambda: len(w.resumed(n)) == 5 and w.resumed(n), wait=30)
+    same("after the restore, all five conversations are resumed, each once", sorted(s["id"] for s in back or []), sorted(c["id"] for c in claudes.values()))
+    got = {name: next((w.where(s["pane"]).rsplit("|", 1)[0] for s in back or [] if s["id"] == c["id"]), None) for name, c in claudes.items()}
+    same("each in the tab it was in when tmux-resurrect saved, also the two in the same folder", got, want)
+    pane = lambda name: next(s["pane"] for s in back if s["id"] == claudes[name]["id"])
+    record(until(lambda: [w.option(pane(x), "@claude_state") for x in ("api", "web", "docs", "solo", "extra")] == ["done", "done", "needs", "done", "needs"])
+           and w.option(pane("web"), "@claude_said") == "Web is done.", "and the sidebar shows each one's status again",
+           [w.option(pane(x), "@claude_state") for x in ("api", "web", "docs", "solo", "extra")])
+    w.kill()
+
+
+def installer(folder):
+    def home(name, files):
+        place = new_home(Path(folder, name))
+        for path, text in files.items():
+            (place / path).parent.mkdir(parents=True, exist_ok=True)
+            (place / path).write_text(text)
+        env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": ""}
+        return place, lambda which, *args: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env=env, capture_output=True, text=True)
+
+    def contents(place):
+        return {str(f.relative_to(place)): f.read_text(errors="replace") for f in place.rglob("*") if f.is_file() and "backups" not in f.parts and "Caches" not in f.parts}
+
+    mine = {".tmux.conf": "set -g mouse on\n\n# Plugins\nset -g @plugin 'tmux-plugins/tpm'\nrun '~/.tmux/plugins/tpm/tpm'\n",
+            ".claude/settings.json": json.dumps({"model": "opus", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "say done"}]}]}}, indent=2) + "\n"}
+    place, run = home("usual", mine)
+    said = run("claude-comeback", "--dry-run").stdout
+    record(contents(place) == mine and "back --auto --at-start" in said and "tmux-resurrect was not found" in said, "--dry-run changes nothing, and shows what would change", said)
+    done = run("claude-comeback")
+    record(done.returncode == 0 and "claude-comeback adopt" in done.stdout, "it installs, and says what to do next", done.stdout + done.stderr)
+    first = contents(place)
+    same("then it says it is up to date", run("claude-comeback", "check").returncode, 0)
+    run("claude-comeback")
+    same("installing again moves nothing around", contents(place), first)
+    same("the program is in place", first[".local/bin/claude-comeback"], (COMEBACK / "claude-comeback").read_text())
+    now = json.loads(first[".claude/settings.json"])["hooks"]
+    record(sorted(now) == ["Interrupt", "SessionEnd", "SessionStart", "Stop", "StopFailure", "UserPromptSubmit"] and now["Stop"][0] == {"hooks": [{"type": "command", "command": "say done"}]}
+           and now["Stop"][1]["hooks"][0]["args"] == ["hook"], "its six hooks are added, and your own hook keeps its place", now)
+    record(first[".tmux.conf"].index("<<< claude-comeback") < first[".tmux.conf"].index("run '~/.tmux"), "the tmux plugin line stays last")
+    for which in ("claude-sidebar", "look"):
+        run(which)
+    same("next to the sidebar and the look, all three say they are up to date", [run(which, "check").returncode for which in ("claude-sidebar", "look", "claude-comeback")], [0, 0, 0])
+    both = json.loads(contents(place)[".claude/settings.json"])["hooks"]["Stop"]
+    same("the sidebar's hook and ours stand side by side", [h["hooks"][0]["command"].rsplit("/", 1)[-1] for h in both], ["say done", "claude-comeback", "claude-sidebar"])
+    for which in ("claude-comeback", "claude-sidebar", "claude-comeback"):
+        run(which)
+    same("and installing them again in any order moves no hook", json.loads(contents(place)[".claude/settings.json"])["hooks"]["Stop"], both)
+    for which in ("look", "claude-sidebar", "claude-comeback"):
+        run(which, "uninstall")
+    same("after uninstalling, your files are exactly as before", contents(place), mine)
+    place, run = home("own-hook", dict(mine, **{".tmux.conf": "set -g @resurrect-hook-post-save-all 'echo saved'\n" + mine[".tmux.conf"]}))
+    said = run("claude-comeback", "--dry-run").stdout
+    record("tmux keeps only one such line" in said, "a restore or save hook of your own is pointed out", said)
+    place, run = home("empty", {})
+    run("claude-comeback")
+    run("claude-comeback", "uninstall")
+    same("in an empty home it leaves nothing behind", contents(place), {})
+
+
+if __name__ == "__main__":
+    chosen = sys.argv[1:]
+    for test in (options, basics, crowd, edges, resurrect, installer):
+        if chosen and test.__name__ not in chosen:
+            continue
+        with tempfile.TemporaryDirectory(prefix="comeback-", dir="/tmp") as folder:
+            print(f"--- {test.__name__}", flush=True)
+            try:
+                test(os.path.realpath(folder))
+            except Exception as error:          # one group that breaks must not hide the others
+                record(False, f"{test.__name__} ran to its end", repr(error))
+            finally:
+                subprocess.run([TMUX, "-L", "cb", "kill-server"], env={**os.environ, "TMUX_TMPDIR": os.path.realpath(folder)}, capture_output=True)
+    print(f"\n{sum(RESULTS)} passed, {len(RESULTS) - sum(RESULTS)} failed")
+    sys.exit(0 if all(RESULTS) else 1)

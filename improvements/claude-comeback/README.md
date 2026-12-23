@@ -1,0 +1,69 @@
+# Claude comeback
+
+**The problem:** a restart of the computer ends every Claude. tmux-resurrect rebuilds your tabs, but each one is an empty shell. Which conversation was in which tab? You find out with `claude --resume` and guessing, once per tab. With several Claudes in one folder, `claude --continue` cannot tell them apart.
+
+**What it does:** it remembers which conversation is in which tab. When tmux starts again, every conversation is resumed in its own tab, and the sidebar shows each one's status as it was.
+
+## What you see
+
+After a restart you open Ghostty. tmux-resurrect rebuilds the tabs, and a moment later each Claude is back in its tab. A line at the bottom says "Welcome back. 7 conversations are open again."
+
+| Before the restart | After it |
+| --- | --- |
+| Claude had finished | **Finished** again, with what Claude said. **Your turn** if you had already read it. |
+| Claude was in the middle of an answer, or waited for a permission | **Needs you**: "Cut off by the restart. Say: continue" |
+| You had left the conversation yourself (`/exit`, Ctrl-D) | Stays closed |
+| You had closed its tab | Stays closed |
+
+Nothing is typed inside a conversation. A Claude that was cut off waits for you: continuing by itself would spend tokens and act without you.
+
+## How to use it
+
+```sh
+./install claude-comeback
+tmux source-file ~/.tmux.conf
+claude-comeback adopt
+```
+
+The last line remembers the Claudes that are open right now. Without it, each one is remembered from its next message on. After that there is nothing to do.
+
+| Command | What it does |
+| --- | --- |
+| `claude-comeback` | Lists what is remembered: open now, and open before the restart |
+| `claude-comeback back` | Reopens the ones from before the restart, when that did not happen by itself |
+| `claude-comeback forget` | Forgets the ones from before the restart |
+
+To be told instead of having it done: put `set -g @claude-comeback ask` in `~/.tmux.conf`. To switch the automatic part off: `off`.
+
+## Why it is the way it is
+
+- **Only one command is ever typed:** `claude --resume` with the conversation's id. Never the command you started Claude with: some of those hold a whole task, which would start that work a second time. Of your start options only these are passed again: `--settings`, `--permission-mode`, `--add-dir`, the tool lists, `--mcp-config`, the system prompt options, `--plugin-dir`, `--agents`. The model and effort are left out on purpose: resuming restores what the conversation last used.
+- **Only into a tab that shows a shell:** if something else runs where a conversation was, it gets a new tab instead.
+- **Each conversation goes to the tab it was in:** when tmux-resurrect saves, the place of every conversation is noted, because that is exactly what a restore rebuilds. Tabs that were closed or renumbered since then do not confuse it.
+- **A shutdown is told apart from closing a tab:** when everything dies at once, nobody is marked as closed. A Claude that vanished in the last 90 seconds before everything ended counts as a victim of the shutdown.
+- **It keeps its own notes** from six Claude Code hooks, in `~/.local/state/claude-comeback`, readable only by you. It does not read Claude Code's own files, except to follow a conversation that went on under a new id after it was sent to the background.
+- **Once per start of tmux,** and only when tmux has just started. After a break of more than seven days nothing starts by itself; `claude-comeback back` still works.
+- **Without tmux-resurrect** it also works: each conversation then comes back in a new tab with the old name, in a session with the old name.
+
+What it cannot bring back: a Claude that never got a message (there is nothing to resume), and settings given as words before `claude` on the command line, such as `NAME=value claude`.
+
+## Requirements
+
+tmux 3.4 or newer, Claude Code 2.1.353 or newer, Python 3.9. tmux-resurrect and tmux-continuum are optional. The sidebar is optional too; without it only the status is missing.
+
+## Checking it
+
+```sh
+python3 improvements/claude-comeback/tests/run.py
+```
+
+It takes about a minute and touches nothing of yours: temporary home folders, tmux servers of its own, and a stand-in for Claude Code. One group runs the real save and restore scripts of tmux-resurrect, from a copy that saves into the temporary home.
+
+| Tested on | Result |
+| --- | --- |
+| Ubuntu 24.04, tmux 3.4, tmux-resurrect, the checks above | 69 pass |
+| Real Claude Code 2.1.357: the events and what they carry, `claude --resume` typed into a tab that just opened | Measured by hand, see below |
+| A real restart of the computer | Not yet tried |
+| macOS | Not yet tried |
+
+Measured with a real Claude Code before building: resuming keeps the conversation's id and model; `/exit` ends with the reason `prompt_input_exit`, a closed tab and a killed tmux with `other`; a Claude that never got a message leaves no file to resume; a hook registered with `args` runs as a child of Claude itself.
