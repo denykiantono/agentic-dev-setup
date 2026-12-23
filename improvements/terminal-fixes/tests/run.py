@@ -62,8 +62,9 @@ def tmux_lines(folder):
         again = tmux("source-file", str(FIXES / "tmux.conf"))
         record(again.returncode == 0 and not again.stderr.strip(), "loading the lines a second time is fine", again.stderr)
         help_text = tmux("list-keys", "-N", "-T", "prefix").stdout
-        record(all(words in help_text for words in ("New tab, in this folder", "Split left and right, in this folder", "Split top and bottom, in this folder")),
-               "tmux's own help lists the three keys in plain words", help_text)
+        record(all(words in help_text for words in ("New tab, in this folder", "Split left and right, in this folder", "Split top and bottom, in this folder",
+                                                    "Close this split (it asks first)", "Close this tab (it asks first)", "Name this tab")),
+               "tmux's own help lists the six keys in plain words", help_text)
 
         first = tmux("display", "-p", "-t", "main:", "#{pane_id}").stdout.strip()
         tmux("send-keys", "-t", first, "cd src", "Enter")
@@ -78,6 +79,75 @@ def tmux_lines(folder):
             drag = tmux("list-keys", "-T", table, "MouseDragEnd1Pane").stdout
             record("copy-pipe-and-cancel" in drag and "Copied" in drag, f"selecting with the mouse still copies, and says so ({table})", drag)
     finally:
+        tmux("kill-server")
+
+
+def questions(folder):
+    """The keys that close and name, pressed in a terminal that a second tmux plays, so that the questions can be read."""
+    env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}
+    env.update(HOME=str(new_home(Path(folder, "home"))), TMUX_TMPDIR=folder, SHELL="/bin/sh")
+
+    def run(server, *args):
+        return subprocess.run([TMUX, "-L", server, *args], env=env, capture_output=True, text=True).stdout.rstrip("\n")
+
+    tmux, terminal = (lambda *args: run("fixes", *args)), (lambda *args: run("fixes-out", *args))
+    screen = lambda: terminal("capture-pane", "-p")
+    sees = lambda words: until(lambda: words in screen())
+    tabs = lambda: tmux("list-windows", "-t", "main", "-F", "#{window_name}").splitlines()
+    panes = lambda: tmux("list-panes", "-a", "-F", "#{pane_id}").split()
+
+    def press(*keys):
+        for key in keys:
+            terminal("send-keys", key)
+            time.sleep(0.15)
+
+    def asks(key, words, label, warns=False):
+        press("C-b", key)
+        record(sees(words) and ("still busy" in screen()) == warns, label, screen())
+
+    def leave(words):
+        press("n")
+        until(lambda: words not in screen())
+
+    try:
+        tmux("-f", "/dev/null", "new-session", "-d", "-s", "main", "-n", "first", "-x", "100", "-y", "20", ";", "set", "-g", "status-keys", "emacs")
+        tmux("source-file", str(FIXES / "tmux.conf"))
+        terminal("-f", "/dev/null", "new-session", "-d", "-x", "100", "-y", "20", f"env -u TMUX {TMUX} -L fixes attach", ";", "set", "-g", "status", "off")
+        until(lambda: tmux("list-clients"))
+        claude = tmux("new-window", "-P", "-F", "#{pane_id}", "-n", "login")
+        shell = tmux("split-window", "-P", "-F", "#{pane_id}")
+        asks("x", "Close this split? (y/n)", "the key that closes a split asks in plain words")
+        leave("Close this split?")
+        asks("&", "Close this tab? (y/n)", "so does the key that closes a tab")
+        leave("Close this tab?")
+        for state in ("work", "needs"):
+            tmux("set", "-p", "-t", claude, "@claude_state", state)
+            tmux("select-pane", "-t", shell)
+            asks("&", "A Claude in it is still busy. Close this tab? (y/n)", f"with a busy Claude in one of its splits ({state}), closing the tab warns first", warns=True)
+            leave("Close this tab?")
+            asks("x", "Close this split? (y/n)", "closing the split next to that Claude does not")
+            leave("Close this split?")
+            tmux("select-pane", "-t", claude)
+            asks("x", "The Claude in it is still busy. Close this split? (y/n)", "closing its own split does", warns=True)
+            leave("Close this split?")
+        record(claude in panes() and shell in panes(), "n closes nothing", panes())
+        for state in ("done", "idle"):
+            tmux("set", "-p", "-t", claude, "@claude_state", state)
+            asks("&", "Close this tab? (y/n)", f"a Claude that is not busy ({state}) gives no warning")
+            leave("Close this tab?")
+        asks("x", "Close this split? (y/n)", "(closing the split)")
+        press("y")
+        record(until(lambda: claude not in panes()) and shell in panes(), "y closes that split and no other", panes())
+        asks(",", "Name for this tab: login", "naming a tab asks in plain words, with the name it has")
+        press("C-u")
+        terminal("send-keys", "-l", "it's \"mine\"; now")
+        press("Enter")
+        record(until(lambda: tabs() == ["first", "it's \"mine\"; now"]), "and keeps what you type, quotes too", tabs())
+        asks("&", "Close this tab? (y/n)", "(closing the tab)")
+        press("y")
+        record(until(lambda: tabs() == ["first"]), "y closes the tab", tabs())
+    finally:
+        terminal("kill-server")
         tmux("kill-server")
 
 
@@ -147,9 +217,10 @@ def installer(folder):
     run("terminal-fixes", "uninstall")
     same("a time you chose after installing stays when you uninstall", days(place), 100)
 
-    place, run = home("own-lines", dict(mine, **{".tmux.conf": "set -s escape-time 0\nbind c new-window\n" + mine[".tmux.conf"]}))
+    place, run = home("own-lines", dict(mine, **{".tmux.conf": "set -s escape-time 0\nbind c new-window\nbind-key & kill-window\nbind x kill-pane\n" + mine[".tmux.conf"]}))
     said = run("terminal-fixes", "--dry-run").stdout
-    record("already has 'set -s escape-time 0'" in said and "already has 'bind c new-window'" in said, "your own lines for the same things are pointed out", said)
+    record("already has 'set -s escape-time 0'" in said and "already has 'bind c new-window'" in said
+           and "already has 'bind-key & kill-window' for the key that closes" in said and "already has 'bind x kill-pane'" in said, "your own lines for the same things are pointed out", said)
 
     place, run = home("empty", {})
     run("terminal-fixes")
@@ -162,7 +233,7 @@ def installer(folder):
 
 
 if __name__ == "__main__":
-    for test in (tmux_lines, installer):
+    for test in (tmux_lines, questions, installer):
         with tempfile.TemporaryDirectory(prefix="fixes-", dir="/tmp") as folder:
             test(os.path.realpath(folder))
     print(f"\n{sum(RESULTS)} passed, {len(RESULTS) - sum(RESULTS)} failed")

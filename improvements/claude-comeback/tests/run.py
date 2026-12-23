@@ -183,6 +183,13 @@ class World:
     def option(self, pane, name):
         return self.tmux("display", "-p", "-t", pane, "#{%s}" % name) or ""
 
+    def watch(self):
+        """Somebody is there: a second tmux plays the terminal, so that messages can be read. Returns the screen as text."""
+        outer = lambda *args: subprocess.run([TMUX, "-L", "cb-out", *args], env=self.env, capture_output=True, text=True).stdout
+        outer("-f", "/dev/null", "new-session", "-d", "-x", "120", "-y", "30", f"env -u TMUX {TMUX} -L cb attach", ";", "set", "-g", "status", "off")
+        until(lambda: self.tmux("list-clients"))
+        return lambda: outer("capture-pane", "-p")
+
     def kill(self):
         """What a crash or a shutdown does: everything dies at once."""
         self.tmux("kill-server")
@@ -218,6 +225,16 @@ def options(folder):
     same("ended long before everything ended: stays closed. In the last moments: comes back",
          [c.worth(rec, 1000), c.worth(rec, 150), c.worth(dict(rec, closed=True), 150), c.worth(dict(rec, ended_by_user=True), 150), c.worth({"id": "x; rm"}, 0)],
          [False, True, False, False, False])
+
+
+    clock, heard = [0], []
+    c.time = type("Clock", (), {"time": staticmethod(lambda: 1000 + clock[0]), "sleep": staticmethod(lambda _: None)})
+    c.tmux = lambda *args: "%9\n" if args[0] in ("new-window", "new-session") else c.SEP.join(["sh", "0", "1"])
+    c.wait_for_shell = lambda pane: clock.__setitem__(0, clock[0] + 3)
+    c.announce = lambda sentence, ms: heard.append((clock[0], sentence))
+    c.bring([{"id": f"12345678-{i}", "resume_as": f"12345678-{i}", "cwd": folder} for i in range(5)], [], False)
+    same("five conversations at three seconds each: it says so before the first one, and again while you wait",
+         heard, [(at, "Bringing back 5 conversations. Give it a moment before you type.") for at in (0, 6, 12)])
 
 
 def basics(folder):
@@ -328,6 +345,53 @@ def crowd(folder):
     w.kill()
     w.start()
     same("forget empties the list", (w.comeback("count").stdout.strip(), "Forgot 7" in w.comeback("forget").stdout, w.comeback("count").stdout.strip()), ("7", True, "0"))
+    w.kill()
+
+
+def said(folder):
+    """What you read while it works, and whether the key it names is really there."""
+    w = World(folder)
+    menu = "bind b run-shell \"'$HOME/.local/bin/claude-menu' back\"\n"
+    ask = "set -g @claude-comeback ask\nset -g prefix C-a\n"
+    w.start()
+    ids = [w.claude(w.tab("work", f"tab{i}", folder))["id"] for i, folder in enumerate(("shop", "shop", "gone"))]
+    for record_ in list(w.state()["records"]):
+        w.do(record_, event="UserPromptSubmit", prompt="work")
+    w.kill()
+    shutil.rmtree(w.folder / "gone")
+    w.start()
+    before = (w.home / ".local/state/claude-comeback/cb.json").read_bytes()
+    same("count only looks: it writes nothing", (w.comeback("count").stdout.strip(), (w.home / ".local/state/claude-comeback/cb.json").read_bytes() == before), ("3", True))
+    screen, n = w.watch(), len(w.starts())
+    run = subprocess.Popen([str(w.home / ".local/bin/claude-comeback"), "back", "--auto", "--at-start"], env=dict(w.env, TMUX=f"{w.sock},{w.tmux('display', '-p', '#{pid}')},0"))
+    sentence = "Bringing back 2 conversations. Give it a moment before you type."
+    record(until(lambda: sentence in screen()) and len(w.starts()) - n < 2, "before they are back it says how many are coming, without the one whose folder is gone", (len(w.starts()) - n, screen()))
+    record(until(lambda: "Welcome back. 2 conversations are open again." in screen()) and sentence not in screen(), "then it says that they are back", screen())
+    run.wait(20)
+    w.kill()
+
+    w = World(Path(folder, "one"))
+    w.start()
+    pane = w.tab("work", "api", "shop")
+    w.claude(pane)
+    w.do(pane, event="UserPromptSubmit", prompt="work")
+    w.kill()
+    program_, asks = w.home / ".local/bin/claude-menu", "1 conversation from before the restart can come back. "
+    for conf, there, want, label in ((menu, True, "Press Ctrl-a b to bring them back", "set to ask, it names the menu's key, with your own prefix"),
+                                     (menu, False, "Run: claude-comeback back", "without the menu it names the command"),
+                                     ("", True, "Run: claude-comeback back", "and also when that key does something else")):
+        program_.write_text("#!/bin/sh\n") if there else program_.unlink(missing_ok=True)
+        w.start(ask + conf)
+        screen = w.watch()
+        w.comeback("back", "--auto", "--at-start")
+        record(until(lambda: asks + want in screen()), label, screen())
+        w.kill()
+    w.start()
+    screen, n = w.watch(), len(w.starts())
+    run = subprocess.Popen([str(w.home / ".local/bin/claude-comeback"), "back"], env=dict(w.env, TMUX=f"{w.sock},{w.tmux('display', '-p', '#{pid}')},0"), stdout=subprocess.DEVNULL)
+    record(until(lambda: "Bringing back 1 conversation. Give it a moment before you type." in screen()), "by hand it says so as well, and one is not called conversations", screen())
+    record(until(lambda: "Welcome back. 1 conversation is open again." in screen()), "and says when it is done", screen())
+    run.wait(20)
     w.kill()
 
 
@@ -541,7 +605,7 @@ def installer(folder):
 
 if __name__ == "__main__":
     chosen = sys.argv[1:]
-    for test in (options, basics, crowd, edges, guards, places, resurrect, installer):
+    for test in (options, basics, crowd, said, edges, guards, places, resurrect, installer):
         if chosen and test.__name__ not in chosen:
             continue
         with tempfile.TemporaryDirectory(prefix="comeback-", dir="/tmp") as folder:
@@ -551,6 +615,7 @@ if __name__ == "__main__":
             except Exception as error:          # one group that breaks must not hide the others
                 record(False, f"{test.__name__} ran to its end", repr(error))
             finally:
-                subprocess.run([TMUX, "-L", "cb", "kill-server"], env={**os.environ, "TMUX_TMPDIR": os.path.realpath(folder)}, capture_output=True)
+                for server, place in (("cb", ""), ("cb-out", ""), ("cb", "one"), ("cb-out", "one")):
+                    subprocess.run([TMUX, "-L", server, "kill-server"], env={**os.environ, "TMUX_TMPDIR": os.path.join(os.path.realpath(folder), place)}, capture_output=True)
     print(f"\n{sum(RESULTS)} passed, {len(RESULTS) - sum(RESULTS)} failed")
     sys.exit(0 if all(RESULTS) else 1)

@@ -12,7 +12,9 @@
 | A new tab or split starts in your home folder. | It starts in the folder you are in. The keys are the same: `Ctrl-a` then `c`, `%` or `"`. |
 | Claude Code shows "tmux focus-events off" and cannot tell whether you are looking. | It is told when you switch tabs or leave the window. Its one-line recap after a break depends on this. |
 | Selecting text with the mouse copies it without a sign. | The same, and the bar at the bottom says "Copied" for a moment. |
-| `Ctrl-a` then `?` lists tmux's keys in tmux's words. | The three keys above are listed in plain words. |
+| Closing a split or a tab asks "kill-pane 1? (y/n)", also when a Claude in it is in the middle of something. | It asks "Close this split? (y/n)", and warns first when the Claude in it is still busy. The keys are the same: `Ctrl-a` then `x` for a split, `&` for a tab. |
+| Naming a tab asks "(rename-window)". | It asks "Name for this tab:". The key is the same: `Ctrl-a` then `,`. |
+| tmux's own list of keys names these in tmux's words. | They are listed in plain words. |
 | Conversations older than 30 days are deleted. | They are kept for 365 days. A longer time of your own stays as it is. |
 
 `Ctrl-a` stands for your own tmux prefix. Plain tmux uses `Ctrl-b`.
@@ -24,7 +26,7 @@
 tmux source-file ~/.tmux.conf
 ```
 
-Esc and the tab keys work at once. For programs to notice when you leave the Ghostty window, close the window and open it again once; your tabs keep running.
+Esc and the keys for tabs and splits work at once. For programs to notice when you leave the Ghostty window, close the window and open it again once; your tabs keep running.
 
 ### Pasting a picture into Claude Code (Linux)
 
@@ -45,7 +47,8 @@ The installer says when `xclip` is missing. Without it, drag the picture file in
 - **`allow-passthrough` stays off:** many guides switch it on so that Claude's own alerts reach the terminal. Through the sidebar's frame they do not arrive anyway, and the sidebar already tells you who needs you.
 - **`set-clipboard` stays as it is:** Claude Code copies without it, and switching it on would let any text printed in a tab change your clipboard.
 - **365 days:** A year is enough to find an old conversation again without filling the disk.
-- **The keys are tmux's own:** nothing new to learn. Only what they do is corrected.
+- **The keys are tmux's own:** nothing new to learn. Only what they do and what they ask is corrected. Claude menu asks the same questions in the same words.
+- **Busy means Working or Needs you.** The sidebar notes that for each Claude; without the sidebar you get the question without the warning. After a Claude was killed from outside, the note can still be there and the warning comes once too often.
 
 ## Requirements
 
@@ -57,10 +60,10 @@ tmux 3.4 or newer. Claude Code for the last row of the table.
 python3 improvements/terminal-fixes/tests/run.py
 ```
 
-It takes about two seconds and touches nothing of yours: a tmux server of its own and temporary home folders.
+It takes about ten seconds and touches nothing of yours: tmux servers of its own (one plays the terminal, so that the questions can be read) and temporary home folders.
 
 | Tested on | Result |
 | --- | --- |
-| Ubuntu 24.04, tmux 3.4, the checks above | 29 pass |
+| Ubuntu 24.04, tmux 3.4, the checks above | 46 pass |
 | macOS | Not yet tried |
 | In a real Ghostty window: Esc feels instant, the recap after a break | Not yet tried |

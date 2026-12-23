@@ -10,28 +10,30 @@ Press your tmux prefix (`Ctrl-a` here), then `Space`:
 
 ```
 ┌─ Menu ───────────────────────────────┐
-│ Go to who needs you              (u) │
+│ Go to login  Needs you           (u) │
 │ New Claude ...                   (N) │
+│ New session ...                      │
 │ See what this Claude changed     (v) │
 │ Continue an old conversation     (h) │
 │ Bring back 3 conversations       (b) │
 ├──────────────────────────────────────┤
 │ Tabs and splits ...                  │
-│ Keys and tips                        │
+│ Keys and tips                    (?) │
 └──────────────────────────────────────┘
 ```
 
-Arrows and Enter choose, or the letter. The same letter works without the menu: `Ctrl-a` then `N` goes straight to a new Claude.
+Arrows and Enter choose, or the letter. The same letter works without the menu: `Ctrl-a` then `N` goes straight to a new Claude, and `Ctrl-a` then `?` straight to the page with the keys worth knowing.
 
 | Line | What it does |
 | --- | --- |
-| Go to who needs you | Jumps to the next Claude that waits for you. Needs the sidebar. |
+| Go to ... | Names who is up next and its status, and takes you there: first who needs you, then who finished, then whose turn is yours. When nobody waits it says so, in grey. Needs the sidebar. |
 | New Claude ... | Asks how hard it should think, then for a name. Opens a tab in the folder you are in, named the same, and starts Claude there. |
+| New session ... | Asks for a name and makes a session, which is a group of tabs, in the folder you are in. You go there, and choose a Claude for its first tab. Esc at that choice leaves you with an empty tab. A name that exists takes you to that session. |
 | See what this Claude changed | Types `/diff` for you when Claude's prompt is empty. With words of yours at the prompt it types nothing and tells you to type `/diff`. With the sidebar installed, the same holds while Claude works. |
 | Continue an old conversation | Opens Claude's own list of old conversations in a new tab. |
 | Bring back N conversations | Only there after a restart, when some are not back yet. Needs Claude comeback. The key by itself asks first. |
-| Tabs and splits ... | tmux's own actions in plain words, each with its real key. |
-| Keys and tips | One page with the keys worth knowing. Any key closes it. |
+| Tabs and splits ... | tmux's own actions in plain words, each with its real key. Closing asks first, and warns when a Claude in there is busy (it learns that from the sidebar). |
+| Keys and tips | One page with the keys worth knowing. Any key closes it. With the sidebar's browser keys (`Ctrl+Shift+T` and so on) it lists those too. |
 
 ### The choices for a new Claude
 
@@ -55,12 +57,14 @@ tmux source-file ~/.tmux.conf
 
 ## Why it is the way it is
 
-- **tmux draws the menu itself:** it opens at once, needs no extra program and already has your colours.
-- **A letter never lies:** a line shows a letter only when that key does the same after your prefix. That is why "Tabs and splits" and "Keys and tips" have none.
+- **tmux draws the menu itself:** it opens at once, needs no extra program and already has your colours. Only two things have a colour of their own: the titles, because tmux gives them the colour of the frame, which is hard to read; and the status of who is up next, in the colour it has in the sidebar.
+- **The first line never holds up the menu:** the sidebar gets 0.3 seconds to say who is up next. After that, or when the answer makes no sense, the line says "Go to who is up next", and the key works all the same.
+- **A letter never lies:** a line shows a letter only when that key does the same after your prefix. That is why "New session" and "Tabs and splits" have none.
 - **Space:** the biggest key, and the least missed. It used to switch between tmux's ready-made split layouts.
+- **`?`:** the key where tmux keeps its help. Its own list of every key is still there: `Ctrl-a` then `:`, and type `list-keys -N`.
 - **`/diff` is typed, not rebuilt:** Claude Code's own view already shows what changed, also for files that its helpers wrote. It only lists files inside Git projects.
 - **Your draft is safe:** grey text at the prompt is Claude's own suggestion; anything else counts as yours, and then nothing is typed.
-- **The name you give goes to the tab and to the conversation,** so the sidebar, the tab bar and Claude's list of old conversations all say the same.
+- **The name you give goes to the tab and to the conversation,** so the sidebar, the tab bar and Claude's list of old conversations all say the same. Quotes and the signs `` \ # ; $ ` `` are left out of it, because tmux or a shell could take them for a command.
 - **Claude is typed into a new tab, not started as the tab:** when Claude ends, the tab stays, and Claude comeback can use it after a restart.
 
 ## Requirements
@@ -77,7 +81,8 @@ It takes about a minute and touches nothing of yours: temporary home folders, tw
 
 | Tested on | Result |
 | --- | --- |
-| Ubuntu 24.04, tmux 3.4, the checks above | 37 pass |
+| Ubuntu 24.04, tmux 3.4, the checks above | 99 pass |
+| From the key to the menu on the screen, with six tabs with a stand-in Claude | About 90 thousandths of a second; 75 before the first line named who is next |
 | `/diff` typed into a real Claude Code 2.1.357 | Opens the list of changed files; tried by hand |
 | Grey suggestion text of a real Claude Code told apart from your own words | Not yet tried |
 | macOS | Not yet tried |

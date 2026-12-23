@@ -4,7 +4,7 @@
 Nothing of yours is touched: temporary home folders, two tmux servers of their own (one plays the terminal,
 so that a menu has a screen to be drawn on) and a stand-in for Claude Code.
 """
-import json, os, shutil, subprocess, sys, tempfile, time
+import json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -30,7 +30,13 @@ for line in sys.stdin:
         f.write(json.dumps({"pane": pane, "line": line.rstrip("\n")}) + "\n")
 '''
 COMEBACK = '#!/bin/sh\ncase "$1" in count) echo 3;; back) echo "reopened: one"; echo "Welcome back. 3 conversations are open again.";; esac\n'
-SIDEBAR = '#!/bin/sh\necho "$@" >> "$HOME/sidebar.log"\n'
+# What it answers to "next --say" stands in the file say, which the checks write; without that file nobody waits
+SIDEBAR = """#!/bin/sh
+if [ "$1 $2" = "next --say" ]; then [ ! -f "$HOME/say" ] || . "$HOME/say"; exit; fi
+echo "$@" >> "$HOME/sidebar.log"
+"""
+OLD_SIDEBAR = '#!/bin/sh\necho "$@" >> "$HOME/sidebar.log"\n'       # one from before the menu could ask
+BROWSER_KEYS = 'bind -n C-S-t new-window\nbind -n M-1 select-window -t :=1\n'
 
 
 def record(good, label, detail=""):
@@ -63,7 +69,7 @@ def new_home(place):
 class World:
     """A temporary home, your tmux with the menu's keys, and a second tmux around it that plays the terminal."""
 
-    def __init__(self, folder, extras=False, rows=30):
+    def __init__(self, folder, extras=False, rows=30, cols=100, conf=""):
         self.folder, self.home, self.shop = Path(folder), new_home(Path(folder, "home")), Path(folder, "shop")
         for path in (self.home / "bin", self.home / ".local/bin", self.shop):
             path.mkdir(parents=True, exist_ok=True)
@@ -74,9 +80,10 @@ class World:
             (self.home / path).chmod(0o755)
         self.env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "XDG_CONFIG_HOME", "EDITOR") and not k.startswith("CLAUDE")}
         self.env.update(HOME=str(self.home), TMUX_TMPDIR=str(folder), SHELL="/bin/sh", PATH=f"{self.home}/bin:{os.path.dirname(TMUX)}:{os.environ['PATH']}")
-        (self.home / "tmux.conf").write_text("set -g default-shell /bin/sh\nset -g prefix C-a\nset -g base-index 1\nset -g status-keys emacs\n" + (MENU / "tmux.conf").read_text())
-        self.inner("-f", str(self.home / "tmux.conf"), "new-session", "-d", "-s", "work", "-n", "first", "-c", str(self.shop), "-x", "100", "-y", str(rows))
-        self.outer("-f", "/dev/null", "new-session", "-d", "-x", "100", "-y", str(rows), f"env -u TMUX {TMUX} -L menu-in attach", ";", "set", "-g", "status", "off")
+        (self.home / "tmux.conf").write_text("set -g default-shell /bin/sh\nset -g prefix C-a\nset -g base-index 1\nset -g status-keys emacs\n"
+                                              "set -as terminal-features ',*:RGB'\n" + conf + (MENU / "tmux.conf").read_text())
+        self.inner("-f", str(self.home / "tmux.conf"), "new-session", "-d", "-s", "work", "-n", "first", "-c", str(self.shop), "-x", str(cols), "-y", str(rows))
+        self.outer("-f", "/dev/null", "new-session", "-d", "-x", str(cols), "-y", str(rows), f"env -u TMUX {TMUX} -L menu-in attach", ";", "set", "-g", "status", "off")
         until(lambda: self.inner("list-clients"))
 
     def run(self, server, *args):
@@ -91,6 +98,22 @@ class World:
 
     def screen(self):
         return self.outer("capture-pane", "-p") or ""
+
+    def colours(self):
+        return self.outer("capture-pane", "-p", "-e") or ""
+
+    def says_next(self, script):
+        (self.home / "say").write_text(script + "\n")
+
+    def line(self, words):
+        """The line of the screen with these words, without the frame and the spaces around it."""
+        return next((" ".join(line.replace("\u2502", " ").split()) for line in self.screen().splitlines() if words in line), "")
+
+    def gone(self, words, wait=8):
+        return until(lambda: words not in self.screen(), wait)
+
+    def client(self):
+        return self.inner("list-clients", "-F", "#{client_name}")
 
     def press(self, *keys):
         for key in keys:
@@ -129,11 +152,11 @@ def menus(folder):
     try:
         notes = w.inner("list-keys", "-N", "-T", "prefix") or ""
         record(all(words in notes for words in ("Menu: everything you can do", "New Claude: choose how hard it thinks", "See what the Claude in this tab changed",
-                                                "Continue an old conversation", "Bring back the conversations")), "tmux's own help lists the five keys in plain words", notes)
+                                                "Continue an old conversation", "Bring back the conversations", "Keys and tips")), "tmux's own help lists the six keys in plain words", notes)
         w.press("C-a", "Space")
-        record(w.sees("Menu", "New Claude ...", "(N)", "See what this Claude changed", "(v)", "Continue an old conversation", "(h)", "Tabs and splits ...", "Keys and tips"),
+        record(w.sees("Menu", "New Claude ...", "(N)", "See what this Claude changed", "(v)", "Continue an old conversation", "(h)", "Tabs and splits ...", "Keys and tips", "(?)"),
                "prefix, then Space shows the menu, each line with its key", w.screen())
-        record("Bring back" not in w.screen() and "Go to who needs you" not in w.screen(), "without the sidebar and Claude comeback, their lines are left out", w.screen())
+        record("Bring back" not in w.screen() and "Go to" not in w.screen() and "waiting" not in w.screen(), "without the sidebar and Claude comeback, their lines are left out", w.screen())
         w.press("N")
         record(w.sees("New Claude in shop", "Deep: Opus, extra high", "(1)", "Quick: Sonnet, high", "As Claude is set now", "Change these choices"),
                "N opens the choices for a new Claude, named after the folder", w.screen())
@@ -218,11 +241,24 @@ def menus(folder):
         w.press("Enter")
         same("Name this tab keeps what you type, quotes too", until(lambda: w.inner("display", "-p", "-t", "work:", "#{window_name}") == "it's \"mine\"; now")
              or w.inner("display", "-p", "-t", "work:", "#{window_name}"), True)
+        special = w.folder / "a #(touch pwned) folder;"
+        special.mkdir()
+        n = len(w.tabs())
+        w.inner("new-window", "-t", "work:", "-n", "special", "-c", str(special).replace("#", "##")[:-1] + "\\;")
+        until(lambda: len(w.tabs()) == n + 1)
+        w.press("C-a", "h")
+        start = until(lambda: any(s["cwd"] == str(special) for s in w.log("starts.log")))
+        record(start and not list(w.folder.glob("**/pwned")), "a Claude opens in a folder named like a tmux command, and nothing is run", (w.tabs()[-2:], w.log("starts.log")[-1]))
         w.press("C-a", "Space", "Up", "Enter")
-        record(w.sees("Keys and tips", "After Ctrl-a", "Inside a Claude", "With the mouse", "Shift+Tab", "Ctrl + Shift + click") and "sidebar" not in w.screen() and "bring back" not in w.screen(),
+        record(w.sees("Keys and tips", "After Ctrl-a", "Inside a Claude", "With the mouse", "Shift+Tab", "Ctrl + Shift + click", "?  this page") and "browser" not in w.screen() and "sidebar" not in w.screen() and "bring back" not in w.screen(),
                "Keys and tips shows the keys worth knowing, with your own prefix, and only for what is installed", w.screen())
         w.press("q")
         record(until(lambda: "Inside a Claude" not in w.screen()), "and any key closes it", w.screen())
+        w.press("C-a", "?")
+        record(w.sees("Keys and tips (any key closes)", "Inside a Claude"), "prefix, then ? opens the same page, instead of tmux's list of every key", w.screen())
+        record("\x1b[1m\x1b[38;2;205;214;244m Keys and tips " in w.colours() and re.search(r"\x1b\[38;2;166;173;200m[^\x1b]*\(any key closes\)", w.colours()),
+               "its title is in the colour of the text, and bold; how to close it is in grey", repr(w.colours().split("Keys and tips")[0][-80:]))
+        w.press("q")
     finally:
         w.close()
 
@@ -231,15 +267,16 @@ def extras(folder):
     """With the sidebar and Claude comeback installed, and in a window that is too small."""
     w = World(folder, extras=True)
     try:
+        w.says_next("printf 'needs\\tshop\\t2\\tlogin\\tFix the login page\\n'")
         w.press("C-a", "Space")
-        record(w.sees("Go to who needs you", "(u)", "Bring back 3 conversations", "(b)"), "with the sidebar and Claude comeback, their lines are in the menu", w.screen())
+        record(w.sees("Go to login", "(u)", "Bring back 3 conversations", "(b)"), "with the sidebar and Claude comeback, their lines are in the menu", w.screen())
         w.press("b")
         record(w.sees("Welcome back. 3 conversations are open again."), "b brings the conversations back and says so", w.screen())
         w.press("C-a", "Space")
-        w.sees("Go to who needs you")
+        w.sees("Go to login")
         w.press("u")
-        client = w.inner("list-clients", "-F", "#{client_name}")
-        same("u asks the sidebar for whoever needs you", until(lambda: (w.home / "sidebar.log").exists() and (w.home / "sidebar.log").read_text().strip()), f"next {client}")
+        client = w.client()
+        same("u goes to who is up next, through the sidebar", until(lambda: (w.home / "sidebar.log").exists() and (w.home / "sidebar.log").read_text().strip()), f"next {client}")
         until(lambda: "Welcome back" not in w.screen(), 6)
         w.press("C-a", "b")
         record(w.sees("Bring back 3 conversations from before the restart? (y/n)"), "the b key asks first", w.screen())
@@ -247,7 +284,7 @@ def extras(folder):
         record(w.sees("Welcome back. 3 conversations are open again."), "and brings them back when you say y", w.screen())
         until(lambda: "Welcome back" not in w.screen(), 6)
         w.press("C-a", "Space", "Up", "Enter")
-        record(w.sees("go to who needs you", "keyboard to the sidebar", "bring back after a restart", "Click a card in the sidebar"), "with them installed, the keys page lists their keys too", w.screen())
+        record(w.sees("go to who is up next", "keyboard to the sidebar", "bring back after a restart", "Click a card in the sidebar"), "with them installed, the keys page lists their keys too", w.screen())
         w.press("q")
     finally:
         w.close()
@@ -268,6 +305,199 @@ def extras(folder):
         record(w.sees("After Ctrl-a", "Inside a Claude", "With the mouse", "Ctrl + Shift + click"), "in a low window the keys page drops its empty lines and its frame, and still fits", w.screen())
     finally:
         w.close()
+
+
+def up_next(folder):
+    """The first line of the menu asks the sidebar who is next. It must never be wrong, and never make you wait."""
+    w = World(folder, extras=True, conf='set -g menu-selected-style "bg=#cdd6f4,fg=#1e1e2e"\n')
+    opened = lambda: w.press("C-a", "Space") or w.sees("Menu", "New Claude ...")
+
+    def closed():
+        w.press("q")
+        w.gone("New Claude ...")
+
+    def answers(script, want, label):
+        w.says_next(script)
+        opened()
+        same(label, w.line("Go to") or w.line("waiting"), want)
+        closed()
+
+    try:
+        for state, words, colour in (("needs", "Needs you", "250;179;135"), ("done", "Finished", "166;227;161"), ("turn", "Your turn", "148;226;213")):
+            w.says_next(f"printf '{state}\\tshop\\t2\\tlogin\\tFix the login page\\n'")
+            opened()
+            record(w.line("Go to") == f"Go to login {words} (u)" and f"48;2;{colour}m {words} " in w.colours(), f"the first line names who is next, with the status {words} in its own colour", (w.line("Go to"), w.colours()))
+            closed()
+        answers("printf 'done\\tshop\\t2\\tzsh\\tFix the login page\\n'", "Go to Fix the login page Finished (u)", "when the name of the tab says nothing, the title of the conversation is used")
+        answers("printf 'done\\tshop\\t2\\t2.1.357\\t\\n'", "Go to shop, tab 2 Finished (u)", "and without a title, the place")
+        answers("printf 'turn\\tshop\\t2\\t#[fg=red]#(touch pwned) a \\033[31mvery long name for one single tab\\tx\\n'", "Go to #[fg=red]#(touch pwned) a [31mv\u2026, Your turn (u)",
+                "an odd name is only shown, and a long one is cut; where the coloured label has no room, there is a comma")
+        record(not list(w.folder.glob("**/pwned")), "and nothing in it is run")
+        (w.home / "say").unlink()
+        opened()
+        same("when nobody waits it says so", w.line("waiting"), "Nobody is waiting")
+        record("\x1b[2mNobody is waiting" in w.colours() and "48;2;205;214;244m New Claude ..." in w.colours(), "in grey, and the line under it is the one that is chosen", w.colours())
+        w.press("Up", "Down")
+        w.press("Enter")
+        record(w.sees("New Claude in shop"), "so the grey line cannot be chosen", w.screen())
+        closed()
+        w.press("q")
+        w.inner("set", "-p", "@claude_state", "needs")
+        opened()
+        same("when only the Claude in front of you waits, it says that", w.line("waiting"), "Only this Claude is waiting")
+        closed()
+        w.inner("set", "-pu", "@claude_state")
+        general = "Go to who is up next (u)"
+        answers("echo something else", general, "an answer that makes no sense gives the general line")
+        answers("printf 'work\\ta\\t1\\tb\\tc\\n'", general, "so does a status that does not wait for you")
+        answers("printf 'needs\\ta\\t1\\tb\\tc\\nneeds\\ta\\t2\\tb\\tc\\n'", general, "so do two lines")
+        answers("printf 'needs\\ta\\t1\\tb\\tc\\n'; exit 3", general, "so does a sidebar that fails")
+        w.says_next("printf 'needs\\ta\\t1\\tb\\tc\\n'; sleep 47.11")
+        begin = time.time()
+        opened()
+        took = time.time() - begin
+        record(w.line("Go to") == general and took < 2, f"a slow sidebar does not hold up the menu ({took:.1f} seconds, with the keys)", (took, w.screen()))
+        record(until(lambda: "sleep 47.11" not in subprocess.run(["ps", "-axo", "args="], capture_output=True, text=True).stdout, 3), "and what it started is ended")
+        closed()
+        (w.home / ".local/bin/claude-sidebar").write_text(OLD_SIDEBAR)
+        (w.home / "sidebar.log").unlink(missing_ok=True)
+        opened()
+        record(w.line("Go to") == general and not (w.home / "sidebar.log").exists(), "an older sidebar would go there when asked, so it is not asked", (w.line("Go to"), w.screen()))
+        closed()
+        (w.home / ".local/bin/claude-sidebar").chmod(0o644)
+        (w.home / ".local/bin/claude-sidebar").write_text(SIDEBAR)
+        opened()
+        same("one that cannot be started gives the general line too", w.line("Go to"), general)
+        closed()
+        (w.home / ".local/bin/claude-sidebar").unlink()
+        opened()
+        record("Go to" not in w.screen() and "waiting" not in w.screen(), "and when the sidebar is gone, so is the line, because the key does nothing then", w.screen())
+        closed()
+    finally:
+        w.close()
+
+
+def sessions(folder):
+    """A new session from the menu."""
+    w = World(folder)
+    here = lambda: w.inner("display", "-p", "-c", w.client(), "#{session_name}|#{pane_current_path}")
+    count = lambda: len((w.inner("list-sessions") or "").splitlines())
+
+    def named(name):
+        w.press("C-a", "Space")
+        w.sees("New session ...")
+        w.press("Down", "Enter")
+        asked = w.sees("Name for the session (a group of tabs):")
+        if name:
+            w.type(name)
+        w.press("Enter")
+        return asked
+
+    try:
+        record(named("webshop"), "New session asks for a name, and says what a session is", w.screen())
+        record(w.sees("New Claude in shop", "Deep: Opus, extra high"), "then it offers the choices for a new Claude", w.screen())
+        same("you are in the new session, in the folder you were in", here(), f"webshop|{w.shop}")
+        w.press("4")
+        w.sees("Name for the tab")
+        w.type("cart")
+        w.press("Enter")
+        start = until(lambda: len(w.log("starts.log")) == 1 and w.log("starts.log")[0])
+        same("Claude starts in its first tab, which gets the name; no empty tab is left", (start and start["args"], w.inner("list-windows", "-t", "=webshop:", "-F", "#{window_index}|#{window_name}|#{pane_id}")),
+             (["--model", "sonnet", "--effort", "high", "-n", "cart"], f"1|cart|{start and start['pane']}"))
+        w.tab("back")
+        w.inner("switch-client", "-c", w.client(), "-t", "=work:")
+        record(named("it's #(touch pwned) \"new\"; kill-server $HOME `x`"), "(an odd name)")
+        record(w.sees("New Claude in shop"), "an odd name makes a session too", w.screen())
+        same("with its words, and without the signs that tmux or a shell could take for a command", here(), f"its (touch pwned) new kill-server HOME x|{w.shop}")
+        record(not list(w.folder.glob("**/pwned")) and w.inner("list-sessions"), "nothing in it is run")
+        w.press("q")
+        n = count()
+        named("")
+        record(w.sees("Without a name, no session was made.") and count() == n, "an empty name makes nothing, and says so", w.screen())
+        named("  #;  ")
+        record(w.sees("Without a name, no session was made.") and count() == n, "nor does a name of only such signs", w.screen())
+        w.press("C-a", "Space", "Down", "Enter")
+        w.sees("Name for the session")
+        w.press("Escape")
+        record(w.gone("Name for the session") and count() == n, "Esc at the question makes nothing", w.screen())
+        named("webshop")
+        record(w.sees("The session webshop was already there. You are in it now.") and here().startswith("webshop|") and count() == n, "a name that exists takes you there, and says so", (here(), w.screen()))
+        record("New Claude in" not in w.screen(), "without offering a Claude", w.screen())
+        time.sleep(4.2)
+        named("v2.0: next")
+        w.sees("New Claude in shop")
+        w.press("q")
+        same("tmux writes a dot and a colon as _", here(), f"v2_0_ next|{w.shop}")
+        n = count()
+        named("v2.0: next")
+        record(w.sees("The session v2.0: next was already there.") and count() == n, "and such a name is found again", w.screen())
+        special = w.folder / "a #(touch pwned) folder;"
+        special.mkdir()
+        w.inner("new-window", "-n", "special", "-c", str(special).replace("#", "##")[:-1] + "\\;")
+        until(lambda: here().endswith("folder;"))
+        named("notes")
+        w.sees("New Claude in a #(touch pwned) folder;")
+        record(here() == f"notes|{special}" and not list(w.folder.glob("**/pwned")), "a folder named like a tmux command is only a folder", here())
+    finally:
+        w.close()
+
+
+def questions(folder):
+    """Closing and naming from the menu ask what the keys themselves ask."""
+    w = World(folder)
+    direct = (MENU.parent / "terminal-fixes/tmux.conf").read_text()
+    program = (MENU / "claude-menu").read_text()
+    texts = [re.search(rf'^{name} = "(.*)"$', program, re.M).group(1) for name in ("CLOSE_SPLIT", "CLOSE_TAB", "NAME_TAB")]
+    record(all(f'-p "{text}"' in direct for text in texts), "the menu and the keys of terminal-fixes use the same three questions", texts)
+
+    def choose(key, pane=None):
+        w.press("C-a", "Space", "Up", "Up", "Enter")
+        w.sees("Close this tab")
+        w.press(key)
+
+    try:
+        pane = w.tab("busy")
+        w.inner("split-window", "-t", pane, "-c", str(w.shop))             # a split without a Claude, which you are in
+        choose("x")
+        record(w.sees("Close this split? (y/n)") and "busy." not in w.screen(), "closing a split asks first", w.screen())
+        w.press("n")
+        w.inner("set", "-p", "-t", pane, "@claude_state", "work")
+        choose("x")
+        record(w.sees("Close this split? (y/n)") and "still busy" not in w.screen(), "a busy Claude in the other split is not the one you close", w.screen())
+        w.press("n")
+        choose("&")
+        record(w.sees("A Claude in it is still busy. Close this tab? (y/n)"), "but closing the tab warns about it", w.screen())
+        w.press("n")
+        w.inner("select-pane", "-t", pane)
+        choose("x")
+        record(w.sees("The Claude in it is still busy. Close this split? (y/n)"), "and so does closing its own split", w.screen())
+        w.press("y")
+        record(until(lambda: pane not in (w.inner("list-panes", "-a", "-F", "#{pane_id}") or "")) and "busy" in "".join(w.tabs()), "y closes the split, and only that", w.tabs())
+        choose(",")
+        record(w.sees("Name for this tab: busy"), "naming a tab asks in plain words, with the name it has", w.screen())
+        w.press("Escape")
+        w.gone("Name for this tab")
+        choose("&")
+        record(w.sees("Close this tab? (y/n)") and "still busy" not in w.screen(), "without a busy Claude it only asks", w.screen())
+        w.press("y")
+        record(until(lambda: "busy" not in "".join(w.tabs())), "and y closes the tab", w.tabs())
+    finally:
+        w.close()
+
+
+def page(folder):
+    """The keys page with everything on it, in a window as on a laptop and in a low one."""
+    everything = ("After Ctrl-a", "Space  the menu", "in it, New session ... makes a new group of tabs", "u  go to who is up next", "?  this page", "Tabs, as in a browser", "Ctrl+Shift+T  new tab", "Ctrl+Tab  next tab",
+                  "Alt+1 to 9    tab by number", "Inside a Claude", "With the mouse", "Ctrl + Shift + click opens a link.")
+    for rows, framed in ((47, True), (30, False)):
+        w = World(Path(folder, str(rows)), extras=True, rows=rows, cols=150, conf=BROWSER_KEYS)
+        try:
+            w.press("C-a", "?")
+            record(w.sees(*everything), f"at {rows} lines the whole page fits, with the browser keys when the sidebar has bound them", w.screen())
+            same(f"{'with' if framed else 'and without'} its frame", "(any key closes)" in w.screen(), framed)
+            w.press("q")
+        finally:
+            w.close()
 
 
 def installer(folder):
@@ -299,7 +529,7 @@ def installer(folder):
     same("next to the others, all four say they are up to date", [run(which, "check").returncode for which in ("claude-sidebar", "terminal-fixes", "claude-comeback", "claude-menu")], [0, 0, 0, 0])
     loaded = subprocess.run([TMUX, "-L", "menu-conf", "-f", str(place / ".tmux.conf"), "new-session", "-d", ";", "list-keys", "-T", "prefix", ";", "kill-server"],
                             env={**os.environ, "HOME": str(place), "TMUX_TMPDIR": str(folder)}, capture_output=True, text=True)
-    record(all(f" {key} " in loaded.stdout for key in ("Space", "N", "v", "h", "b", "u", "a", "c")) and "claude-menu' show" in loaded.stdout,
+    record(all(f" {key} " in loaded.stdout for key in ("Space", "N", "v", "h", "b", "u", "a", "c", "x", "&", ",")) and "claude-menu' keys" in loaded.stdout and "claude-menu' show" in loaded.stdout,
            "tmux loads the file with all four improvements, and every key is bound", loaded.stdout[-1500:] + loaded.stderr)
     for which in ("claude-comeback", "terminal-fixes", "claude-sidebar", "claude-menu"):
         run(which, "uninstall")
@@ -307,6 +537,9 @@ def installer(folder):
     place, run = home("own-key", {".tmux.conf": "bind N next-window\n" + mine[".tmux.conf"]})
     said = run("claude-menu", "--dry-run").stdout
     record("already has 'bind N next-window'" in said and "a new Claude" in said, "a key of your own that the menu takes over is pointed out", said)
+    place, run = home("own-help", {".tmux.conf": "bind-key -N 'my list' '?' list-keys\n" + mine[".tmux.conf"]})
+    said = run("claude-menu", "--dry-run").stdout
+    record("that key is used for the keys page" in said, "also when it is the ? key", said)
     place, run = home("empty", {})
     run("claude-menu")
     run("claude-menu", "uninstall")
@@ -315,7 +548,7 @@ def installer(folder):
 
 if __name__ == "__main__":
     chosen = sys.argv[1:]
-    for test in (menus, extras, installer):
+    for test in (menus, extras, up_next, sessions, questions, page, installer):
         if chosen and test.__name__ not in chosen:
             continue
         with tempfile.TemporaryDirectory(prefix="menu-", dir="/tmp") as folder:
@@ -326,7 +559,7 @@ if __name__ == "__main__":
                 record(False, f"{test.__name__} ran to its end", repr(error))
             finally:
                 for server in ("menu-in", "menu-out", "menu-conf"):
-                    subprocess.run([TMUX, "-L", server, "kill-server"], env={**os.environ, "TMUX_TMPDIR": os.path.realpath(folder)}, capture_output=True)
-                    subprocess.run([TMUX, "-L", server, "kill-server"], env={**os.environ, "TMUX_TMPDIR": os.path.join(os.path.realpath(folder), "small")}, capture_output=True)
+                    for place in ("", "small", "low", "47", "30"):
+                        subprocess.run([TMUX, "-L", server, "kill-server"], env={**os.environ, "TMUX_TMPDIR": os.path.join(os.path.realpath(folder), place)}, capture_output=True)
     print(f"\n{sum(RESULTS)} passed, {len(RESULTS) - sum(RESULTS)} failed")
     sys.exit(0 if all(RESULTS) else 1)

@@ -517,6 +517,7 @@ def where(rec):
 def bring(recs, rows, dry):
     """Reopen these conversations. Returns (lines to show, how many were typed, how many could not be)."""
     lines, typed, failed, taken = [], 0, 0, set()
+    coming, told = sum(os.path.isdir(rec.get("cwd") or "") for rec in recs), 0
     sessions = {r["session_name"] for r in rows}
     recs = sorted(recs, key=lambda r: (str(r.get("session")), r.get("window") or 0, r.get("pane") or 0))
     # A tab that was opened with a program of its own can look like a shell while that program runs: leave those alone.
@@ -550,6 +551,9 @@ def bring(recs, rows, dry):
         if dry:
             lines.append(f"would reopen in {'its old tab' if row else 'a new tab'}: {where(rec)}: {name}{note}")
             continue
+        if time.time() - told > 5:      # and again when it takes longer: you may be about to type into one of these tabs
+            announce(f"Bringing back {plural(coming)}. Give it a moment before you type.", 4500)
+            told = time.time()
         if row:
             pane = row["pane_id"]
         else:
@@ -587,18 +591,37 @@ def plural(n, word="conversation"):
     return f"{n} {word}" + ("" if n == 1 else "s")
 
 
-def tell(sentence):
-    """Say it in tmux's own message line, once somebody is there to read it."""
+def announce(sentence, ms):
+    """Say it in tmux's own message line, to everybody who is there now. True when somebody was."""
+    clients = [c for c in (tmux("list-clients", "-F", "#{client_name}") or "").splitlines() if c]
+    for client in clients:
+        # tmux holds the screen still while it shows a message, until you press a key. From version 3.6 on, -C prevents that.
+        words = ["-d", str(ms), "-c", client, sentence]
+        if tmux("display-message", "-C", *words) is None:
+            tmux("display-message", *words)
+    return bool(clients)
+
+
+def tell(sentence, ms=4000):
+    """Say it once somebody is there to read it."""
     tmux("set", "-s", "@comeback_note", sentence, ";", "set", "-s", "@comeback_note_at", str(int(time.time())))
     end = time.time() + 2 * PATIENCE
     while time.time() < end:
-        clients = [c for c in (tmux("list-clients", "-F", "#{client_name}") or "").splitlines() if c]
-        if clients:
+        if tmux("list-clients"):
             time.sleep(1.5)             # let the terminal finish drawing first
-            for client in clients:
-                tmux("display-message", "-d", "8000", "-c", client, sentence)
+            announce(sentence, ms)
             return
         time.sleep(0.5)
+
+
+def how_to():
+    """What to do to bring them back: the menu's key where that works, or else the command."""
+    key = tmux("show", "-gv", "prefix") or ""
+    key = "" if key.strip() == "None" else key.strip().replace("C-", "Ctrl-").replace("M-", "Alt-")
+    menu = os.path.exists(os.path.join(os.path.dirname(os.path.realpath(__file__)), "claude-menu"))
+    if key and menu and "claude-menu" in (tmux("list-keys", "-T", "prefix", "b") or ""):
+        return f"Press {key} b to bring them back"
+    return "Run: claude-comeback back"
 
 
 def restore_expected():
@@ -653,7 +676,7 @@ def back(auto=False, trigger="", dry=False):
             print("Nothing to bring back.")
         return 0
     if auto and setting == "ask":
-        tell(f"{plural(len(recs))} from before the restart can come back. Run: claude-comeback back")
+        tell(f"{plural(len(recs))} from before the restart can come back. {how_to()}", 8000)
         return 0
     lines, typed, failed = bring(recs, rows, dry)
     with Store(rows) as data:
@@ -670,6 +693,7 @@ def back(auto=False, trigger="", dry=False):
         tell(summary.strip())
     elif summary and not dry:
         print(summary.strip())
+        announce(summary.strip(), 4000)     # it takes the place of "Bringing back ..."
     return 0
 
 
@@ -702,11 +726,17 @@ def listing():
 
 
 def count():
+    """Only looks: the menu asks this each time it opens, so nothing is written and nobody has to wait for the lock."""
     rows, now = panes(), int(time.time())
-    with Store(rows) as data:
-        if rows:
-            turn_life(data, rows, now)
-        print(sum(can_return(r, now) for r in data["before"].values()))
+    try:
+        with open(Store(rows).path) as f:
+            data = json.load(f)
+        data = {key: data[key] if isinstance(data.get(key), dict) else {} for key in ("life", "records", "before")}
+    except (OSError, ValueError, AttributeError):
+        data = {"life": {}, "records": {}, "before": {}}
+    if rows:
+        turn_life(data, rows, now)
+    print(sum(can_return(r, now) for r in data["before"].values()))
     return 0
 
 

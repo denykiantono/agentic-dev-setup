@@ -7,13 +7,13 @@
   claude-menu old PANE               continue an old conversation in a new tab (prefix, then h)
   claude-menu back CLIENT            bring back the conversations from before a restart (prefix, then b)
   claude-menu tabs-menu CLIENT PANE  tabs and splits, in plain words
-  claude-menu keys CLIENT            the keys worth knowing
+  claude-menu keys CLIENT            the keys worth knowing (prefix, then ?)
 
 Every line of the menu names the key that does the same directly after your prefix,
 so the menu teaches the keys while you use it. The choices for a new Claude are in
 ~/.config/claude-menu/levels once you change them from the menu.
 """
-import os, re, shlex, shutil, subprocess, sys, time
+import os, re, shlex, shutil, signal, subprocess, sys, time
 
 PLACES = [os.path.expanduser("~/.local/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
 TMUX = shutil.which("tmux") or shutil.which("tmux", path=os.pathsep.join(PLACES)) or "tmux"
@@ -30,21 +30,37 @@ Normal: Opus, high = --model opus --effort high
 Quick: Sonnet, high = --model sonnet --effort high
 """
 MAC = sys.platform == "darwin"
+TEXT, SOFT, DARK = "#cdd6f4", "#a6adc8", "#1e1e2e"
+# A Claude that waits for you: its status as the sidebar calls it, and that status' colour. No colour here ever means anything else.
+WAITS = {"needs": ("Needs you", "#fab387"), "done": ("Finished", "#a6e3a1"), "turn": ("Your turn", "#94e2d5")}
+PATIENCE = 0.3              # how long the menu waits for the sidebar to say who is up next
+SAYS_NOTHING = re.compile(r"-?(claude|main|zsh|bash|fish|sh|dash|ksh|node|python[\d.]*|\d+\.\d+\.\d+)?", re.I)       # as the name of a tab
+# The questions that the keys x, & and , ask as well: the same words are in terminal-fixes/tmux.conf
+CLOSE_SPLIT = "#{?#{||:#{==:#{@claude_state},work},#{==:#{@claude_state},needs}},The Claude in it is still busy. ,}Close this split? (y/n)"
+CLOSE_TAB = "#{?#{m/r:(work|needs),#{P:#{@claude_state} }},A Claude in it is still busy. ,}Close this tab? (y/n)"
+NAME_TAB = "Name for this tab:"
+
+
+def prefix():
+    """Your own tmux prefix, as people write it."""
+    return (tmux("show", "-gv", "prefix") or "C-b").strip().replace("C-", "Ctrl-").replace("M-", "Alt-")
 
 
 def keys_lines(tight=False):
     """The keys page. Lines about the sidebar and Claude comeback are shown only where those are installed."""
-    prefix = (tmux("show", "-gv", "prefix") or "C-b").strip().replace("C-", "Ctrl-").replace("M-", "Alt-")
     sidebar, comeback = (os.path.exists(os.path.join(BIN, name)) for name in ("claude-sidebar", "claude-comeback"))
     two = lambda left, right="": f"   {left:<37}{right}".rstrip()
-    lines = [f" After {prefix}",
-             two("Space  this menu", "u  go to who needs you" if sidebar else ""),
+    browser = ["", " Tabs, as in a browser", two("Ctrl+Shift+T  new tab", "Ctrl+Tab  next tab"), "   Alt+1 to 9    tab by number"] if tmux("list-keys", "-T", "root", "M-1") else []
+    lines = [f" After {prefix()}",
+             two("Space  the menu", "u  go to who is up next" if sidebar else ""),
+             "          in it, New session ... makes a new group of tabs",
              *(["   a      keyboard to the sidebar, and back"] if sidebar else []),
              two("N      new Claude", "v  what this Claude changed"),
              two("h      an old conversation", "b  bring back after a restart" if comeback else ""),
              two('c      new tab      %  "  split', "z  this split full size, and back"),
              two(",      name the tab", "d  leave tmux, all keeps running"),
-             "   [      scroll back with the keyboard (q leaves)",
+             two("[      scroll back (q leaves)", "?  this page"),
+             *browser,
              "",
              " Inside a Claude",
              two("Esc        stop Claude", "Shift+Tab  change the mode"),
@@ -79,6 +95,25 @@ def pane_of(word):
     return "%" + str(word).lstrip("%")
 
 
+def literal(text):
+    """For a folder or a name handed to tmux: tmux would read #(...) in it as a command to run, and split at a last semicolon."""
+    text = text.replace("#", "##")
+    return text[:-1] + "\\;" if text.endswith(";") else text
+
+
+def shown(text, limit=0):
+    """A name for a menu line or a message: one line, without control characters, cut when it is long."""
+    text = " ".join("".join(c if c.isprintable() else " " for c in text).split())
+    return text[:limit - 1].rstrip() + "\u2026" if limit and len(text) > limit else text
+
+
+def typed_name(option):
+    """The name you just typed. It travels in a tmux option, so no shell ever reads it. What tmux or a shell could take for a command is left out."""
+    name = (tmux("show", "-gqv", option) or "").strip()
+    tmux("set", "-gu", option)
+    return " ".join("".join(c for c in name if c.isprintable() and c not in "'\"\\#;$`").split())[:40]
+
+
 def get(pane, what):
     return (tmux("display", "-p", "-t", pane, what) or "").rstrip("\n")
 
@@ -89,15 +124,25 @@ def call(*words, wait=True):
 
 
 def menu(client, pane, title, items):
-    """Show a menu drawn by tmux itself. items: (words, key, tmux command), or None for a line."""
+    """Show a menu drawn by tmux itself. items: (words, key, tmux command), with a (status, colour) to end the words where there is one, or None for a line."""
     there = ["-c", client] if client else []
-    rows = int((tmux("display", "-p", *there, "-t", pane, "#{client_height}") or "0").strip() or 0)
+    cols, rows = map(int, (tmux("display", "-p", *there, "-t", pane, "#{?client_width,#{client_width} #{client_height},0 0}") or "0 0").split())
     if rows and rows < len(items) + 4:          # tmux shows nothing at all when a menu does not fit
         return say("The window is too small for the menu.", client)
-    # No colours of its own: the menu takes them from your tmux settings (the look improvement sets them)
-    args = ["display-menu", "-T", "#[bold] " + title.replace("#", "##") + " ", "-x", "C", "-y", "C", "-t", pane, *there]
+    # The colours come from your tmux settings (the look improvement sets them), but the title does not:
+    # it would get the colour of the frame, which is too dark to read.
+    args = ["display-menu", "-T", f"#[fg={TEXT},bold] " + title.replace("#", "##") + " ", "-x", "C", "-y", "C", "-t", pane, *there, "--"]
     for item in items:
-        args += [""] if item is None else [item[0].replace("#", "##"), item[1], item[2]]
+        if item is None:
+            args.append("")
+            continue
+        words = item[0].replace("#", "##")
+        if item[3:]:
+            status, colour = item[3]
+            filled = f"{words} #[bg={colour},fg={DARK},bold] {status} #[default]"
+            # tmux counts the letters of the style as well when it decides whether a line is too long
+            words = filled if not cols or len(filled.encode()) < cols - 12 else f"{words}, {status}"
+        args += [words, item[1], item[2]]
     tmux(*args)
 
 
@@ -112,15 +157,63 @@ def has_claude(pane):
     return True
 
 
-def waiting():
-    """How many conversations from before a restart can be brought back."""
-    program = os.path.join(BIN, "claude-comeback")
+def begin(name, *args):
+    """Start one of our other programs, if it is installed. Several can work at the same time while the menu opens."""
+    program = os.path.join(BIN, name)
     if not os.path.exists(program):
-        return 0
+        return None
     try:
-        return int(subprocess.run([program, "count"], capture_output=True, text=True, timeout=5).stdout.strip() or 0)
-    except (OSError, ValueError, subprocess.SubprocessError):
+        return subprocess.Popen([program, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                encoding="utf-8", errors="replace", start_new_session=True)
+    except OSError:
+        return None
+
+
+def answer(started, seconds):
+    """What it printed, or None when it failed or took too long. Then it is ended, with everything it started."""
+    if not started:
+        return None
+    try:
+        out = started.communicate(timeout=seconds)[0]
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(started.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        return None
+    return out if started.returncode == 0 else None
+
+
+def waiting(started=None):
+    """How many conversations from before a restart can be brought back."""
+    try:
+        return int(answer(started or begin("claude-comeback", "count"), 2) or 0)
+    except ValueError:
         return 0
+
+
+def ask_next(client):
+    """Ask the sidebar who is up next. An older sidebar does not know the question and would go there: then do not ask."""
+    try:
+        with open(os.path.join(BIN, "claude-sidebar"), encoding="utf-8", errors="replace") as f:
+            return begin("claude-sidebar", "next", "--say", client) if "--say" in f.read() else None
+    except OSError:
+        return None
+
+
+def up_next(started, client, pane):
+    """The first line of the menu: who the key u goes to."""
+    go = "run-shell " + shlex.quote(f"{shlex.quote(os.path.join(BIN, 'claude-sidebar'))} next {shlex.quote(client)}")
+    out = answer(started, PATIENCE)
+    if out is not None and not out.strip():     # a line that starts with - is grey, and cannot be chosen
+        return ("-Only this Claude is waiting" if get(pane, "#{@claude_state}") in ("needs", "done") else "-Nobody is waiting", "", "")
+    lines = (out or "").rstrip("\n").split("\n")
+    fields = lines[0].split("\t")
+    if len(lines) != 1 or len(fields) != 5 or fields[0] not in WAITS:
+        return ("Go to who is up next", "u", go)
+    state, session, number, tab, title = [fields[0], *map(shown, fields[1:])]
+    name = tab if not SAYS_NOTHING.fullmatch(tab) else title or f"{session}, tab {number}"
+    return ("Go to " + shown(name, 32), "u", go, WAITS[state])
 
 
 def levels():
@@ -145,45 +238,52 @@ def levels():
 # ------------------------------------------------------------ the menus
 
 def show(client, pane):
-    n, sidebar = waiting(), os.path.join(BIN, "claude-sidebar")
-    items = [("Go to who needs you", "u", "run-shell " + shlex.quote(f"{shlex.quote(sidebar)} next {shlex.quote(client)}"))] if os.path.exists(sidebar) else []
+    asked, counted = ask_next(client), begin("claude-comeback", "count")        # both at once, so the menu opens as fast as the slower one
+    items = [up_next(asked, client, pane)] if os.path.exists(os.path.join(BIN, "claude-sidebar")) else []
+    n = waiting(counted) if counted else 0
     items += [("New Claude ...", "N", call("new-menu", client, pane)),
+              ("New session ...", "", call("ask-session", client, pane)),
               ("See what this Claude changed", "v", call("changes", pane)),
               ("Continue an old conversation", "h", call("old", pane))]
     if n:
         items.append((f"Bring back {n} conversation{'' if n == 1 else 's'}", "b", call("back-now", client, wait=False)))
-    items += [None, ("Tabs and splits ...", "", call("tabs-menu", client, pane)), ("Keys and tips", "", call("keys", client))]
+    items += [None, ("Tabs and splits ...", "", call("tabs-menu", client, pane)), ("Keys and tips", "?", call("keys", client))]
     menu(client, pane, "Menu", items)
 
 
-def new_menu(client, pane):
-    folder = os.path.basename(get(pane, "#{pane_current_path}").rstrip("/")) or "/"
-    items = [(words, str(i + 1), call("ask", str(i), pane, client)) for i, (words, _) in enumerate(levels())]
-    items += [("As Claude is set now", "0", call("ask", "-", pane, client)), None, ("Change these choices", "", call("edit", client))]
+def new_menu(client, pane, here=False):
+    """here: Claude starts in this tab itself, which is new and empty, instead of in a tab next to it."""
+    folder, more = os.path.basename(get(pane, "#{pane_current_path}").rstrip("/")) or "/", ["here"] if here else []
+    items = [(words, str(i + 1), call("ask", str(i), pane, client, *more)) for i, (words, _) in enumerate(levels())]
+    items += [("As Claude is set now", "0", call("ask", "-", pane, client, *more)), None, ("Change these choices", "", call("edit", client))]
     menu(client, pane, f"New Claude in {folder}", items)
 
 
-def ask(index, pane, client):
-    """Ask for a name. It travels in a tmux option, so no shell ever reads what you typed."""
-    words = [*(["-t", client] if client else []), "-p", "Name for the tab (Enter for none):",         # -t: here tmux names the client so
-             'set -g @claude_menu_name "%%%" ; ' + call("new", index, pane)]
+def prompt(client, question, option, then):
+    """Ask for a name at the bottom of the window. The answer goes into a tmux option, for typed_name()."""
+    words = [*(["-t", client] if client else []), "-p", question, f'set -g {option} "%%%" ; ' + then]         # -t: here tmux names the client so
     if tmux("command-prompt", "-b", *words) is None:        # -b: do not wait for the answer here. A tmux before 3.3 does not know it
         tmux("command-prompt", *words)
+
+
+def ask(index, pane, client, here=False):
+    prompt(client, "Name for the tab (Enter for none):", "@claude_menu_name", call("new", index, pane, *(["here"] if here else [])))
 
 
 def tabs_menu(client, pane):
     # tmux fills in #{...} when it builds the menu, and would then read a folder name with a quote in it as commands.
     # With ## it fills them in only when the line is chosen, as a value.
-    here = '-c "##{pane_current_path}"'
+    late = lambda text: text.replace("#", "##")
+    here = f'-c "{late("#{pane_current_path}")}"'
     menu(client, pane, "Tabs and splits", [
         ("New tab in this folder", "c", f"new-window {here}"),
         ("Split left and right", "%", f"split-window -h {here}"),
         ("Split top and bottom", '"', f"split-window -v {here}"),
         ("Make this split full size, or back", "z", "resize-pane -Z"),
-        ("Name this tab", ",", 'command-prompt -I "##W" "rename-window -- \\"%%%\\""'),
+        ("Name this tab", ",", f'command-prompt -I "##W" -p "{NAME_TAB}" "rename-window -- \\"%%%\\""'),
         None,
-        ("Close this split", "x", 'confirm-before -p "Close this split? (y/n)" kill-pane'),
-        ("Close this tab", "&", 'confirm-before -p "Close this tab? (y/n)" kill-window'),
+        ("Close this split", "x", f'confirm-before -p "{late(CLOSE_SPLIT)}" kill-pane'),
+        ("Close this tab", "&", f'confirm-before -p "{late(CLOSE_TAB)}" kill-window'),
         ("Leave tmux, everything keeps running", "d", "detach-client")])
 
 
@@ -195,12 +295,12 @@ def keys(client):
         lines = keys_lines(tight=True)
         if rows < len(lines) + 1:
             return say("The window is too small for the keys page.", client)
-    frame = ["-B", "-h", str(len(lines) + 1)] if tight else ["-h", str(len(lines) + 3), "-T", "#[bold] Keys and tips #[nobold](any key closes) "]
+    frame = ["-B", "-h", str(len(lines) + 1)] if tight else ["-h", str(len(lines) + 3), "-T", f"#[fg={TEXT},bold] Keys and tips #[fg={SOFT},nobold](any key closes) "]
     tmux("display-popup", *there, "-w", str(max(map(len, lines)) + 5), *frame, "-E", f"{shlex.quote(ME)} keys-page{' tight' if tight else ''}")
 
 
 def keys_page(tight=False):
-    bold = lambda line: f"\x1b[1m{line}\x1b[22m" if line[:1] == " " and line[1:2].strip() else line       # the three headings
+    bold = lambda line: f"\x1b[1m{line}\x1b[22m" if line[:1] == " " and line[1:2].strip() else line       # the headings
     sys.stdout.write("\n".join(map(bold, keys_lines(tight))))       # no line break at the end, or the first line scrolls away
     sys.stdout.flush()
     try:
@@ -218,21 +318,45 @@ def keys_page(tight=False):
 
 # ------------------------------------------------------------ what the lines do
 
+def type_in(pane, words):
+    return tmux("send-keys", "-t", pane, "-l", " ".join(map(shlex.quote, words)), ";", "send-keys", "-t", pane, "Enter")
+
+
 def start(pane, words, name=""):
     """Open a tab next to this one, in its folder, and type the command there. Typed, so the tab stays when Claude ends."""
     folder = get(pane, "#{pane_current_path}") or os.path.expanduser("~")
-    made = tmux("new-window", "-a", "-t", get(pane, "#{window_id}"), "-P", "-F", "#{pane_id}", "-c", folder, *(["-n", name] if name else []))
+    made = tmux("new-window", "-a", "-t", get(pane, "#{window_id}"), "-P", "-F", "#{pane_id}", "-c", literal(folder), *(["-n", name] if name else []))
     if not made:
         return say("Could not open a new tab.")
-    tmux("send-keys", "-t", made.strip(), "-l", " ".join(map(shlex.quote, words)), ";", "send-keys", "-t", made.strip(), "Enter")
+    type_in(made.strip(), words)
 
 
-def new(index, pane):
-    name = (tmux("show", "-gqv", "@claude_menu_name") or "").strip()
-    tmux("set", "-gu", "@claude_menu_name")
-    name = " ".join("".join(c for c in name if c.isprintable() and c not in "'\"\\#;$`").split())[:40]
-    options = [] if index == "-" else levels()[int(index)][1]
-    start(pane, ["claude", *options, *(["-n", name] if name else [])], name)
+def new(index, pane, here=False):
+    name = typed_name("@claude_menu_name")
+    words = ["claude", *([] if index == "-" else levels()[int(index)][1]), *(["-n", name] if name else [])]
+    if not here:
+        return start(pane, words, name)
+    if name:
+        tmux("rename-window", "-t", pane, "--", name)
+    type_in(pane, words)
+
+
+def new_session(client, pane):
+    """Make a session (a group of tabs) in the folder you are in, go there, and offer a Claude for its first tab."""
+    name, there = typed_name("@claude_menu_session"), ["-c", client] if client else []
+    if not name:
+        return say("Without a name, no session was made.", client)
+    known = dict(line.split(" ", 1)[::-1] for line in (tmux("list-sessions", "-F", "#{session_id} #{session_name}") or "").splitlines())
+    old = known.get(re.sub("[:.]", "_", name))      # tmux writes : and . in the name of a session as _
+    if old:
+        tmux("switch-client", *there, "-t", old)
+        return say(f"The session {name} was already there. You are in it now.", client)
+    folder = get(pane, "#{pane_current_path}") or os.path.expanduser("~")
+    made = (tmux("new-session", "-d", "-P", "-F", "#{session_id} #{pane_id}", "-s", name, "-c", literal(folder)) or "").split()
+    if len(made) != 2:
+        return say("Could not make the session.", client)
+    tmux("switch-client", *there, "-t", made[0])
+    new_menu(client, made[1], here=True)
 
 
 def prompt_is_empty(pane):
@@ -305,9 +429,13 @@ def main(args):
         elif command == "tabs-menu" and len(rest) == 2:
             tabs_menu(rest[0], pane_of(rest[1]))
         elif command == "ask" and len(rest) >= 2:
-            ask(rest[0], pane_of(rest[1]), rest[2] if len(rest) > 2 else None)
-        elif command == "new" and len(rest) == 2:
-            new(rest[0], pane_of(rest[1]))
+            ask(rest[0], pane_of(rest[1]), rest[2] if len(rest) > 2 else None, here="here" in rest[3:])
+        elif command == "new" and len(rest) >= 2:
+            new(rest[0], pane_of(rest[1]), here="here" in rest[2:])
+        elif command == "ask-session" and len(rest) == 2:
+            prompt(rest[0], "Name for the session (a group of tabs):", "@claude_menu_session", call("new-session", *rest))
+        elif command == "new-session" and len(rest) == 2:
+            new_session(rest[0], pane_of(rest[1]))
         elif command == "changes" and rest:
             changes(pane_of(rest[0]))
         elif command == "old" and rest:
