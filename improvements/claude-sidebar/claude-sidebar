@@ -6,6 +6,8 @@
   claude-sidebar focus   move the keyboard to the sidebar (bound to your tmux prefix, then a)
   claude-sidebar next    go to the next Claude that waits for you (your tmux prefix, then u)
   claude-sidebar reload  restart the list in open windows, after an update
+  claude-sidebar watch   print the list as a line of JSON whenever it changes, for other programs
+  claude-sidebar go ID   show the Claude with this id from that list in your terminal window
   claude-sidebar hook    called by Claude Code hooks; reads the event JSON on stdin
 
 In the sidebar: arrows or j/k move, Tab goes to the next session, Enter opens,
@@ -752,6 +754,52 @@ def jump(data, pane):
         tmux("switch-client", "-Z", *target, "-t", pane, server=SERVER)
 
 
+def snapshot(data):
+    """The list for a program outside the terminal, such as the one in the top bar."""
+    say = lambda a: a["why"] if a["state"] == "needs" else a["said"] if a["state"] in ("done", "turn") and a["why"] != STOPPED else ""
+    return {"tmux": data is not None, "claudes": [
+        {"id": a["target"], "say": say(a), **{key: a[key] for key in ("state", "title", "session", "window", "since", "here")}}
+        for a in (data["agents"] if data else [])]}
+
+
+def watch():
+    """Print the list whenever it changes, until whoever reads it goes away. It never marks anything as seen.
+
+    It also stops when this file is replaced, so that an update takes effect when it is started again.
+    """
+    me, last = os.path.realpath(__file__), None
+    try:
+        version = os.stat(me).st_mtime_ns
+        while os.stat(me).st_mtime_ns == version:
+            try:
+                now = json.dumps(snapshot(load()))
+            except (subprocess.TimeoutExpired, ValueError):
+                now = last
+            if now != last:
+                print(now, flush=True)
+                last = now
+            if select.select([0], [], [], 1)[0] and not os.read(0, 4096):
+                break
+    except KeyboardInterrupt:
+        pass
+    except OSError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), 1)        # nobody reads this any more, so do not complain at the end
+
+
+def go(pane, wait=8):
+    """Show this Claude in the window you used last. Waits a moment for a window that is still opening."""
+    end = time.monotonic() + wait
+    while True:
+        data = load()
+        if not data or pane not in [a["target"] for a in data["agents"]]:
+            sys.exit("This Claude is not there any more.")
+        if data["client"]:
+            return jump(data, pane)
+        if time.monotonic() > end:
+            sys.exit("tmux is not open in any window. Run: claude-sidebar")
+        time.sleep(0.2)
+
+
 def plural(n, word):
     return f"{n} {word}" + ("" if n == 1 else "s")
 
@@ -1143,6 +1191,10 @@ if __name__ == "__main__":
             go_next(sys.argv[2] if len(sys.argv) > 2 else "")
         except (subprocess.TimeoutExpired, OSError, ValueError):
             pass            # tmux would show an error over your screen
+    elif sys.argv[1:] == ["watch"]:
+        watch()
+    elif sys.argv[1:2] == ["go"] and len(sys.argv) == 3:
+        go(sys.argv[2])
     elif sys.argv[1:] == ["list"]:
         Sidebar().run()
     elif sys.argv[1:2] == ["focus"]:

@@ -40,6 +40,7 @@ With the mouse: click opens, right-click closes.
 
 - **Status:** Claude Code hooks call `claude-sidebar hook`, which stores the status on Claude's own tmux pane. It disappears when the pane does.
 - **The frame:** the sidebar runs in a second, bare tmux wrapped around yours. Closing the window only detaches, so your sessions keep running.
+- **For other programs:** `claude-sidebar watch` prints the list as a line of JSON whenever it changes, and `claude-sidebar go` with an id from that list shows that Claude. The [top bar](../claude-topbar/README.md) uses both.
 - **Files:** `claude-sidebar` is the whole program: Python, no packages to install. `install.py` adds the lines from `tmux.conf` and `ghostty.conf` to your settings, and the hooks to `~/.claude/settings.json`.
 
 ## Why it is the way it is

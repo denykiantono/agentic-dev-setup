@@ -1,0 +1,40 @@
+/* The colours are Catppuccin Mocha, the same as in the sidebar. Blue only means "here". */
+.claude-topbar-bar { spacing: 16px; padding: 0 4px; }
+.claude-topbar-group { spacing: 6px; }
+.claude-topbar-small { width: 28px; height: 28px; }
+.claude-topbar-big { width: 52px; height: 52px; }
+.claude-topbar-word { font-weight: bold; border-radius: 6px; padding: 1px 8px; }
+.claude-topbar-needs { background-color: #fab387; color: #181825; }
+.claude-topbar-done { background-color: #a6e3a1; color: #181825; }
+.claude-topbar-work { color: #cba6f7; padding: 1px 0; }
+.claude-topbar-turn { color: #94e2d5; padding: 1px 0; }
+.claude-topbar-idle { color: #a6adc8; padding: 1px 0; font-weight: normal; }
+
+.claude-topbar-menu { background-color: #181825; border: 1px solid #313244; border-radius: 16px; padding: 12px; width: 430px; color: #cdd6f4; }
+.claude-topbar-cards { spacing: 8px; }
+.claude-topbar-none { color: #a6adc8; padding: 8px 12px; }
+
+.popup-menu-item.claude-topbar-card { spacing: 12px; border-radius: 10px; padding: 8px 12px 8px 8px; border: 2px solid transparent; background-gradient-direction: horizontal; color: #cdd6f4; }
+.popup-menu-item.claude-topbar-card-needs { background-gradient-start: #684234; background-gradient-end: #3e3036; }
+.popup-menu-item.claude-topbar-card-done { background-gradient-start: #24463a; background-gradient-end: #272c3a; }
+.popup-menu-item.claude-topbar-card-turn { background-gradient-start: #213c42; background-gradient-end: #262a3a; }
+.popup-menu-item.claude-topbar-card-work { background-gradient-start: #382d52; background-gradient-end: #27283a; }
+.popup-menu-item.claude-topbar-card:selected, .popup-menu-item.claude-topbar-card:focus, .popup-menu-item.claude-topbar-card:hover { border: 2px solid #eff1f5; }
+
+.claude-topbar-title { font-weight: bold; color: #cdd6f4; }
+.claude-topbar-say { color: #a6adc8; }
+.claude-topbar-say-needs { color: #fab387; }
+.claude-topbar-foot { spacing: 8px; margin-top: 4px; }
+.claude-topbar-dim { color: #a6adc8; font-weight: normal; }
+.claude-topbar-here { color: #89b4fa; font-weight: bold; }
+.claude-topbar-status-needs { color: #fab387; font-weight: bold; }
+.claude-topbar-status-done { color: #a6e3a1; font-weight: bold; }
+.claude-topbar-status-turn { color: #94e2d5; font-weight: bold; }
+.claude-topbar-status-work { color: #cba6f7; font-weight: bold; }
+
+.popup-menu-item.claude-topbar-line { spacing: 8px; border-radius: 8px; padding: 3px 12px; border: 2px solid transparent; }
+.popup-menu-item.claude-topbar-line:selected, .popup-menu-item.claude-topbar-line:focus, .popup-menu-item.claude-topbar-line:hover { background-color: #27283a; border: 2px solid #eff1f5; }
+.popup-menu-item.claude-topbar-dance { spacing: 8px; padding: 10px 14px 0 14px; }
+.claude-topbar-tempo { border-radius: 8px; padding: 4px 12px; color: #a6adc8; background-color: #27283a; }
+.claude-topbar-tempo:hover, .claude-topbar-tempo:focus { background-color: #45475a; color: #cdd6f4; }
+.claude-topbar-tempo:checked { background-color: #cdd6f4; color: #181825; font-weight: bold; }

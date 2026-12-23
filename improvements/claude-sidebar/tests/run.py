@@ -732,6 +732,39 @@ def next_(w):
     w.check("if only the one in front of you waits, it says that", lambda: "Only this Claude is waiting for you" in w.screen())
 
 
+def outside(w):
+    """What other programs use, such as the one in the top bar: watch and go."""
+    example(w)
+    env = {k: v for k, v in w.env.items() if k != "TMUX"}
+    watch = subprocess.Popen([w.program, "watch"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    lines = []
+    threading.Thread(target=lambda: lines.extend(iter(watch.stdout.readline, "")), daemon=True).start()
+    last = lambda: {c["window"]: c for c in json.loads(lines[-1])["claudes"]}
+    w.check("watch gives every Claude with its state", lambda: {name: c["state"] for name, c in last().items()} ==
+            {"checkout": "needs", "orders": "work", "map": "done", "search": "work", "trips": "turn", "backup": "idle"})
+    w.record(last()["checkout"]["say"].startswith("Should the discount") and last()["map"]["say"].startswith("Delayed trains") and not last()["orders"]["say"],
+             "with the question or the answer", str(last()))
+    now = len(lines)
+    time.sleep(2.2)
+    w.same("it stays silent while nothing changes", len(lines), now)
+    w.claude("travel-app:search.1", "done", "Let people search by station name", said="Found it.")
+    w.check("and tells a change right away", lambda: len(lines) == now + 1 and last()["search"]["say"] == "Found it.", 3)
+
+    go = lambda pane: subprocess.run([w.program, "go", pane], env=env, capture_output=True, text=True, timeout=15)
+    gone = go("%999")
+    w.record(gone.returncode and "not there any more" in gone.stderr, "go to a Claude that is closed says so", gone.stderr)
+    going = subprocess.Popen([w.program, "go", last()["search"]["id"]], env=env)
+    time.sleep(0.5)
+    waited = going.poll() is None
+    w.start(f"{TMUX} -L {w.names['inner']} attach -t webshop")
+    w.check("go waits for a window that is still opening, and then shows that Claude", lambda: waited and w.at() == "travel-app:search.1")
+    w.check("watch knows where you are", lambda: [name for name, c in last().items() if c["here"]] == ["search"])
+    time.sleep(2.2)
+    w.same("and never marks an answer as seen", last()["search"]["state"], "done")
+    watch.stdin.close()
+    w.check("watch stops when its reader goes away", lambda: watch.poll() == 0, 4)
+
+
 def size_(w):
     """The made-up day has to fit in a short list, and everything in it has to stay within reach."""
     example(w)
@@ -1051,7 +1084,7 @@ def install(w):
 
 
 GROUPS = {"hooks": (hooks, "map"), "map": (map_, "map"), "manage": (manage, "map"), "cards": (cards, "map"), "notify": (notify, "map"),
-          "turns": (turns, "map"), "next": (next_, "map"), "size": (size_, "map"), "alive": (alive_, "map"),
+          "turns": (turns, "map"), "next": (next_, "map"), "outside": (outside, "map"), "size": (size_, "map"), "alive": (alive_, "map"),
           "frame": (frame, "urgent"), "ghostty": (ghostty, "urgent"), "install": (install, "map")}
 
 
