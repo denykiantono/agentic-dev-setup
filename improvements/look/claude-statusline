@@ -1,0 +1,118 @@
+#!/usr/bin/python3 -IS
+"""claude-statusline: the line under Claude Code's prompt. For Linux and macOS.
+
+  Opus 5.6 xhigh   context ▰▰▰▱▱▱▱▱ 42%   5 hours 23% until 18:00   week 41% until Thu 09:00   webshop on main
+
+Claude Code sends the facts as JSON on stdin. A part without data is left out, so the
+limits only appear after the first answer. Percentages turn yellow at 70 and red at 90.
+In a narrow window the parts get shorter, and then the least important ones go.
+"""
+import json, os, re, sys, time
+
+TEXT, DIM, YELLOW, RED, MAUVE, GREEN = "205;214;244", "147;153;178", "249;226;175", "243;139;168", "203;166;247", "166;227;161"
+
+
+def ink(text, colour, bold=False):
+    return f"\x1b[{'1;' if bold else ''}38;2;{colour}m{text}\x1b[0m"
+
+
+def get(data, *path):
+    """A value deep in the data, or None when any step is missing or has another form."""
+    for key in path:
+        data = data.get(key) if isinstance(data, dict) else None
+    return data
+
+
+def percent(value):
+    number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    return max(0, round(value)) if number and value == value and abs(value) < 1e6 else None
+
+
+def heat(share):
+    return RED if share >= 90 else YELLOW if share >= 70 else TEXT
+
+
+def moment(stamp):
+    """When a limit starts again: the time, with the day if that is not today."""
+    now = time.time()
+    if not isinstance(stamp, (int, float)) or not now < stamp < now + 400 * 86400:
+        return ""                                           # not a time, or it has passed already
+    then = time.localtime(stamp)
+    if time.strftime("%F", then) == time.strftime("%F"):
+        return time.strftime("%H:%M", then)
+    return time.strftime("%a %H:%M", then) if stamp - now < 6 * 86400 else f"{then.tm_mday} {time.strftime('%b %H:%M', then)}"
+
+
+def branch(folder):
+    """The branch that is checked out, read from Git's own files, so no program has to be started."""
+    while folder and os.path.isabs(folder):
+        git = os.path.join(folder, ".git")
+        try:
+            if os.path.isfile(git):                         # a worktree or submodule points to the real place
+                with open(git, encoding="utf-8") as f:
+                    git = os.path.join(folder, f.read().split("gitdir:", 1)[1].strip())
+            with open(os.path.join(git, "HEAD"), encoding="utf-8") as f:
+                head = f.read().strip()
+            return head[len("ref: refs/heads/"):] if head.startswith("ref: refs/heads/") else head[:7]
+        except (OSError, IndexError, ValueError):
+            pass
+        if os.path.dirname(folder) == folder:
+            break
+        folder = os.path.dirname(folder)
+    return ""
+
+
+def limit(name, data, times):
+    used = percent(get(data, "used_percentage"))
+    if used is None:
+        return ""
+    until = moment(get(data, "resets_at")) if times else ""
+    return ink(name + " ", DIM) + ink(f"{used}%", heat(used), True) + (ink(" until " + until, DIM) if until else "")
+
+
+def line(data, level):
+    """The whole line. Every level is shorter than the one before."""
+    model = str(get(data, "model", "display_name") or get(data, "model", "id") or "")
+    effort = str(get(data, "effort", "level") or "")
+    share = percent(get(data, "context_window", "used_percentage"))
+    folder = get(data, "workspace", "current_dir") or get(data, "cwd")
+    folder = folder if isinstance(folder, str) else ""
+    on, place = branch(folder), os.path.basename(folder.rstrip("/"))
+    short, longest = level >= 2, (60, 40, 30, 20, 15, 12)[level]
+    on = on if len(on) <= longest else on[:longest - 1] + "…"
+    parts = [ink(model, MAUVE, True) + (ink(" " + effort, DIM) if effort and level < 2 else "") if model else ""]
+    if share is not None:
+        full = min(8, round(share * 8 / 100))
+        bar = ink("▰" * full, heat(share)) + ink("▱" * (8 - full), "88;91;112") + " " if level < 1 else ""
+        parts.append(ink("ctx " if short else "context ", DIM) + bar + ink(f"{share}%", heat(share), True))
+    if level < 5:
+        parts.append(limit("5h" if short else "5 hours", get(data, "rate_limits", "five_hour"), level < 4))
+        parts.append(limit("wk" if short else "week", get(data, "rate_limits", "seven_day"), level < 3))
+    if on:
+        parts.append((ink(place, TEXT) + ink(" on ", DIM) if place and level < 3 else "") + ink(on, GREEN, True))
+    elif place and level < 3:
+        parts.append(ink(place, TEXT))
+    return "   ".join(part for part in parts if part)
+
+
+def main():
+    sys.stdin.reconfigure(encoding="utf-8", errors="replace")       # also when no language is set
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        return
+    try:
+        room = int(os.environ.get("COLUMNS") or 0) - 4      # Claude Code keeps four columns for itself
+    except ValueError:
+        room = 0
+    for level in range(6):
+        text = line(data, level)
+        if room <= 0 or len(re.sub(r"\x1b\[[0-9;]*m", "", text)) <= room:
+            break
+    if text:
+        print(text)
+
+
+if __name__ == "__main__":
+    main()

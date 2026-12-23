@@ -1,0 +1,7 @@
+{
+  "uuid": "claude-topbar@agentic-dev-setup",
+  "name": "Claude in the top bar",
+  "description": "Shows which Claude Code sessions work, need you or are finished, with a little dancer for each one. Reads the list from claude-sidebar.",
+  "url": "https://github.com/denykiantono/agentic-dev-setup",
+  "shell-version": ["46"]
+}
