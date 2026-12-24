@@ -26,7 +26,6 @@ import base64
 import fnmatch
 import hashlib
 import html
-from html.parser import HTMLParser
 import json
 import math
 import os
@@ -34,6 +33,8 @@ import posixpath
 import re
 import subprocess
 import sys
+from difflib import SequenceMatcher
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote as url_quote
 
@@ -98,6 +99,10 @@ class Measure(HTMLParser):
     def handle_data(self, data):
         if not self.hidden:
             self.words += len(data.split())
+
+
+def minutes(seen):
+    return seen.words / WORDS_PER_MINUTE + seen.lines * SECONDS_PER_CODE_LINE / 60
 
 
 class Words(HTMLParser):
@@ -915,10 +920,7 @@ class Builder:
                 if self.page["groups"][g].get("read") != "closely" or sort_of(f["path"]) != "program":
                     continue
                 for a, b in sheet.pieces(rows):
-                    plain = {k: re.sub(r"<[^>]*>", "", html.unescape(sheet.html[k])).strip() for k in range(max(0, a - 12), min(len(sheet), b + 12))}
-                    here = [k for k in range(a, b) if k in rows and plain[k]]
-                    if any(IMPORT.match(x) for x in plain.values()):
-                        here = [k for k in here if not IMPORT.match(plain[k]) and not IN_IMPORT.match(plain[k])]
+                    here = self.meant(sheet, a, b, rows)
                     gone = sum(sheet.sign[k] == "-" for k in here)
                     if max(gone, len(here) - gone) > 3:
                         old = gone == len(here)
@@ -927,6 +929,15 @@ class Builder:
             if bare:
                 self.bad(f"group {g + 1}", f"is to be read closely, but nothing explains these changes: {', '.join(bare)}. Add pieces to 'code', in the group that each one belongs to.")
             self.rest.append(left)
+
+    @staticmethod
+    def meant(sheet, a, b, rows):
+        """The rows that may need an explanation: no empty lines and no imports."""
+        plain = {k: html.unescape(re.sub(r"<[^>]*>", "", sheet.html[k])).strip() for k in range(max(0, a - 12), min(len(sheet), b + 12))}
+        here = [k for k in range(a, b) if k in rows and plain[k]]
+        if any(IMPORT.match(x) for x in plain.values()):
+            here = [k for k in here if not IMPORT.match(plain[k]) and not IN_IMPORT.match(plain[k])]
+        return here
 
     def code_of(self, sheet, a, b, notes, state):
         """One excerpt of a file with its changes, and unchanged lines around it."""
@@ -972,7 +983,7 @@ class Builder:
 
     def code(self):
         """The last part of the page: all changes, group by group, with explanations. Or, without a change, the chosen code."""
-        out, room, self.hidden_rows, self.explained = [], MOST_ROWS[1], 0, 0
+        out, room, self.hidden_rows, self.explained, self.took = [], MOST_ROWS[1], 0, 0, {}
         for g, (group, pieces) in enumerate(zip(self.page.get("groups") or [], self.pieces), 1):
             body, titles = "", []
             for n, (piece, places) in enumerate(pieces, 1):
@@ -994,6 +1005,8 @@ class Builder:
                         notes[tuple(rows)] = (self.prose(text, f"{where}, note on {lines}", block=False), got[1], got[2])
                     self.told.setdefault(sheet.path, {}).update(notes)
                     state = self.state_of(sheet) if sheet.path not in seen else None
+                    if self.target["kind"] == "change" and not any(k in sheet.changed for k in range(a, b)):
+                        state = "quickly", "not changed" if not sheet.changed else "not changed here"
                     seen.add(sheet.path)
                     self.explained += sum(k in sheet.changed for k in range(a, b))
                     blocks += self.code_of(sheet, a, b, notes, state)
@@ -1002,6 +1015,8 @@ class Builder:
                 body += f'<article class="piece" id="code-{g}-{n}"><h4>{g}.{n} {title}</h4>{self.prose(piece.get("say"), where)}{blocks}</article>'
             if len(titles) > 2:
                 body = f'<ol class="titles">{"".join(titles)}</ol>' + body
+            if pieces:
+                self.took[g] = minutes(Measure(body))
             left = ""
             for n, (f, sheet, rows) in enumerate(self.rest[g - 1], 1):
                 inner, budget, put = self.picture(f), min(MOST_ROWS[0], room), 0
@@ -1030,7 +1045,7 @@ class Builder:
                     self.bad(f"group {g}", "has no changes left, because other groups show all of them. Leave this group out, and name its files in one of those.")
                 continue
             read = group.get("read") if group.get("read") in self.READ else "quickly"
-            out.append(f'<details class="code" id="code-{g}"><summary><h3>{g}. {self.plain(group.get("name"))}</h3> <span class="size">{self.sizes[g - 1]}</span>'
+            out.append(f'<details class="code" id="code-{g}"><summary><h3>{g}. {self.plain(group.get("name"))}</h3> <span class="size">{self.sizes[g - 1]}{f", about {max(1, round(self.took[g]))} min" if g in self.took else ""}</span>'
                        f' <span class="tag {read}">{self.READ[read]}</span></summary><div class="folded">{body}</div></details>')
         return "".join(out)
 
@@ -1117,6 +1132,15 @@ class Builder:
         """Removed program lines that nothing on the page explains or links to. Lost behaviour hides there."""
         for f in self.target["files"] if self.target["kind"] == "change" else []:
             left = sorted(self.marks(True, f["old"]) - self.used.get((True, f["old"]), set())) if sort_of(f["path"]) == "program" else []
+            if left:
+                sheet, gone = self.sheet(f["status"] == "deleted", f["old"] if f["status"] == "deleted" else f["path"]), set(left)
+                left = []
+                for a, b in sheet.pieces({k for k in sheet.changed if sheet.sign[k] == "+" or sheet.old[k] in gone}):
+                    here = self.meant(sheet, a, b, sheet.changed)
+                    words = {k: re.findall(r"\w+", html.unescape(re.sub(r"<[^>]*>", "", sheet.html[k]))) for k in here}
+                    came = [words[k] for k in here if sheet.sign[k] == "+"]
+                    # A line that comes back with a small change is not lost: the page marks what differs.
+                    left += [sheet.old[k] for k in here if sheet.sign[k] == "-" and not any(SequenceMatcher(None, words[k], x).ratio() > 0.5 for x in came)]
             if left:
                 spans, a = [], left[0]
                 for x, y in zip(left, left[1:] + [None]):
@@ -1236,7 +1260,7 @@ class Builder:
                 if came and part != came and not any({l.get("from"), l.get("to")} == {came, part} for l in self.links):
                     self.bad(spot, f"no arrow connects '{came}' and '{part}'. Add the arrow, or name the part this step comes from with 'from'. When the work only returns to this part, name the part itself.")
                 shows = self.get(step, "show", spot, list)
-                values = {k: str(v) for k, v in (step.get("values") or {}).items()}
+                values = {k: str(v).replace("`", "") for k, v in (step.get("values") or {}).items()}
                 if len(values) > 5:
                     self.bad(spot, f"has {len(values)} values. Show at most 5: what this step changes or uses.")
                 was, parts_here = dict(now), split and s == split
@@ -1513,7 +1537,7 @@ class Builder:
         def button(m):
             path, row, label = m.groups()
             if path not in index:
-                return f"<code>{html.escape(path)}</code>" if label == path else ""
+                return f"<code>{html.escape(path)}</code>" if label == path else ' <span class="size">The whole file is too long for this page.</span>' if path in self.left_out else ""
             name = f"<code>{html.escape(path)}</code>" if label == path else label
             spoken = "" if label == path else f' aria-label="{label} {html.escape(path)}"'
             return f'<button type="button" class="{"ref" if label == path else "whole"}" data-file="{index[path]}" data-row="{row}"{spoken}>{name}</button>'
@@ -1524,7 +1548,6 @@ class Builder:
         # Count what the finished page shows, section by section. The code beside the steps is counted apart, because it is optional.
         page = (ASSETS / "page.html").read_text()
         body = re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: fill.get(m[1], m[0]), page[page.index("<main>"):page.index("</main>")])
-        minutes = lambda seen: seen.words / WORDS_PER_MINUTE + seen.lines * SECONDS_PER_CODE_LINE / 60
         names = {"start": ("Overview", [])} | {key: (name, below) for key, name, _, below in sections}
         at = [(body.index(f'id="{key}"'), key) for key in names] + [(len(body), "")]
         open_risk = lambda label: re.sub(r"^(Risk .*?[.])", r"<b>\1</b>", label)
@@ -1536,7 +1559,8 @@ class Builder:
             name, below = names[key]
             if key != "code":
                 each.append(f"{html.unescape(name)} {minutes(seen):.1f}")
-            long = f" <span>{round(minutes(seen))} min</span>" if minutes(seen) >= 0.75 and key != "code" else ""  # shorter parts carry no time
+            took = minutes(seen) if key != "code" else sum(self.took.values())
+            long = f" <span>{round(took)} min</span>" if took >= 0.75 else ""  # shorter parts carry no time
             nav += f'<a href="#{key}">{name}{long}</a>'
             nav += "".join(f'<a class="sub" href="#{i}">{open_risk(label) if status else label}</a>' for i, label, status in below)
         extra = MORE_MINUTES * max(0, len(purposes) - 1)
@@ -1562,7 +1586,7 @@ class Builder:
         dialogs = self.WHOLE_MARK.sub(button, dialogs) + (
             '<dialog id="file" aria-label="Whole file"><form method="dialog"><strong></strong><button type="button" data-go="-1">Previous change</button><button type="button" data-go="1">Next change</button><button>Close</button></form><div class="rows"></div></dialog>'
             f'<script type="application/json" id="files">{files}</script>' if index else "")
-        fill |= {"MINUTES": str(max(1, round(core))), "CODE_MINUTES": str(max(1, round(beside))), "ALL": " All changed lines are at the end, group by group." if t["kind"] == "change" else "", "NAV": nav, "DIALOGS": dialogs,
+        fill |= {"MINUTES": str(max(1, round(core))), "CODE_MINUTES": str(max(1, round(beside))), "ALL": (" All changed lines are at the end, group by group" + (f": about {max(1, round(sum(self.took.values())))} minutes for the explained ones." if self.took else ".")) if t["kind"] == "change" else "", "NAV": nav, "DIALOGS": dialogs,
                  "CSS": (ASSETS / "page.css").read_text(), "JS": (ASSETS / "page.js").read_text()}
         out = re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: fill[m[1]], (ASSETS / "page.html").read_text())
         (self.folder / "page.html").write_bytes(out.encode("utf-8", "replace"))
@@ -1576,6 +1600,8 @@ class Builder:
             total = sum(len(self.sheet(f["status"] == "deleted", f["old"] if f["status"] == "deleted" else f["path"]).changed) for f in t["files"])
             print(f"All {total:,} changed lines are on the page, {self.explained:,} of them explained." if not self.hidden_rows
                   else f"{total - self.hidden_rows:,} of {total:,} changed lines are on the page, {self.explained:,} of them explained. The rest did not fit, and the page says so.")
+        if self.took:
+            print(f"The explained code takes about {sum(self.took.values()):.0f} minutes: {', '.join(f'group {g} {x:.1f}' for g, x in self.took.items())}.")
         print(f"{len(index)} whole files are on the page" + (f", {len(self.left_out)} were too large: {', '.join(self.left_out[:5])}{' and more' if len(self.left_out) > 5 else ''}." if self.left_out else "."))
         if self.notes:
             print("Look at these once. They do not stop the build:")
@@ -1591,7 +1617,8 @@ class Builder:
     def doubts(self):
         if self.absolute:
             print("One exception makes each of these sentences wrong. Try to find it:")
-            for where, sentence in dict.fromkeys(self.absolute):
+            beside = lambda x: bool(re.match(r"group \d+, code", x[0]))
+            for where, sentence in sorted(dict.fromkeys(self.absolute), key=lambda x: (beside(x), not re.match("risk|weak_spot|idea|what", x[0]))):
                 print(f"  {where}: {sentence}")
 
 

@@ -173,7 +173,7 @@ def whole_changes(tmp):
     code, said = page("start", "--repo", repo, "--commit", "HEAD", "--out", out)
     folder = next(out.glob("*"))
     p = sample() | {"why": {"from": "unknown", "text": "Nobody said."}, "idea": "Lines.", "what": "Lines.", "corrected": []}
-    p["groups"] = [{"name": "Lines", "say": "Some.", "files": ["a.go"], "read": "closely", "code": [{"title": "Early", "say": "They change.", "show": [{"ref": "a.go:5-9"}, {"ref": "a.go:100-101"}]}]},
+    p["groups"] = [{"name": "Lines", "say": "Some.", "files": ["a.go"], "read": "closely", "code": [{"title": "Early", "say": "They change.", "show": [{"ref": "a.go:5-9"}, {"ref": "a.go:100-101"}, {"ref": "a.go:20-22"}]}]},
                    {"name": "The rest", "say": "All.", "files": ["*"], "read": "quickly"}]
     part = lambda i, ref, x: {"id": i, "name": i, "does": "holds lines", "ref": ref, "at": [x, 1]}
     p["map"] = {"parts": [part("a", "a.go:1-10", 1), part("b", "end.txt:1", 2), part("c", "here.py:1-3", 3)], "links": [{"from": "a", "to": "b", "label": "lines", "ref": "a.go:6"}, {"from": "b", "to": "c", "label": "lines", "ref": "here.py:2"}]}
@@ -198,6 +198,8 @@ def whole_changes(tmp):
                 want.setdefault(name, []).append(("gone", str(a))); a += 1
             elif a + b and line[:1] == "+":
                 want.setdefault(name, []).append(("added", str(b))); b += 1
+    ok(html.count("not changed here</span>") == 1, "unchanged lines of a changed file are marked")
+    ok("old:a.go" not in said and "never mentions: old:gone.py lines 1-2" in said, "a line that came back with a small change is not reported as lost, a deleted file is", said)
     got = shown(html)
     ok({k: sorted(v) for k, v in got.items() if v} == {k: sorted(v) for k, v in want.items()}, "exactly the lines of git diff are on the page, for every kind of change", (got, want))
     ok(html.count("data:image/png;base64,") == 2 and "Renamed. No line changed." in html, "a picture is shown before and after, and a rename says so")
@@ -369,6 +371,7 @@ def main():
         ok("claude --resume abc-123" in core, "the page can open its session again")
         _, said, _ = build(lambda p: p["groups"][0]["code"][0]["show"][0].update(ref="shop/pay.py:3-8", notes={}))
         ok("old:shop/pay.py lines 2" in said, "removed code that the page never explains is reported", said)
+        ok(re.search(r"The explained code takes about \d+ minutes: group 1 \d", said) and re.search(r"about \d+ min</span>", html), "each group says how long its explained code takes", said)
         ok("So it goes on." not in core and "So it goes on." in html, "'more' stands beside the code, not in the text")
         ok(html and "<b>here</b>" not in html and "&lt;b&gt;here" in html, "HTML in the text is shown as text")
         ok(html and "&lt;img" in html and "<img" not in html, "HTML in a file name is shown as text")
