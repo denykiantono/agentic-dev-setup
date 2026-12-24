@@ -108,7 +108,7 @@
   });
   const arrive = () => {
     const to = location.hash && document.getElementById(location.hash.slice(1)), hit = to && find(to);
-    if (to && to.closest('#code')) { unfold(to); to.scrollIntoView(); }
+    if (to && to.closest('#code details:not([open])')) { unfold(to); to.scrollIntoView(); }  // if it was open, the browser is there already
     if (!hit) return;
     choose(hit);
     if (!wide.matches) hit.s.fold.open = true;
@@ -140,12 +140,14 @@
     if (sheet.dataset.file !== el.dataset.file) {
       sheet.dataset.file = el.dataset.file;
       one('strong', sheet).textContent = f.path + (f.was ? `, was ${f.was}` : '');
+      sheet.setAttribute('aria-label', `Whole file ${f.path}`);
       list.innerHTML = rows(f, 0, f.sign.length, f.notes);
     }
     const lines = all('.row', list);
     all('[data-go]', sheet).forEach((b) => b.hidden = !/[+-]/.test(f.sign));
     lines.forEach((x, i) => x.classList.toggle('aim', i === at));
-    if (!sheet.open) sheet.showModal();
+    if (sheet.open) sheet.close();  // it may lie below the window that asked for it
+    sheet.showModal();
     sheet.scrollTop = 0;
     if (at > 3) lines[at - 3].scrollIntoView({block: 'start'});
   }
@@ -162,14 +164,15 @@
     if (!f) return;
     const edge = (up) => {
       const b = document.createElement('button'), left = () => up ? +el.dataset.from : f.sign.length - el.dataset.to;
-      const say = () => { const n = Math.min(20, left()); b.textContent = `Show ${n} more line${n > 1 ? 's' : ''} ${up ? 'above' : 'below'}`; b.hidden = !n; };
+      const say = () => { const n = Math.min(20, left()); b.textContent = `Show ${n} more line${n > 1 ? 's' : ''} ${up ? 'above' : 'below'}`; b.setAttribute('aria-label', `${b.textContent} in ${f.path}`); b.hidden = !n; };
       b.type = 'button';
       b.className = 'unfold';
       b.onclick = () => {
         const n = Math.min(20, left()), from = up ? el.dataset.from - n : +el.dataset.to;
-        list.insertAdjacentHTML(up ? 'afterbegin' : 'beforeend', rows(f, from, from + n));
+        list.insertAdjacentHTML(up ? 'afterbegin' : 'beforeend', rows(f, from, from + n, f.notes));
         up ? el.dataset.from = from : el.dataset.to = from + n;
         say();
+        if (b.hidden) button.focus({preventScroll: true});
       };
       say();
       up ? list.before(b) : list.after(b);
@@ -186,8 +189,7 @@
     if (el.dataset.open) look(el);
     else if (el.dataset.file) whole(el);
     else {
-      const d = el.closest('dialog');
-      if (d) d.close();
+      all('dialog[open]').forEach((d) => d.close());
       unfold(document.getElementById(el.getAttribute('href').slice(1)));  // before the browser scrolls to it
     }
   });

@@ -145,6 +145,7 @@ def everything(repo, build, refused, html):
     ok("All 100 changed lines are on the page, 6 of them explained" in said, "the build counts them", said)
     refused("a changed line in two groups", lambda p: p["groups"][2].update(code=[piece("shop/pay.py:4-5")]), "that group 1, code 1 already shows")
     refused("a group to read closely with a change that nobody explains", lambda p: p["groups"][0]["code"][0]["show"][0].update(ref="shop/bank.py:1-2", notes={}), "nothing explains these changes: shop/pay.py:2-7.")
+    refused("a group without changes of its own", lambda p: p["groups"][1].update(files=["tests/*"]) or p["groups"][0]["code"].append(piece("tests/test_pay.py:1-2")), "group 2: has no changes left")
     refused("a note outside its lines", lambda p: p["groups"][0]["code"][0]["show"][0].update(notes={"old:4-9": "x"}), "the note on old:4-9 is outside")
     refused("too much code in one piece", lambda p: p["groups"][0].update(code=[{"title": "All", "say": "Much.", "show": [{"ref": "long.py:1-81"}]}]), "Show at most 80")
     code, said, html = build(lambda p: p["groups"][0]["code"].append(piece("shop/bank.py:1-2", notes={"1": "It finds a row."})))

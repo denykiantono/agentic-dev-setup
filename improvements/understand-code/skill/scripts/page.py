@@ -147,7 +147,7 @@ class Repo:
     def text(self, sha, path):
         if (sha, path) not in self._files:
             kind = (self.git("ls-tree", sha, "--", path, check=False).split() + ["", "", ""])[1:3]
-            self._files[sha, path] = (self.git("show", f"{sha}:{path}").replace("\r\n", "\n") if kind[0] == "blob"
+            self._files[sha, path] = (self.git("show", f"{sha}:{path}").replace("\r\n", "\n").replace("\1", "\u2401") if kind[0] == "blob"
                                       else f"Subproject commit {kind[1]}\n" if kind[0] == "commit" else None)
         return self._files[sha, path]
 
@@ -548,7 +548,7 @@ class Builder:
                 link = f"pull/{number[1]}/files#diff-{hashlib.sha256(sheet.path.encode()).hexdigest()}{side}{first}" + (f"-{side}{last}" if last > first else "")
             else:
                 link = f"blob/{t['base' if old else 'head']}/{url_quote(path)}{'?plain=1' if path.endswith('.md') else ''}#L{first}-L{last}"
-            out += f' <a href="https://github.com/{html.escape(t["github"])}/{html.escape(link)}" target="_blank" rel="noopener">GitHub</a>'
+            out += f' <a href="https://github.com/{html.escape(t["github"])}/{html.escape(link)}" target="_blank" rel="noopener" aria-label="GitHub, {html.escape(sheet.path)}">GitHub</a>'
         return out
 
     def travel(self):
@@ -931,9 +931,11 @@ class Builder:
             if left:
                 body += f"<h4>{'Also changed' if pieces else 'The changes'}, without explanations</h4>{left}"
             if not body:
+                if self.target["kind"] == "change":
+                    self.bad(f"group {g}", "has no changes left, because other groups show all of them. Leave this group out, and name its files in one of those.")
                 continue
             read = group.get("read") if group.get("read") in self.READ else "quickly"
-            out.append(f'<details class="code" id="code-{g}"><summary><span class="name">{g}. {self.plain(group.get("name"))}</span> <span class="size">{self.sizes[g - 1]}</span>'
+            out.append(f'<details class="code" id="code-{g}"><summary><h3>{g}. {self.plain(group.get("name"))}</h3> <span class="size">{self.sizes[g - 1]}</span>'
                        f' <span class="tag {read}">{self.READ[read]}</span></summary><div class="folded">{body}</div></details>')
         return "".join(out)
 
@@ -1418,7 +1420,8 @@ class Builder:
             if path not in index:
                 return f"<code>{html.escape(path)}</code>" if label == path else ""
             name = f"<code>{html.escape(path)}</code>" if label == path else label
-            return f'<button type="button" class="{"ref" if label == path else "whole"}" data-file="{index[path]}" data-row="{row}">{name}</button>'
+            spoken = "" if label == path else f' aria-label="{label} {html.escape(path)}"'
+            return f'<button type="button" class="{"ref" if label == path else "whole"}" data-file="{index[path]}" data-row="{row}"{spoken}>{name}</button>'
 
         body = self.WHOLE_MARK.sub(button, body)
         fill = {"TITLE": html.escape(title), "SOURCE": html.escape(f"{repo_name(t)}, {what}"), "COMMIT": commit, "UP": up, "BANNER": banner, "CARDS": cards, "SECTIONS": body}
