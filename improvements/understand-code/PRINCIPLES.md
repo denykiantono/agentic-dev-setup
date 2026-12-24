@@ -25,10 +25,11 @@ How to read the strength labels:
 ## 2. Bring scattered code together, grouped by purpose
 
 - **Evidence.** Letovsky and Soloway argue that readers are less likely to recognise a plan when its lines are spread out, because they draw plausible conclusions from one place. Their evidence is six people thinking aloud ([1986](https://www.cs.kent.edu/~jmaletic/cs69995-PC/papers/letovsky-1986-software.pdf)). From interviews, a survey and review logs, Baum et al. conclude that the best reading order is "mainly an optimal grouping of the change parts by relatedness" ([2017](https://tobiasbaum.github.io/rp/optimalordering.pdf)).
-- **Against.** Splitting a change into separate parts did not improve understanding of its reason in an experiment with 28 people ([di Biase et al., 2019](https://arxiv.org/pdf/1805.10978)). Both groups already answered well, so it may have had little room to help. We do not expect grouping alone to teach why.
-- **Strength:** weak to moderate. Studied on code, but as a small observation and as preferences. The one experiment found no gain in understanding.
-- **For the page.** Pieces that only make sense together are shown together, with the rule that joins them. Sections are named after a purpose, never after a file.
-- **Broken if** sections follow files or folders, or two pieces that depend on each other are never linked.
+- **Against.** Splitting a change into separate parts did not improve understanding of its reason in an experiment with 28 people ([di Biase et al., 2019](https://arxiv.org/pdf/1805.10978)). Both groups already answered well, so it may have had little room to help. We do not expect grouping alone to teach why. In a later experiment by Baum et al. with 50 people, mostly professionals, there was "a tendency" that the order of the changes influences how efficient a review is, but they "cannot conclude this reliably" ([2018](https://zenodo.org/records/2001923/files/article.pdf), abstract).
+- **Our own test.** Agents who read a page with grouped and explained code named the purposes of two pull requests hardly better than agents with the plain diff (92% against 88%). They knew more about what could break (100% against 71%). That is not a test with people.
+- **Strength:** weak to moderate. Studied on code, but as a small observation and as preferences. The experiments found no reliable gain.
+- **For the page.** Pieces that only make sense together are shown together, with the rule that joins them. Sections are named after a purpose, never after a file. The changed lines are grouped, not the files, so one file can be split over several groups. A script checks that each changed line is in exactly one of them.
+- **Broken if** sections follow files or folders, two pieces that depend on each other are never linked, or a changed line is missing and the page does not say so.
 
 ## 3. Follow one real example, with its actual values
 
@@ -67,8 +68,8 @@ How to read the strength labels:
 
 - **Evidence.** Placing words beside the thing they explain gave g = 0.63 over 58 comparisons ([Schroeder and Cenkci, 2018](https://eric.ed.gov/?id=EJ1186641), abstract).
 - **Strength:** strong for lessons with text and pictures. Not tested on code pages.
-- **For the page.** The explanation and the real lines are on screen together. The lines in question are marked.
-- **Broken if** the reader has to scroll or open something else to see the lines being explained.
+- **For the page.** The explanation and the real lines are on screen together. The lines in question are marked. In the part with all the code, a note stands directly above its lines, and the whole file opens on the same page.
+- **Broken if** the reader has to scroll or open something else to see the lines being explained, or needs an editor beside the page.
 
 ## 8. Draw only what is in the code
 
