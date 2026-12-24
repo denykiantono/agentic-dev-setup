@@ -1,6 +1,6 @@
 # page.json
 
-The script checks all of this. It first lists the fields of the wrong kind, and then all other problems together. It counts 200 words a minute and 2 seconds per line of visible code. The page itself aims at 7 minutes, about 1,400 words with all labels, and stops at 9, or at 9.5 for a page built with `--checked`, because corrections add words. Each further purpose with its own chapter adds 2. The code beside the steps is counted apart: aim 5, limit 8. Code in other folded parts and in pop-ups is not counted. When it is too long, cut terms, repeats and steps in which nothing changes. Never cut a written reason or a risk to save length.
+The script checks all of this. It first lists the fields of the wrong kind, and then all other problems together. It counts 200 words a minute and 2 seconds per line of visible code. The page itself aims at 7 minutes, about 1,400 words with all labels, and stops at 9, or at 9.5 for a page built with `--checked`, because corrections add words. Each further purpose with its own chapter adds 2. The code beside the steps is counted apart: aim 5, limit 8. The last part, with all the code, is not counted either, and neither is code in other folded parts and in pop-ups. When it is too long, cut terms, repeats and steps in which nothing changes. Never cut a written reason or a risk to save length.
 
 Write to these sizes from the start, in words: the top 170, a group 25, a risk 70, a choice 60, a step 35, a case around its steps 60, a fact under `also` 20. The labels of the page add about a third. **Seven minutes hold about 4 groups, 3 choices, 3 risks, 4 facts under `also`, and 7 steps in two cases.** The limits below are higher than this, and all of them together make a page that is too long. With more risks or written reasons than that, shorten the cases first, and go up to 9 minutes rather than leave one out.
 
@@ -18,7 +18,7 @@ Write to these sizes from the start, in words: the top 170, a group 25, a risk 7
 - A path with a colon in it cannot be shown.
 - Count lines with `git -C REPO show SHA:path | cat -n`. For `old:`, use the base commit.
 
-Blocks of code (`show`) are lists of `{"ref": "...", "mark": "12,15-16", "notes": {"15": "words"}}`. `mark` makes the lines that matter stand out. A note is placed under its line. Both are optional. At most 30 lines each, 15 in a risk, and 40 lines per step. Fewer is better.
+Blocks of code (`show`) are lists of `{"ref": "...", "mark": "12,15-16", "notes": {"15": "words"}}`. `mark` makes the lines that matter stand out. A note stands above its line, like a comment. For several lines, write `"15-22"`. Both are optional. At most 30 lines each, 15 in a risk, and 40 lines per step. Fewer is better. The page carries the whole file too, so the reader can always see more.
 
 ## Reasons
 
@@ -41,7 +41,12 @@ A made-up shop, shortened. A real page has 1 to 6 groups (up to 9 for a whole pr
  "terms": [{"term": "Hold", "meaning": "money that is reserved but not yet taken."}],
 
  "groups": [
-  {"name": "Paying once", "say": "Up to 35 words. What these files achieve together.", "files": ["app/PayController.php", "app/OnceGuard.php", "database/*"], "read": "closely", "risk": 1},
+  {"name": "Paying once", "say": "Up to 35 words. What these files achieve together.", "files": ["app/PayController.php", "app/OnceGuard.php", "database/*"], "read": "closely", "risk": 1,
+   "code": [
+    {"title": "Reserve the order first", "say": "Up to 50 words. What this piece does for the group, and what to look at.",
+     "show": [{"ref": "app/OnceGuard.php:8-30", "notes": {"14-16": "Up to 45 words, above these lines.", "old:12": "This check is gone. The database does it now."}}]},
+    {"title": "Then call the bank", "say": "...", "show": [{"ref": "app/PayController.php:12-40"}, {"ref": "old:app/PayController.php:20-31"}]}
+   ]},
   {"name": "A new look for receipts", "say": "Has nothing to do with paying.", "files": ["views/receipt.php"], "read": "quickly", "note": "The pull request does not mention it."},
   {"name": "Tests", "say": "One click and two clicks. A lost answer from the bank is not tested.", "files": ["tests/*"], "read": "skip"}
  ],
@@ -118,7 +123,13 @@ A made-up shop, shortened. A real page has 1 to 6 groups (up to 9 for a whole pr
 
 - **what.** For an area or a project, write one text of up to 50 words instead of `before` and `now`: what the code does for the person who uses it.
 - **terms.** At most 6. They stand below the map, after the top and the groups. If the top or a group uses such a word, explain it in that sentence.
-- **groups.** Every file belongs to exactly one group: name it, or use a pattern. A full name beats a pattern, and an earlier group beats a later one. Most important first. `read` is `closely`, `quickly` or `skip`. A group marked `closely` needs some of its code on the page. `note` is for what would surprise the reader: not announced, not used yet, moved to an older version. `risk` links the group to its risk.
+- **groups.** Every file belongs to exactly one group: name it, or use a pattern. A full name beats a pattern, and an earlier group beats a later one. Most important first. `read` is `closely`, `quickly` or `skip`. In a change, a file can still have lines in several groups: see `code`. `note` is for what would surprise the reader: not announced, not used yet, moved to an older version. `risk` links the group to its risk.
+- **code,** in a group: the last part of the page, where the reader reads the code itself without an editor. A list of pieces in the order that makes them easy to follow: what the others build on first, then who uses it. A piece has a `title` (10 words), a `say` (50 words) and `show`: one or more places that only make sense together, at most 80 lines in all.
+  - For a change, `path:10-40` also shows the lines that were removed there. For lines that were only removed, use `old:path:10-40`. Unchanged code may be shown too, such as the caller that makes a change matter.
+  - Each changed line belongs to one group. A piece takes its lines out of the group that has the file, so one file can be split over several groups. What no piece shows stays with the group of its file, under "without an explanation". Nothing gets lost.
+  - In a group to read `closely`, every change to program code of more than three lines needs a piece. The script lists the ones that are missing. In the other groups, `code` is for what would surprise a reader.
+  - **Notes** say what the code does not say by itself: why the line is there, what it relies on elsewhere, which value it has in case 1, what happens when it fails, what the removed lines did. Refer to `risk 1` where the risk sits. No note for a line that explains itself. Two to four notes in a piece of 40 lines is normal, none is fine.
+  - For an area or a project it is optional: the few places that a reader has to see. The other files can be opened from the list of files.
 - **group,** in a case, risk or choice: the number of the group it belongs to. Use it when a change has two or more purposes and each has its own case. The page then has one chapter per purpose, with its cases, risks and choices together. Every case needs it then. Risks and choices without it come under "For the whole change". Leave it out everywhere if there is one story.
 - **Short fields.** `title` has at most 14 words, the name of a group or case 8, the `note` of a group 25, `avoid` 30.
 - **map.** 3 to 9 parts. `at` is `[column 1 to 4, row 1 to 3]`. Put the main path from left to right. Arrows connect parts in the same row or in neighbouring rows. `does` has at most 9 words. A name has at most 30 characters, an arrow label at most 34, with short words. Between two rows there is less room for a label. Every part has at least one arrow. A part without `outside` needs a `ref`, and so does every arrow, also one from or to an outside part. A `ref` on the map or in the text covers at most 80 lines: the ones that show the claim.

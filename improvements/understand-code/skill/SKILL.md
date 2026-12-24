@@ -63,7 +63,7 @@ Write 200 to 450 words, in this order, without a file:
 
 1. Why it exists, in one or two sentences. Say if nobody wrote the reason down.
 2. What it does now, and before.
-3. How it works: one real value on its way through the code, as a short numbered list or a small table. Each step names its place as `path:line`.
+3. How it works: one real value on its way through the code, as a short numbered list or a small table. Show the lines that matter in code blocks, a changed one as `diff`, with their `path:line`. The user should not have to open an editor.
 4. What could break, most serious first, with the lines, and what to do about it.
 5. What you did not check.
 
@@ -71,7 +71,7 @@ Try to disprove each sentence in the code before you send it. End with one line:
 
 ## 4. Write page.json
 
-Read `references/page-json.md` for the exact shape, with an example. It is one page to scroll, with its contents at the side. The script puts it in this order: the top, the groups, the map, the choices, the risks, and last the cases step by step. In tests, readers who stopped after five minutes knew more this way than with the cases first. So the choices and risks have to make sense to someone who has only seen the top, the groups and the map. The text takes about 7 minutes and has to make sense alone. The real code of each step stands beside the steps, for those who want proof or depth.
+Read `references/page-json.md` for the exact shape, with an example. It is one page to scroll, with its contents at the side. The script puts it in this order: the top, the groups, the map, the choices, the risks, and last the cases step by step. In tests, readers who stopped after five minutes knew more this way than with the cases first. So the choices and risks have to make sense to someone who has only seen the top, the groups and the map. The text takes about 7 minutes and has to make sense alone. The real code of each step stands beside the steps, for those who want proof or depth. The last part holds all the code, group by group, with your explanations in it. The reader has nothing but this page: no editor, no repository.
 
 Work in this order, which is not the order of the page:
 
@@ -81,7 +81,8 @@ Work in this order, which is not the order of the page:
 4. **The risks.** Most serious first: what breaks something that worked, or stops the user's main job, comes before what happens rarely. Each has a trigger, a result, a cause in named lines and, if there is one, what to do about it. If the sentence would fit any project, it is not a risk of this code.
 5. **The choices.** The decisions that shape this code, with the reason and where it is written. Name an alternative only if it is a real one.
 6. **Also worth knowing.** What someone who takes over this code would ask next: smaller decisions and their written reasons, who is let through or refused, defaults when a setting is missing, what a new role or type would get, what the tests do not catch.
-7. **The top.** Why it exists, what it does (for a change: before and now), the main idea and the most important weak spot. Write this last. Many readers stop after it.
+7. **The code of each group,** in `code`. Cut the change into pieces, not into files: each piece does one thing, and belongs to the group whose purpose it serves, also when another group has the file. Put them in the order in which they are easiest to follow, and explain what the lines do not say themselves. This is where a reviewer reads every line, so it has to be complete for the groups to read closely.
+8. **The top.** Why it exists, what it does (for a change: before and now), the main idea and the most important weak spot. Write this last. Many readers stop after it.
 
 Then compare with your list of reasons from section 2. Each one is on the page, or you know why not.
 
@@ -99,7 +100,7 @@ Rules for the writing:
 python3 SKILL/scripts/page.py build FOLDER --draft
 ```
 
-It lists all problems it can find together, and builds only when they are solved. Fields of the wrong kind come first, and the rest after that. Fix the content, not the check. When it says a name does not appear in the repository, look it up again before you add it to `made_up`.
+It lists all problems it can find together, and builds only when they are solved. Fields of the wrong kind come first, and the rest after that. Fix the content, not the check. For a group to read closely it names the changes that nobody has explained yet: work through that list. When it says a name does not appear in the repository, look it up again before you add it to `made_up`.
 
 After building, it lists removed code that the page never mentions, and sentences with words such as "only", "every" and "nothing". Look at the removed code once more. For each sentence, look for the one exception that makes it wrong.
 
@@ -109,7 +110,7 @@ Then check two things yourself: no sentence at the top may say that something al
 
 In tests, about 1 statement in 20 was still wrong after its writer had checked the page. Start one fresh agent in the background, unless the user asked for a quick page. If you have no tool for that, build the page without a flag and say that nobody else checked it. Give it only this, not your notes or your opinion:
 
-> Work in this order. (1) Repository PATH, commit SHA (before the change: BASE). Subject: TITLE OR AREA. Read the code and write down the three most serious ways it can fail or surprise, without opening the page. (2) Then open FOLDER/page.json. List every statement about why the code exists, what it does, how parts connect and what could break. Try to disprove each one in the code, its callers and its exceptions. Run code in a scratch copy only where that settles it and everything it needs is already installed. (3) Answer with the exact wrong or misleading sentences, the evidence and a correction, then the failures from step 1 that the page misses. Say so if you found nothing. Install nothing, delete nothing, open no browsers or windows, change nothing in the repository or the page, start no agents, send nothing to outside services.
+> Work in this order. (1) Repository PATH, commit SHA (before the change: BASE). Subject: TITLE OR AREA. Read the code and write down the three most serious ways it can fail or surprise, without opening the page. (2) Then open FOLDER/page.json. List every statement about why the code exists, what it does, how parts connect and what could break, also the explanations beside the code (`groups`, `code`, `say` and `notes`). Try to disprove each one in the code, its callers and its exceptions. Run code in a scratch copy only where that settles it and everything it needs is already installed. (3) Answer with the exact wrong or misleading sentences, the evidence and a correction, then the failures from step 1 that the page misses. Say so if you found nothing. Install nothing, delete nothing, open no browsers or windows, change nothing in the repository or the page, start no agents, send nothing to outside services.
 
 While it works, hand over the draft so the user can start reading:
 
@@ -129,7 +130,7 @@ python3 SKILL/scripts/page.py build FOLDER --checked
 
 Tell the user what was wrong, in one line each, and to reload the page. If you skipped the check, build without a flag and say that nobody else checked it.
 
-**Stay for the conversation.** The page names its parts: case 1 step 3, choice 2, risk 1, or a group by its name.
+**Stay for the conversation.** The page names its parts: case 1 step 3, choice 2, risk 1, group 2, or piece 1.3, the third piece of code in group 1.
 
 - **When they ask about a part,** answer in a few sentences with the lines. If the answer shows a gap or a mistake in the page, correct the page too.
 - **When they tell you in their own words how it works,** compare it with the code. Say in at most three lines what is right, the one most important thing that is missing or different, and the line that shows it. If nothing important is missing, say that. Do not invent gaps, and do not turn it into questions.

@@ -4,6 +4,7 @@
   python3 tests/run.py        needs Python 3 and Git, no network, no browser
 """
 import copy, io, json, os, re, subprocess, sys, tempfile, tokenize
+from html import unescape
 from pathlib import Path
 
 PAGE = Path(__file__).resolve().parent.parent / "skill/scripts/page.py"
@@ -70,9 +71,10 @@ def sample():
         "why": {"from": "stated", "text": "Customers were charged twice.", "source": "commit:HEAD", "quote": "customers were charged twice"},
         "what": "`pay` looks for an earlier payment first.", "idea": "Look, then charge, then save.",
         "weak_spot": {"text": "Two clicks at once are both charged.", "risk": 1}, "terms": [],
-        "groups": [{"name": "Paying once", "say": "Stops a second payment.", "files": ["shop/pay.py"], "read": "closely", "risk": 1},
+        "groups": [{"name": "Paying once", "say": "Stops a second payment.", "files": ["shop/pay.py"], "read": "closely", "risk": 1,
+                    "code": [{"title": "Look before charging", "say": "An earlier payment ends the work here.", "show": [{"ref": "shop/pay.py:1-8", "notes": {"3-5": "This is `find`, see risk 1.", "old:2": "The log is gone."}}]}]},
                    {"name": "Tests", "say": "One click.", "files": ["tests/*"], "read": "skip"},
-                   {"name": "Look", "say": "A new colour <b>here</b>.", "files": ["*.css"], "read": "skip", "note": "Not mentioned in the commit."}],
+                   {"name": "Look", "say": "A new colour <b>here</b>.", "files": ["*.css", "long.py"], "read": "skip", "note": "Not mentioned in the commit."}],
         "map": {"parts": [{"id": "pay", "name": "pay", "does": "takes the money once", "ref": "shop/pay.py:1-8", "at": [1, 1]},
                           {"id": "find", "name": "find", "does": "looks for a payment", "ref": "shop/bank.py:1-2", "at": [2, 1]},
                           {"id": "bank", "name": "Bank", "does": "moves the money", "outside": True, "at": [3, 1]}],
@@ -96,7 +98,7 @@ def slips(repo, out, folder, build, refused):
     """What a writer gets wrong is reported in words, never as a crash."""
     refused("a list where an object belongs", lambda p: p["cases"][0]["steps"][0].update(values=["rows"]), "steps 1, values: should be an object")
     refused("a mark that is no line", lambda p: p["cases"][0]["steps"][0]["show"][0].update(mark="line 3"), "should be lines such as")
-    refused("a note on two lines", lambda p: p["cases"][0]["steps"][0]["show"][0].update(notes={"1-2": "both"}), "needs the number of one line")
+    refused("a note that is on no line", lambda p: p["cases"][0]["steps"][0]["show"][0].update(notes={"2-1": "both"}), "needs a line or a range")
     refused("an empty status", lambda p: p["risks"][0].update(status=""), "'status' must be")
     refused("a link that is not complete", lambda p: p.update(idea="See [[shop/pay.py|here]]."), "link that is not complete")
     refused("a quote with the wrong lines", lambda p: p["choices"][0]["reason"].update(source="shop/pay.py:1", quote="already paid"), "It is in lines 5-5")
@@ -114,6 +116,89 @@ def slips(repo, out, folder, build, refused):
     ok(code == 0, "an outside name with a dot, and a file of the repository, are accepted", said)
     for f in sorted(PAGE.parent.glob("*.py")):
         ok(not old_python(f), f"{f.name} also runs on Python before 3.12", old_python(f))
+
+
+def shown(html):
+    """The changed lines in the last part of the page: [(sign, number)] by file."""
+    part, out = html[html.index('<section id="code">'):html.index('<section id="on">')], {}
+    for x in re.split(r'<div class="excerpt"', part)[1:]:
+        path = unescape(re.search(r'data-ref="([^"]*)"', x)[1])
+        out.setdefault(path, []).extend(re.findall(r'<div class="row (added|gone)[^>]*><span class="no">(\d+)', x))
+    return out
+
+
+def everything(repo, build, refused, html):
+    """All changes are on the page, each once, in the group they belong to."""
+    pay = [("added", "2"), ("added", "3"), ("added", "4"), ("added", "5"), ("added", "7"), ("gone", "2")]
+    got = shown(html)
+    ok(sorted(got["shop/pay.py"]) == pay and len(got) == 5, "every changed line is on the page once", got)
+    ok(html.index("The log is gone.") < html.index('<span class="no">2</span><span class="sign">\u2212'), "a note stands above the line it explains")
+    files = json.loads(re.search(r'<script type="application/json" id="files">(.*?)</script>', html, re.S)[1])
+    ok({f["path"] for f in files} >= {"shop/pay.py", "shop/bank.py"} and next(f for f in files if f["path"] == "shop/pay.py")["sign"] == " -++++ + ", "whole files travel with the page, with their changes", files)
+    ok(html.count("data-file=") and "without explanations" in html, "code without an explanation says so")
+    piece = lambda ref, **more: {"title": "A part", "say": "It is here.", "show": [{"ref": ref, **more}]}
+    def split(p):
+        p["groups"][0]["code"][0]["show"][0] = {"ref": "shop/pay.py:1-5"}
+        p["groups"][2]["code"] = [piece("shop/pay.py:6-8")]
+    code, said, html = build(split)
+    ok(code == 0 and sorted(shown(html)["shop/pay.py"]) == pay and 'the rest is in <a href="#code-3">group 3</a>' in html, "one file can belong to two groups, and the page says so", said)
+    ok("All 100 changed lines are on the page, 6 of them explained" in said, "the build counts them", said)
+    refused("a changed line in two groups", lambda p: p["groups"][2].update(code=[piece("shop/pay.py:4-5")]), "that group 1, code 1 already shows")
+    refused("a group to read closely with a change that nobody explains", lambda p: p["groups"][0]["code"][0]["show"][0].update(ref="shop/bank.py:1-2", notes={}), "nothing explains these changes: shop/pay.py:2-7.")
+    refused("a note outside its lines", lambda p: p["groups"][0]["code"][0]["show"][0].update(notes={"old:4-9": "x"}), "the note on old:4-9 is outside")
+    refused("too much code in one piece", lambda p: p["groups"][0].update(code=[{"title": "All", "say": "Much.", "show": [{"ref": "long.py:1-81"}]}]), "Show at most 80")
+    code, said, html = build(lambda p: p["groups"][0]["code"].append(piece("shop/bank.py:1-2", notes={"1": "It finds a row."})))
+    ok(code == 0 and "not changed</span>" in html and "2 files" not in html[html.index('id="group-1"'):html.index('id="group-2"')], "unchanged code can be shown too, and does not count as changed", said)
+
+
+def whole_changes(tmp):
+    """Changes of every kind: all of their lines are on the page, whatever the groups say."""
+    repo, out = tmp / "kinds", tmp / "kinds-pages"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    many = [f"\tline {i}" for i in range(1, 200)]
+    write(repo, {"a.go": "\n".join(many) + "\n", "gone.py": "x = 1\ny = 2\n", "end.txt": "one\ntwo\nthree", "crlf.txt": "a\r\nb\r\n", "empty.txt": "", "moved.py": "\n".join(many) + "\n"})
+    (repo / "dot.png").write_bytes(b"\x89PNG\0one")
+    git(repo, "add", "."); git(repo, "commit", "-qm", "Start")
+    for i in (5, 6, 7, 60, 150):
+        many[i] = many[i].replace("line", "line no. <b>")
+    del many[100:110]
+    write(repo, {"a.go": "\n".join(many), "end.txt": "one", "crlf.txt": "a\r\nc\r\n", "empty.txt": "now\n", "new \u00e9.py": "z = '</script><!--'\n\x0c\n", "form.py": "a\x0cb\nc\u2028d\n"})
+    (repo / "dot.png").write_bytes(b"\x89PNG\0two")
+    git(repo, "rm", "-q", "gone.py"); git(repo, "mv", "moved.py", "here.py"); git(repo, "add", "."); git(repo, "commit", "-qm", "All kinds")
+    code, said = page("start", "--repo", repo, "--commit", "HEAD", "--out", out)
+    folder = next(out.glob("*"))
+    p = sample() | {"why": {"from": "unknown", "text": "Nobody said."}, "idea": "Lines.", "what": "Lines.", "corrected": []}
+    p["groups"] = [{"name": "Lines", "say": "Some.", "files": ["a.go"], "read": "closely", "code": [{"title": "Early", "say": "They change.", "show": [{"ref": "a.go:5-9"}, {"ref": "a.go:100-101"}]}]},
+                   {"name": "The rest", "say": "All.", "files": ["*"], "read": "quickly"}]
+    part = lambda i, ref, x: {"id": i, "name": i, "does": "holds lines", "ref": ref, "at": [x, 1]}
+    p["map"] = {"parts": [part("a", "a.go:1-10", 1), part("b", "end.txt:1", 2), part("c", "here.py:1-3", 3)], "links": [{"from": "a", "to": "b", "label": "lines", "ref": "a.go:6"}, {"from": "b", "to": "c", "label": "lines", "ref": "here.py:2"}]}
+    step = lambda x, ref: {"part": x, "title": "A step", "say": "It is read.", "show": [{"ref": ref}], "values": {"a": ref}}
+    p["cases"] = [{"name": "One", "situation": "Now.", "evidence": "read", "outcome": "Done.", "steps": [step("a", "a.go:1-3"), step("b", "end.txt:1")]}]
+    p["risks"][0]["refs"] = ["a.go:6"]
+    p["choices"][0] |= {"show": [{"ref": "a.go:6"}], "reason": {"from": "guess", "text": "Simple."}}
+    (folder / "page.json").write_text(json.dumps(p))
+    code, said = page("build", folder)
+    html = (folder / "page.html").read_text() if code == 0 else ""
+    ok(code == 0, "new, deleted, renamed, empty and binary files build", said)
+    if not html:
+        return
+    want = {}
+    for name in git(repo, "-c", "core.quotePath=false", "diff", "--name-only", "HEAD~1", "HEAD", "--", ":!here.py", ":!moved.py").split("\n"):  # moved without a change
+        a = b = 0
+        for line in subprocess.run(["git", "-C", str(repo), "diff", "-U0", "HEAD~1", "HEAD", "--", name], capture_output=True).stdout.decode().split("\n"):
+            hit = re.match(r"@@ -(\d+)\S* \+(\d+)", line)
+            if hit:
+                a, b = int(hit[1]), int(hit[2])
+            elif a + b and line[:1] == "-":
+                want.setdefault(name, []).append(("gone", str(a))); a += 1
+            elif a + b and line[:1] == "+":
+                want.setdefault(name, []).append(("added", str(b))); b += 1
+    got = shown(html)
+    ok({k: sorted(v) for k, v in got.items() if v} == {k: sorted(v) for k, v in want.items()}, "exactly the lines of git diff are on the page, for every kind of change", (got, want))
+    ok(html.count("data:image/png;base64,") == 2 and "Renamed. No line changed." in html, "a picture is shown before and after, and a rename says so")
+    ok(html.count("</script>") == 2 and "no. &lt;b&gt;" in html, "code cannot end the data in the page")
+    ok("<u>no. &lt;b&gt; </u>" in html, "the words that differ within a line are marked")
 
 
 def names(tmp):
@@ -138,7 +223,7 @@ def names(tmp):
     ok("notes:a/PROGRESS.md" in said and "notes:b/PROGRESS.md" in said, "two notes with the same name are both kept", said)
     folder = next(out.glob("*"))
     page_ = sample() | {"why": {"from": "unknown", "text": "Nobody said."}, "idea": "See [[app/[id]/my page.tsx:1|the page]].", "what": "A new name."}
-    page_["groups"] = [{"name": "All", "say": "Everything.", "files": ["new_name.py", "app/[id]/*"], "read": "closely"}]
+    page_["groups"] = [{"name": "All", "say": "Everything.", "files": ["new_name.py", "app/[id]/*"], "read": "closely"}]  # two small changes need no explanation
     part = lambda i, ref, x: {"id": i, "name": i, "does": "holds lines", "ref": ref, "at": [x, 1]}
     page_["map"] = {"parts": [part("new", "new_name.py:1-10", 1), part("mid", "new_name.py:18-22", 2), part("old", "old:old_name.py:1-10", 3)],
                     "links": [{"from": "new", "to": "mid", "label": "lines", "ref": "new_name.py:1"}, {"from": "mid", "to": "old", "label": "lines", "ref": "new_name.py:20"}]}
@@ -190,7 +275,7 @@ def main():
         git(repo, "init", "-q", "-b", "main")
         write(repo, {"shop/pay.py": OLD, "shop/bank.py": "def find(order):\n    return None\n"})
         git(repo, "add", "."); git(repo, "commit", "-qm", "Start")
-        write(repo, {"shop/pay.py": PAY, "tests/test_pay.py": "def test_pay():\n    assert True\n", "look.css": "a{color:red}\n",
+        write(repo, {"shop/pay.py": PAY, "tests/test_pay.py": "def test_pay():\n    assert True\n", "look.css": "a{color:red}\n", "long.py": "x = 1\n" * 90,
                      "shop/<img src=x onerror=alert(1)>.css": "b{}\n"})
         git(repo, "add", "."); git(repo, "commit", "-qm", "Pay once\n\nSome customers were charged twice.")
         (tmp / "brief.md").write_text("The shop must never charge twice.\n")
@@ -227,7 +312,8 @@ def main():
            "the order is reason, groups, map, choices, risks, step by step")
         ok("your notes (brief.md), not in Git" in core, "a reason from the notes is marked as such")
         ok("claude --resume abc-123" in core, "the page can open its session again")
-        ok("old:shop/pay.py" in said and "2" in said, "removed code that the page never mentions is reported", said)
+        _, said, _ = build(lambda p: p["groups"][0]["code"][0]["show"][0].update(ref="shop/pay.py:3-8", notes={}))
+        ok("old:shop/pay.py lines 2" in said, "removed code that the page never explains is reported", said)
         ok("So it goes on." not in core and "So it goes on." in html, "'more' stands beside the code, not in the text")
         ok(html and "<b>here</b>" not in html and "&lt;b&gt;here" in html, "HTML in the text is shown as text")
         ok(html and "&lt;img" in html and "<img" not in html, "HTML in a file name is shown as text")
@@ -259,10 +345,14 @@ def main():
         code, said, html = build(lambda p: (p["cases"][1].pop("splits_at"), p["cases"][1]["steps"].append(copy.deepcopy(p["cases"][0]["steps"][0]) | {"from": "find"})))
         ok(code == 0 and "From here it differs" not in html, "a case can stand alone", said)
 
+        ids = re.findall(r' id="([^"]+)"', html)
+        ok(len(ids) == len(set(ids)), "every id is used once", [x for x in ids if ids.count(x) > 1])
         nav = html[html.index("<nav"):html.index("</nav>")]
         ok('href="#risk-1"' in nav and "Two clicks at once" in nav, "the contents name every risk")
         code, said, html = build(lambda p: p.update(what={"before": "`pay` charged every time.", "now": "It looks for an earlier payment first."}))
         ok(code == 0 and "<dt>Before</dt>" in html, "a change can say what was before and what is now", said)
+
+        everything(repo, build, refused, html)
 
         # two purposes with a story each become two chapters
         def two(p):
@@ -272,7 +362,7 @@ def main():
         code, said, html = build(two)
         ok(code == 0 and html.index('id="purpose-1"') < html.index('id="choice-1"') < html.index('id="risk-1"') < html.index('id="case-1"') < html.index('id="purpose-2"') < html.index('id="case-3"'),
            "a change with two stories has one chapter for each", said)
-        ok('id="break"' not in html and "2. Look" in html, "and no mixed list of risks")
+        ok('id="break"' not in html and "<h2>3. Look</h2>" in html, "and no mixed list of risks. A chapter has the number of its group")
         refused("a case without its purpose", lambda p: (two(p), p["cases"][0].pop("group")), "case 1: needs 'group'")
         refused("a purpose that does not exist", lambda p: p["risks"][0].update(group=9), "'group' 9 does not exist")
 
@@ -296,6 +386,7 @@ def main():
 
         slips(repo, out, folder, build, refused)
         names(tmp)
+        whole_changes(tmp)
         ok(before == git(repo, "status", "--porcelain") + git(repo, "for-each-ref") + git(repo, "rev-parse", "HEAD"), "the repository did not change")
     print(f"\n{wrong} WRONG" if wrong else "\nAll checks passed.")
     return bool(wrong)

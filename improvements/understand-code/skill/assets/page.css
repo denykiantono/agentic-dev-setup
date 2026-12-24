@@ -13,8 +13,8 @@
   --k:#cf9bee; --s:#97d39b; --c:#959ca5; --n:#f0a868;
 }}
 *{box-sizing:border-box}
-html{scroll-padding-top:calc(var(--top) + 12px);scrollbar-gutter:stable} html:has(dialog[open]){overflow:hidden}
-html:not(.js) :is(.copy,.legend .keys){display:none!important}
+html{background:var(--paper);scroll-padding-top:calc(var(--top) + 12px);scrollbar-gutter:stable} html:has(dialog[open]){overflow:hidden}
+html:not(.js) :is(.copy,.whole,.legend .keys){display:none!important}
 body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",sans-serif;overflow-wrap:break-word}
 body{display:grid;grid-template-columns:264px minmax(0,1210px);justify-content:center}
 main{min-width:0;padding:0 28px 80px 34px}
@@ -51,7 +51,7 @@ header{padding-top:22px}
 
 .groups{list-style:none;padding:0;margin:0} .group{display:grid;grid-template-columns:minmax(0,1fr) 190px 130px;gap:0 20px;border-top:1px solid var(--line);padding:14px 0 10px;scroll-margin-top:52px}
 .group h3{font-size:16.5px;margin:0 0 2px} .group p{margin:0} .group .size{color:var(--soft);font-size:14px;padding-top:2px} .group .about a{margin-left:4px;white-space:nowrap}
-.group .aside{color:var(--chg);font-weight:600;margin-top:4px} .group .about{grid-area:1/1} .group .size{grid-area:1/2} .group .how-to{grid-area:1/3} .group details{grid-area:2/1/3/4;background:none;border:0;margin:4px 0 0} .group summary{padding:2px 0;font-weight:400;color:var(--soft);font-size:14px}
+.group .aside{color:var(--chg);font-weight:600;margin-top:4px} .group .about{grid-area:1/1} .group .size{grid-area:1/2} .group .how-to{grid-area:1/3} .group .more{grid-area:2/1/3/4;display:flex;gap:4px 22px;align-items:baseline;margin-top:4px;font-size:14px} .group details{flex:1;min-width:0;background:none;border:0;margin:0} .group summary{padding:2px 0;font-weight:400;color:var(--soft)}
 .tag.closely{background:var(--here-bg);color:var(--here)} .tag.quickly,.tag.skip{background:var(--code);color:var(--soft)}
 
 h3.part{font-size:19px;margin:34px 0 14px} .case+.case{margin-top:26px}
@@ -95,13 +95,24 @@ td{font-family:var(--mono);font-size:12.8px}
 .excerpt{border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-bottom:14px;background:var(--code)}
 .where{margin:0;padding:7px 12px;font-size:13px;color:var(--soft);background:var(--card);border-bottom:1px solid var(--line);overflow-wrap:anywhere} .where strong{color:var(--ink)} .where a{white-space:nowrap;margin-left:8px} .where .tag{margin-left:6px}
 .rows{padding:6px 0;font-size:12.8px;line-height:1.5}
-.row{display:grid;grid-template-columns:42px 14px minmax(0,1fr);border-left:4px solid transparent}
+.row{tab-size:4;display:grid;grid-template-columns:42px 14px minmax(0,1fr);border-left:4px solid transparent}
 .row .no{text-align:right;padding-right:6px;color:var(--c);font-family:var(--mono);font-size:11.5px;user-select:none} .row .sign{font-family:var(--mono);font-weight:700;user-select:none}
 .row code{font-size:inherit;white-space:pre-wrap;overflow-wrap:anywhere;padding:0 10px 0 calc(var(--in) + 2ch);text-indent:calc(-1*var(--in) - 2ch)}
 .row.added{background:var(--new-bg)} .row.added .sign{color:var(--new)} .row.gone{background:var(--bad-bg)} .row.gone .sign{color:var(--bad)}
 .aid{user-select:none} .row.mark{border-left-color:var(--ink)} .row.mark code{font-weight:700}
 .k{color:var(--k)} .s{color:var(--s)} .c{color:var(--c)} .n{color:var(--n)} i{font-style:normal} i.c{font-style:italic}
-.note{margin:4px 12px 6px 60px;padding:5px 10px;background:var(--card);border:1px solid var(--line);border-radius:6px;font-size:14px;line-height:1.45}
+.row.told{border-left-color:var(--link)} .note{padding:6px 16px 6px 56px;background:var(--card);border-left:4px solid var(--link);border-block:1px solid var(--line);font-size:14px;line-height:1.45}
+.row u{text-decoration:none;border-radius:3px} .added u{background:color-mix(in srgb,var(--new) 26%,transparent)} .gone u{background:color-mix(in srgb,var(--bad) 26%,transparent)}
+.whole{background:none;border:0;padding:0;margin-left:10px;color:var(--link);text-decoration:underline;text-underline-offset:2px;white-space:nowrap}
+.unfold{display:block;width:100%;background:var(--card);border:0;border-block:1px solid var(--line);padding:2px 0 2px 60px;text-align:left;font-size:12.5px;color:var(--link)} .unfold:hover{text-decoration:underline}
+
+/* All changes, group by group. */
+#code>.legend{margin:0 0 14px} .code>summary{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:baseline;border-radius:8px} .code>summary::before{content:"\25B8";color:var(--soft)} .code[open]>summary::before{content:"\25BE"} .code>summary .name{flex:1;font-size:16.5px} .code .size{color:var(--soft);font-size:14px;font-weight:400}
+.code>summary::-webkit-details-marker{display:none} .code h4{font-size:16.5px;margin:0 0 4px} .code>.folded>h4{margin:30px 0 10px} .titles{margin:4px 0 10px;padding-left:22px}
+.piece{padding-top:18px;margin-top:18px;border-top:1px solid var(--line);scroll-margin-top:calc(var(--top) + 56px)} .code .folded>.piece:first-child{border:0;margin:0;padding:0} .piece>p{max-width:82ch} .piece .excerpt:last-child{margin:0}
+.piece .excerpt,.rest .excerpt{overflow:clip} .rest{margin:0 0 8px} .rest>summary{padding:8px 12px;font-weight:400;overflow-wrap:anywhere} .rest .size{margin:0 8px} .rest>.excerpt,.rest>.picture{margin:0 12px 12px}
+.picture{display:inline-block;max-width:46%} .picture figcaption{color:var(--soft);font-size:14px} .picture img{max-width:100%;max-height:340px;border:1px solid var(--line);border-radius:6px;background:#fff}
+#file{width:min(1160px,96vw);padding-bottom:18px} #file form{display:flex;gap:8px;align-items:center;overflow-wrap:anywhere;text-align:left} #file form strong{flex:1} #file .rows{border:1px solid var(--line);border-radius:8px;background:var(--code)} .row.aim .no{color:var(--here);font-weight:700}
 .legend{color:var(--soft);font-size:14px;margin:14px 0 0}
 .ref{background:none;border:0;padding:0;color:var(--link);text-decoration:underline;text-underline-offset:2px;text-align:left;overflow-wrap:anywhere;max-width:100%}
 
@@ -122,6 +133,7 @@ dialog form{text-align:right;position:sticky;top:0;z-index:1;background:var(--pa
 
 /* Wide: the chosen step is marked, and its code stands beside it. */
 @media screen and (min-width:900px){
+  .code[open]>summary{position:sticky;top:var(--top);z-index:2;background:var(--card);border-bottom:1px solid var(--line);border-radius:8px 8px 0 0} .piece .where{position:sticky;top:calc(var(--top) + 49px);z-index:1}
   .js .step{cursor:pointer} .js .step:hover{background:var(--code)} .js .step.on{background:var(--here-bg);box-shadow:inset 4px 0 0 var(--here)}
   .js .step{position:relative} .js .step .title{padding-right:52px} .js .look{position:absolute;top:8px;right:10px;margin:0}
   .js .step.on .look>summary{color:var(--here);text-decoration:none;font-weight:600} .js .look>summary{list-style:none} .js .look>summary::-webkit-details-marker{display:none}
@@ -138,9 +150,9 @@ dialog form{text-align:right;position:sticky;top:0;z-index:1;background:var(--pa
 @media (max-width:899px){
   main{padding:0 16px 60px} h1{font-size:25px}
   .top{flex-direction:column;align-items:flex-start;gap:12px} .go{align-items:flex-start;text-align:left}
-  .cards,.beside,.group,.why,.risk dl,.terms dl{grid-template-columns:minmax(0,1fr)} .group :is(.about,.size,.how-to,details){grid-area:auto!important} .group>p{margin-top:4px} .terms dd{margin-bottom:8px}
+  .cards,.beside,.group,.why,.risk dl,.terms dl{grid-template-columns:minmax(0,1fr)} .group :is(.about,.size,.how-to,.more){grid-area:auto!important} .group .more{flex-wrap:wrap} .group>p{margin-top:4px} .terms dd{margin-bottom:8px}
   .steps{padding-left:22px} .step{padding:8px 0} .outcome,.lesson,.run,.story>.how{margin-left:0}
-  .row{grid-template-columns:34px 12px minmax(0,1fr)} .note{margin-left:12px} .legend .keys{display:none}
+  .row{grid-template-columns:34px 12px minmax(0,1fr)} .note{padding-left:12px} .legend .keys{display:none} .picture{max-width:100%}
 }
 :is(html:not(.js)) .ref[data-at]::after{content:" (" attr(data-at) ")"}
-@media print{.ref[data-at]::after{content:" (" attr(data-at) ")"} body{display:block} nav,dialog,.go,.copy,.legend{display:none!important} .beside{grid-template-columns:1fr} main{max-width:none} details::details-content{content-visibility:visible;block-size:auto}}
+@media print{.ref[data-at]::after{content:" (" attr(data-at) ")"} body{display:block} nav,dialog,.go,.copy,.whole,.unfold,.legend{display:none!important} .beside{grid-template-columns:1fr} main{max-width:none} details:not(#code details)::details-content{content-visibility:visible;block-size:auto}}

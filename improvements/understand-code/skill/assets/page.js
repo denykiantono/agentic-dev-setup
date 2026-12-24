@@ -107,7 +107,8 @@
     if (e.key === 'ArrowLeft') move(-1);
   });
   const arrive = () => {
-    const hit = location.hash && find(document.getElementById(location.hash.slice(1)));
+    const to = location.hash && document.getElementById(location.hash.slice(1)), hit = to && find(to);
+    if (to && to.closest('#code')) { unfold(to); to.scrollIntoView(); }
     if (!hit) return;
     choose(hit);
     if (!wide.matches) hit.s.fold.open = true;
@@ -117,9 +118,82 @@
 
   // Links to code open the real lines in a pop-up.
   const look = (el) => { const d = document.getElementById(el.dataset.open); if (!d) return; d.showModal(); d.scrollTop = 0; const line = one('.mark', d); if (line) line.scrollIntoView({block: 'nearest'}); };
-  all('[data-open]').forEach((el) => {
-    el.addEventListener('click', () => look(el));
-    if (el.namespaceURI.includes('svg')) el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); look(el); } });
+
+  // The files themselves are data in the page. One is drawn when the reader asks for it.
+  const files = JSON.parse((one('#files') || {textContent: '[]'}).textContent), sheet = one('#file');
+  function numbers(f) {  // of each row: the line number now, or before the change if the line is gone
+    if (!f.no) { let was = 0, now = 0; f.no = [...f.sign].map((s) => { if (s !== '+') was++; if (s !== '-') now++; return s === '-' ? was : now; }); }
+    return f.no;
+  }
+  function rows(f, from, to, notes = []) {
+    const no = numbers(f), told = new Set(notes.flatMap(([a, b]) => Array.from({length: b - a + 1}, (_, i) => a + i)));
+    let out = '';
+    for (let i = from; i < to; i++) {
+      const space = /^(?:<i class="\w">)?([ \t]*)/.exec(f.rows[i])[1], width = [...space].reduce((n, c) => n + (c === '\t' ? 4 : 1), 0), s = f.sign[i];
+      out += notes.filter(([a]) => a === i).map(([, , text]) => `<div class="note"><span class="aid">Note: </span>${text}</div>`).join('')
+        + `<div class="row${s === '+' ? ' added' : s === '-' ? ' gone' : ''}${told.has(i) ? ' told' : ''}" style="--in:${width}ch"><span class="no">${no[i]}</span><span class="sign">${s === '-' ? '\u2212' : s.trim()}</span><code>${f.rows[i] || ' '}</code></div>`;
+    }
+    return out;
+  }
+  function whole(el) {
+    const f = files[el.dataset.file], at = +el.dataset.row, list = one('.rows', sheet);
+    if (sheet.dataset.file !== el.dataset.file) {
+      sheet.dataset.file = el.dataset.file;
+      one('strong', sheet).textContent = f.path + (f.was ? `, was ${f.was}` : '');
+      list.innerHTML = rows(f, 0, f.sign.length, f.notes);
+    }
+    const lines = all('.row', list);
+    all('[data-go]', sheet).forEach((b) => b.hidden = !/[+-]/.test(f.sign));
+    lines.forEach((x, i) => x.classList.toggle('aim', i === at));
+    if (!sheet.open) sheet.showModal();
+    sheet.scrollTop = 0;
+    if (at > 3) lines[at - 3].scrollIntoView({block: 'start'});
+  }
+  if (sheet) all('[data-go]', sheet).forEach((b) => b.onclick = () => {
+    // The first line of each run of changed lines, seen from the top of the window.
+    const by = +b.dataset.go, lines = all('.row', sheet), changed = (x) => x && /added|gone/.test(x.className), top = sheet.getBoundingClientRect().top + 130;
+    const starts = lines.filter((x, i) => changed(x) && !changed(lines[i - 1])), far = (x) => x.getBoundingClientRect().top - top;
+    const to = by > 0 ? starts.find((x) => far(x) > 4) : starts.filter((x) => far(x) < -4).pop();
+    if (to) sheet.scrollBy(0, far(to));
+  });
+  // Above and below each piece of a change, more of its file can be unfolded.
+  all('#code .excerpt').forEach((el) => {
+    const button = one('.whole', el), f = button && files[button.dataset.file], list = one('.rows', el);
+    if (!f) return;
+    const edge = (up) => {
+      const b = document.createElement('button'), left = () => up ? +el.dataset.from : f.sign.length - el.dataset.to;
+      const say = () => { const n = Math.min(20, left()); b.textContent = `Show ${n} more line${n > 1 ? 's' : ''} ${up ? 'above' : 'below'}`; b.hidden = !n; };
+      b.type = 'button';
+      b.className = 'unfold';
+      b.onclick = () => {
+        const n = Math.min(20, left()), from = up ? el.dataset.from - n : +el.dataset.to;
+        list.insertAdjacentHTML(up ? 'afterbegin' : 'beforeend', rows(f, from, from + n));
+        up ? el.dataset.from = from : el.dataset.to = from + n;
+        say();
+      };
+      say();
+      up ? list.before(b) : list.after(b);
+    };
+    edge(true);
+    edge(false);
+  });
+  all('.code').forEach((d) => d.addEventListener('toggle', () => { if (!d.open && d.getBoundingClientRect().top < 0) d.scrollIntoView(); }));
+
+  const unfold = (el) => { for (let d = el && el.closest('details'); d; d = d.parentElement.closest('details')) d.open = true; };
+  document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-open], [data-file], a[href^="#"]');
+    if (!el || el === sheet) return;
+    if (el.dataset.open) look(el);
+    else if (el.dataset.file) whole(el);
+    else {
+      const d = el.closest('dialog');
+      if (d) d.close();
+      unfold(document.getElementById(el.getAttribute('href').slice(1)));  // before the browser scrolls to it
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    const el = e.target.closest && e.target.closest('svg [data-open]');
+    if (el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); look(el); }
   });
   all('dialog').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
 
@@ -143,9 +217,9 @@
   addEventListener('scroll', () => { follow(); mark(); }, {passive: true});
   addEventListener('resize', () => { was = null; mark(); });
   addEventListener('beforeprint', () => {
-    shut = all('details:not([open])');
+    shut = all('details:not([open])').filter((d) => !d.closest('#code'));  // of the changes, print what the reader has open
     cases.forEach((c) => { c.steps.forEach((s) => { s.frame.removeAttribute('hidden'); s.fold.append(s.frame); }); c.panel.remove(); });
-    all('details').forEach((d) => d.open = true);
+    shut.forEach((d) => d.open = true);
   });
   addEventListener('afterprint', () => { (shut || []).forEach((d) => d.open = false); shut = null; place(); });
 

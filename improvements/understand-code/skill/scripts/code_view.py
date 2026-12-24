@@ -1,5 +1,7 @@
 """Turn lines of a real file into an HTML code block with line numbers, colours and notes."""
+import functools
 import html
+import os
 import re
 
 WORDS = {
@@ -32,8 +34,9 @@ def kind_of(path):
     return KIND.get(name.rsplit(".", 1)[-1], "plain")
 
 
+@functools.lru_cache(maxsize=None)
 def colour(path, text):
-    """The file as a list of HTML lines. Works on the whole file, so long strings and comments stay correct."""
+    """The file as a list of HTML lines. Works on the whole file, so long strings and comments stay correct. Do not change the list."""
     kind = kind_of(path)
     if kind == "markup":
         return [html.escape(row) for row in text.split("\n")]
@@ -64,29 +67,77 @@ def colour(path, text):
     return "".join(out).split("\n")
 
 
-def block(path, text, first, last, mark, notes, changed, old, link):
-    """One excerpt. mark: line numbers to point at. changed: lines added (or removed, when old)."""
+TAB = 4  # as wide as in page.css
+
+
+def lead(code):
+    """(opening tag, white space, the rest) of one coloured line."""
+    hit = re.match(r'(<i class="\w">)?([ \t]*)', code)
+    return hit[1] or "", hit[2], code[hit.end():]
+
+
+def shared_indent(rows):
+    """The white space that all lines start with. It can be left out of an excerpt."""
+    spaces = [r[:len(r) - len(r.lstrip(" \t"))] for r in rows if r.strip()]
+    return len(os.path.commonprefix(spaces)) if spaces else 0
+
+
+def emphasise(code, first, last):
+    """Mark the letters first..last (counted without the tags) of one coloured line."""
+    out, at, on = [], 0, False
+    for piece in re.findall(r"<[^>]+>|&#?\w+;|.", code, re.S):
+        tag = piece[0] == "<"
+        want = not tag and first <= at < last
+        if on and not want:
+            out.append("</u>")
+        if want and not on:
+            out.append("<u>")
+        on = want
+        out.append(piece)
+        at += not tag
+    return "".join(out) + ("</u>" if on else "")
+
+
+def difference(a, b):
+    """Where two versions of one line differ: ((from, to) in a, (from, to) in b), or None if little is the same."""
+    n = min(len(a), len(b))
+    left = next((i for i in range(n) if a[i] != b[i]), n)
+    right = next((i for i in range(n - left) if a[-1 - i] != b[-1 - i]), n - left)
+    while left and left < max(len(a), len(b)) and re.match(r"\w\w", (a[left - 1:left + 1] if left < len(a) else b[left - 1:left + 1])):
+        left -= 1  # whole words
+    while right and re.match(r"\w\w", a[len(a) - right - 1:len(a) - right + 1] or b[len(b) - right - 1:len(b) - right + 1]):
+        right -= 1
+    same = len((a[:left] + a[len(a) - right:]).strip())
+    if a == b or same < 0.4 * max(len(a.strip()), len(b.strip())):
+        return None
+    return (left, len(a) - right), (left, len(b) - right)
+
+
+def row(no, sign, code, cut=0, kinds=(), mark=False):
+    """One line of code."""
+    tag, space, rest = lead(code)
+    space = space[cut:]
+    width = sum(TAB if c == "\t" else 1 for c in space)
+    kinds = [*({"+": ["added"], "\u2212": ["gone"]}.get(sign, [])), *kinds, *(["mark"] if mark else [])]
+    return (f'<div class="row{"".join(" " + k for k in kinds)}" style="--in:{width}ch"><span class="no">{"<span class=aid>marked </span>" if mark else ""}{no}</span>'
+            f'<span class="sign">{sign}</span><code>{tag + space + rest or " "}</code></div>')
+
+
+def note(text, first, last):
+    """An explanation. It stands above the lines it is about, like a comment."""
+    lines = f"line {first}" if first == last else f"lines {first} to {last}"
+    return f'<div class="note"><span class="aid">Note on {lines}: </span>{text}</div>'
+
+
+def block(path, text, first, last, mark, notes, changed, old, tools):
+    """One excerpt of one version of a file. mark: line numbers to point at. notes: {(from, to): html}. changed: lines added (or removed, when old)."""
     rows, lines = "", colour(path, text)
-    raw = text.split("\n")[first - 1:last]
-    indent = min((len(r) - len(r.lstrip(" ")) for r in raw if r.strip()), default=0)
+    cut = shared_indent(text.split("\n")[first - 1:last])
+    told = {n for a, b in notes for n in range(a, b + 1)}
     for n in range(first, last + 1):
-        code = lines[n - 1]
-        plain = re.match(r"(<i class=\"\w\">)?( *)", code)
-        spaces = len(plain[2])
-        cut = min(indent, spaces)
-        code = (plain[1] or "") + code[len(plain[1] or "") + cut:]
-        cls, sign = [], ""
-        if n in changed:
-            cls.append("gone" if old else "added")
-            sign = "\u2212" if old else "+"
-        if n in mark:
-            cls.append("mark")
-        rows += (f'<div class="row {" ".join(cls)}" style="--in:{spaces - cut}ch"><span class="no">{"<span class=aid>marked </span>" if n in mark else ""}{n}</span>'
-                 f'<span class="sign">{sign}</span><code>{code or " "}</code></div>')
-        if n in notes:
-            rows += f'<div class="note"><strong>Note.</strong> {notes[n]}</div>'
+        rows += "".join(note(html_, a, b) for (a, b), html_ in sorted(notes.items()) if a == n)
+        rows += row(n, ("\u2212" if old else "+") if n in changed else "", lines[n - 1], cut, ["told"] if n in told else [], n in mark)
     lines_text = f"line {first}" if first == last else f"lines {first} to {last}"
     when = ' <span class="tag not">before the change</span>' if old else ""
-    gh = f' <a href="{html.escape(link)}" target="_blank" rel="noopener">GitHub</a>' if link else ""
-    head = f'<p class="where"><strong>{html.escape(path)}</strong> {lines_text}{when}{gh}</p>'
+    head = f'<p class="where"><strong>{html.escape(path)}</strong> {lines_text}{when}{tools}</p>'
     return f'<div class="excerpt{" old" if old else ""}" data-ref="{"old:" if old else ""}{html.escape(path)}:{first}-{last}">{head}<div class="rows">{rows}</div></div>'

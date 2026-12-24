@@ -21,6 +21,7 @@ Needs Python 3.9 or later and git. Pull requests also need the GitHub CLI (gh), 
 from __future__ import annotations
 
 import argparse
+import base64
 import fnmatch
 import hashlib
 import html
@@ -36,6 +37,7 @@ from urllib.parse import quote as url_quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.dont_write_bytecode = True
+import change_view  # noqa: E402
 import code_view  # noqa: E402
 import map_view  # noqa: E402
 
@@ -45,6 +47,10 @@ SECONDS_PER_CODE_LINE = 2
 CORE_MINUTES = 7, 9   # the page itself: the aim, and the limit
 MORE_MINUTES = 2      # added for each further purpose that has its own chapter
 CODE_MINUTES = 5, 8   # the code beside the steps, which is optional
+MOST_ROWS = 3000, 40000        # rows of code without an explanation: in one file, and on the page
+WHOLE = 10000, 5_000_000       # whole files that travel with the page: lines in one, characters in all
+PICTURES = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "gif": "gif", "webp": "webp", "svg": "svg+xml", "ico": "x-icon"}
+MOST_PICTURE = 400_000         # bytes
 SMALL, LARGE = 100, 800  # changed lines of program code: below, answer in the chat; above, sort into parts first
 EMPTY = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # Git's empty tree
 REF = re.compile(r"^(old:)?([^:|\n]+):(\d+)(?:-(\d+))?$")  # a path may hold spaces and brackets, such as app/[id]/page.tsx
@@ -72,7 +78,7 @@ class Measure(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         kinds = (dict(attrs).get("class") or "").split()
-        if tag in ("br", "input", "path", "rect"):
+        if tag in ("br", "input", "path", "rect", "img"):
             return
         if self.hidden:
             self.hidden += 1
@@ -84,7 +90,7 @@ class Measure(HTMLParser):
         pass
 
     def handle_endtag(self, tag):
-        if self.hidden and tag not in ("br", "input", "path", "rect"):
+        if self.hidden and tag not in ("br", "input", "path", "rect", "img"):
             self.hidden -= 1
 
     def handle_data(self, data):
@@ -140,9 +146,13 @@ class Repo:
 
     def text(self, sha, path):
         if (sha, path) not in self._files:
-            found = self.git("ls-tree", "--name-only", sha, "--", path, check=False).strip()
-            self._files[sha, path] = self.git("show", f"{sha}:{path}").replace("\r\n", "\n") if found else None
+            kind = (self.git("ls-tree", sha, "--", path, check=False).split() + ["", "", ""])[1:3]
+            self._files[sha, path] = (self.git("show", f"{sha}:{path}").replace("\r\n", "\n") if kind[0] == "blob"
+                                      else f"Subproject commit {kind[1]}\n" if kind[0] == "commit" else None)
         return self._files[sha, path]
+
+    def raw(self, sha, path):
+        return subprocess.run(["git", "-C", self.path, "show", f"{sha}:{path}"], capture_output=True).stdout
 
     def github(self):
         url = self.git("remote", "get-url", "origin", check=False).strip()
@@ -179,7 +189,7 @@ class Repo:
     def changed_lines(self, base, head, *paths):
         """Line numbers added (in head) and removed (in base) for one file. Give both names of a renamed file."""
         added, removed = set(), set()
-        for line in self.git("diff", "-U0", "-M", base, head, "--", *paths).splitlines():
+        for line in self.git("diff", "-U0", "-M", base, head, "--", *paths).split("\n"):
             hit = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
             if hit:
                 a, an, b, bn = (int(x) if x is not None else 1 for x in hit.groups())
@@ -403,6 +413,9 @@ class Builder:
         self._changed = {}
         self.absolute = []  # sentences that one exception would make wrong
         self.notes = []     # things to look at that do not stop the build
+        self.sheets = {}    # path -> its lines before and after the change
+        self.whole = {}     # path -> why the whole file travels with the page: 0 mentioned, 1 in a group
+        self.told = {}      # path -> {(from row, to row): explanation}
 
     def bad(self, where, what):
         self.problems.append(f"{where}: {what}")
@@ -411,7 +424,7 @@ class Builder:
     CODE = [fields("ref", notes={})]
     STEP = fields("part from title say more evidence", values={}, show=CODE)
     SHAPE = fields("title idea", why=REASON, weak_spot=fields("text", risk=int), terms=[fields("term meaning")],
-        groups=[fields("name say read note", files=[str], risk=int)],
+        groups=[fields("name say read note", files=[str], risk=int, code=[fields("title say", show=CODE)])],
         map={"parts": [fields("id name does ref", at=[int], outside=bool)], "links": [fields("from to label ref")]},
         cases=[fields("name situation evidence outcome lesson command", start_values={}, steps=[STEP], splits_at=int, shows_risk=int, group=int)],
         risks=[fields("title status evidence when then because avoid", refs=[str], show=CODE, group=int)],
@@ -450,15 +463,39 @@ class Builder:
             self.bad(where, f"{path} has {count} lines, so {first}-{last} does not exist.")
             return None
         self.used.setdefault((old, path), set()).update(range(first, last + 1))
+        self.whole[self.sheet(old, path).path] = 0
         return old, path, first, last
 
+    def file_of(self, old, path):
+        """The changed file that has this name before (old) or after the change, or None."""
+        return next((f for f in self.target["files"] if f["old" if old else "path"] == path and f["status"] != ("new" if old else "deleted")), None) if self.target["kind"] == "change" else None
+
     def marks(self, old, path):
-        if self.target["kind"] != "change":
+        f = self.file_of(old, path)
+        if not f:
             return set()
-        if path not in self._changed:
-            names = next(([f["old"], f["path"]] for f in self.target["files"] if path in (f["old"], f["path"])), None)
-            self._changed[path] = self.repo.changed_lines(self.target["base"], self.target["head"], *dict.fromkeys(names)) if names else (set(), set())
-        return self._changed[path][1 if old else 0]
+        if f["path"] not in self._changed:
+            self._changed[f["path"]] = self.repo.changed_lines(self.target["base"], self.target["head"], *dict.fromkeys([f["old"], f["path"]]))
+        return self._changed[f["path"]][1 if old else 0]
+
+    def sheet(self, old, path):
+        """The file with this name, before and after the change in one list of rows."""
+        f = self.file_of(old, path)
+        name = f["path"] if f else path
+        if name not in self.sheets:
+            if f:
+                before = self.repo.text(self.target["base"], f["old"]) if f["status"] != "new" else ""
+                after = self.repo.text(self.target["head"], name) if f["status"] != "deleted" else ""
+                gone, came = self.marks(True, f["old"]), self.marks(False, name)
+                if not gone and not came and before != after:  # a picture, or a file that Git is told to treat like one
+                    before = after = ""
+            else:
+                gone, came = (), ()
+                before = after = self.repo.text(self.target["base" if old else "head"], path) or ""
+                if "\0" in after:
+                    before = after = ""
+            self.sheets[name] = change_view.Sheet(name, f["old"] if f else name, before, after, gone, came)
+        return self.sheets[name]
 
     def excerpt(self, item, where, limit=30):
         """One block of real code. item: {ref, mark, notes}."""
@@ -478,20 +515,63 @@ class Builder:
         if mark - set(range(first, last + 1)):
             self.bad(where, f"mark {item['mark']} is outside {item['ref']}.")
         notes = {}
-        for line, note in (item.get("notes") or {}).items():
-            if not str(line).isdigit():
-                self.bad(where, f"the note on '{line}' needs the number of one line.")
-                continue
-            if not first <= int(line) <= last:
-                self.bad(where, f"the note on line {line} is outside {item['ref']}.")
-            notes[int(line)] = self.prose(note, f"{where}, note on line {line}", block=False)
+        for lines, note in (item.get("notes") or {}).items():
+            got = self.note_lines(lines, where)
+            if got and (got[0] or not first <= got[1] <= got[2] <= last):
+                self.bad(where, f"the note on {lines} is outside {item['ref']}.")
+            elif got:
+                notes[got[1:]] = self.prose(note, f"{where}, note on {lines}", block=False)
         text = self.repo.text(self.target["base" if old else "head"], path)
-        link = ""
-        if self.target.get("github"):
-            sha = self.target["base" if old else "head"]
-            plain = "?plain=1" if path.endswith(".md") else ""
-            link = f"https://github.com/{self.target['github']}/blob/{sha}/{url_quote(path)}{plain}#L{first}-L{last}"
-        return code_view.block(path, text, first, last, mark, notes, self.marks(old, path), old, link)
+        sheet = self.sheet(old, path)
+        return code_view.block(path, text, first, last, mark, notes, self.marks(old, path), old, self.tools(sheet, sheet.at.get((old, first), 0), old, first, last))
+
+    def note_lines(self, lines, where):
+        """'15', '15-22' or 'old:15-22' -> (old?, first, last)."""
+        hit = re.fullmatch(r"(old:)?(\d+)(?:-(\d+))?", str(lines).strip())
+        if not hit or int(hit[3] or hit[2]) < int(hit[2]):
+            self.bad(where, f"the note on '{lines}' needs a line or a range, such as 15 or 15-22.")
+            return None
+        return bool(hit[1]), int(hit[2]), int(hit[3] or hit[2])
+
+    # A mark in the finished HTML: this button exists only if the whole file travels with the page.
+    WHOLE_MARK = re.compile("\1([^\1]*)\1(\\d+)\1([^\1]*)\1")
+
+    def tools(self, sheet, row, old, first, last):
+        """What stands at the head of an excerpt: the whole file, and the same lines on GitHub."""
+        out = f"\1{sheet.path}\1{row}\1Whole file\1"
+        t = self.target
+        if t.get("github"):
+            number = re.fullmatch(r"pr-(\d+)", t["name"])
+            path = sheet.old_path if old else sheet.path
+            if number and self.file_of(False, sheet.path) or number and self.file_of(True, sheet.path):  # there a reviewer can comment
+                side = f"{'L' if old else 'R'}"
+                link = f"pull/{number[1]}/files#diff-{hashlib.sha256(sheet.path.encode()).hexdigest()}{side}{first}" + (f"-{side}{last}" if last > first else "")
+            else:
+                link = f"blob/{t['base' if old else 'head']}/{url_quote(path)}{'?plain=1' if path.endswith('.md') else ''}#L{first}-L{last}"
+            out += f' <a href="https://github.com/{html.escape(t["github"])}/{html.escape(link)}" target="_blank" rel="noopener">GitHub</a>'
+        return out
+
+    def travel(self):
+        """The whole files for the script of the page: {path: number}, and the data."""
+        t = self.target
+        order = dict.fromkeys([*self.whole, *(f["path"] for f in t["files"] if sort_of(f["path"]) != "generated")])
+        index, data, size, self.left_out = {}, [], 0, []
+        changed = {f["path"]: f for f in t["files"]}
+        for path in order:
+            f = changed.get(path)
+            if f and f.get("lines", 0) > WHOLE[0] or size > WHOLE[1]:
+                self.left_out.append(path)
+                continue
+            sheet = self.sheet(bool(f) and f["status"] == "deleted", f["old"] if f and f["status"] == "deleted" else path)
+            text = json.dumps(sheet.whole(self.told.get(path)), ensure_ascii=False, separators=(",", ":"))
+            if len(sheet) > WHOLE[0] or size + len(text) > WHOLE[1]:
+                self.left_out.append(path)
+            elif len(sheet):
+                index[path] = len(data)
+                data.append(text)
+                size += len(text)
+        # Only the tags of the colours may look like HTML inside the script element.
+        return index, re.sub(r"<(?!i class|u>|/i>|/u>)", r"\\u003c", "[" + ",".join(data) + "]").replace("</", r"<\/")
 
     # ---- prose
 
@@ -584,7 +664,7 @@ class Builder:
             used = {k: set(v) for k, v in self.used.items()}
             block = self.excerpt(shown, where, limit=200)
             self.used = used
-            self.dialogs[key] = (f"code-{len(self.dialogs) + 1}", block)
+            self.dialogs[key] = (f"look-{len(self.dialogs) + 1}", block)
         at = "" if re.search(r"\d$", label) or not label else f' data-at="{html.escape(ref)}"'  # on paper, and without the script
         return f'<button type="button" class="ref" data-open="{self.dialogs[key][0]}"{at}>{label}</button>'
 
@@ -667,8 +747,8 @@ class Builder:
 
     READ = {"closely": "Read closely", "quickly": "Quick look", "skip": "Can be skipped"}
 
-    def groups(self):
-        """The files sorted by purpose. Every file belongs to exactly one group. Call this last: it counts what the page shows."""
+    def owners(self):
+        """The files of each group. Every file has exactly one group that answers for it."""
         items, t = self.page.get("groups") or [], self.target
         most = 9 if t["kind"] == "project" else 6
         if not 1 <= len(items) <= most:
@@ -697,8 +777,196 @@ class Builder:
             for p in g.get("files") or []:
                 if (i, p) not in hit:
                     self.bad(f"group {g.get('name')}", f"'{p}' matches no file, or only files that an earlier group already has.")
+        return mine
+
+    def place(self, mine):
+        """Which group shows which rows. self.pieces: [[(title, say, [(sheet, from, to, notes, item)])] per group]. self.rest: the rows that no piece explains, by group and file.
+
+        Every changed row ends up in exactly one group: that of the piece that shows it, or else the group of its file.
+        """
+        taken, self.pieces, self.rest = {}, [], []
+        for g, group in enumerate(self.page.get("groups") or [], 1):
+            self.pieces.append([])
+            for n, piece in enumerate(group.get("code") or [], 1):
+                where, places, size = f"group {g}, code {n}", [], 0
+                self.cap(self.get(piece, "title", where), 10, where + " title")
+                self.cap(self.get(piece, "say", where), 50, where + " say")
+                for item in self.get(piece, "show", where, list):
+                    if item.get("mark"):
+                        self.bad(where, "has 'mark'. Here a note on the lines does that.")
+                    got = self.ref(item.get("ref"), where)
+                    if not got:
+                        continue
+                    old, path, first, last = got
+                    sheet = self.sheet(old, path)
+                    if (old, first) not in sheet.at:
+                        self.bad(where, f"{path} has no text to show.")
+                        continue
+                    a, b = sheet.rows(old, first, last)
+                    twice = {}
+                    for k in sheet.changed & set(range(a, b)):
+                        if (sheet.path, k) in taken:
+                            twice.setdefault(taken[sheet.path, k], []).append(k)
+                        else:
+                            taken[sheet.path, k] = where
+                    for other, rows in twice.items():
+                        self.bad(where, f"{item['ref']} shows changes that {other} already shows: {sheet.where(min(rows), max(rows) + 1)}. Show each changed line once.")
+                    size += b - a
+                    places.append([sheet, a, b, item])
+                if size > 80:
+                    self.bad(where, f"shows {size} lines, with the removed ones. Show at most 80, and explain the rest in a piece of its own.")
+                self.pieces[-1].append((piece, places))
+        if self.target["kind"] != "change":
+            self.rest = [[] for _ in mine]
+            return
+        # Lines that were only removed directly after a piece belong to it, if nobody else shows them.
+        for g, pieces in enumerate(self.pieces, 1):
+            for n, (_, places) in enumerate(pieces, 1):
+                for spot in places:
+                    sheet, _, b, _ = spot
+                    while b < len(sheet) and sheet.sign[b] == "-" and (sheet.path, b) not in taken:
+                        taken[sheet.path, b] = f"group {g}, code {n}"
+                        spot[2] = b = b + 1
+                    self.used.setdefault((True, sheet.old_path), set()).update(x for x in sheet.old[spot[1]:b] if x)
+        for g, files in enumerate(mine):
+            left, bare = [], []
+            for f in files:
+                sheet = self.sheet(False, f["path"]) if f["status"] != "deleted" else self.sheet(True, f["old"])
+                rows = {k for k in sheet.changed if (sheet.path, k) not in taken}
+                left.append((f, sheet, rows))
+                if self.page["groups"][g].get("read") != "closely" or sort_of(f["path"]) != "program":
+                    continue
+                for a, b in sheet.pieces(rows):
+                    here = [k for k in range(a, b) if k in rows and re.sub(r"<[^>]*>", "", sheet.html[k]).strip()]
+                    gone = sum(sheet.sign[k] == "-" for k in here)
+                    if max(gone, len(here) - gone) > 3:
+                        old = gone == len(here)
+                        n = [x for x in (sheet.old if old else sheet.new)[a:b] if x]
+                        bare.append(f"{'old:' if old else ''}{sheet.old_path if old else sheet.path}:{n[0]}-{n[-1]}")
+            if bare:
+                self.bad(f"group {g + 1}", f"is to be read closely, but nothing explains these changes: {', '.join(bare)}. Add pieces to 'code', in the group that each one belongs to.")
+            self.rest.append(left)
+
+    def code_of(self, sheet, a, b, notes, state):
+        """One excerpt of a file with its changes, and unchanged lines around it."""
+        a, b = sheet.around(a, b)
+        first = next(((False, x) for x in sheet.new[a:b] if x), None) or (True, next(x for x in sheet.old[a:b] if x))
+        last = next((x for x in reversed((sheet.old if first[0] else sheet.new)[a:b]) if x), first[1])
+        tag = f' <span class="tag {state[0]}">{state[1]}</span>' if state else ""
+        head = f'<p class="where"><strong>{html.escape(sheet.path)}</strong> {sheet.where(a, b)}{tag}{self.tools(sheet, a, first[0], first[1], last)}</p>'
+        return sheet.block(a, b, notes, head)
+
+    def state_of(self, sheet):
+        f = next((f for f in self.target["files"] if f["path"] == sheet.path), None) if self.target["kind"] == "change" else None
+        if self.target["kind"] != "change":
+            return None
+        if not f:
+            return "quickly", "not changed"
+        return {"new": ("stated", "new file"), "deleted": ("not", "deleted file"), "renamed": ("quickly", f"was {html.escape(f['old'])}")}.get(f["status"])
+
+    def picture(self, f):
+        """A picture that the change adds, replaces or removes."""
+        kind = PICTURES.get(f["path"].rsplit(".", 1)[-1].lower())
         out = ""
-        for i, (g, files) in enumerate(zip(items, mine), 1):
+        for name, sha, path, there in (("Before", "base", f["old"], f["status"] != "new"), ("Now", "head", f["path"], f["status"] != "deleted")):
+            data = self.repo.raw(self.target[sha], path) if kind and there else b""
+            if len(data) > MOST_PICTURE:
+                out += f"<p>{name}: {len(data) // 1000:,} kB, too large for this page.</p>"
+            elif data:
+                out += f'<figure class="picture"><figcaption>{name}</figcaption><img alt="{html.escape(path)}" src="data:image/{kind};base64,{base64.b64encode(data).decode()}"></figure>'
+        return out
+
+    def code(self):
+        """The last part of the page: all changes, group by group, with explanations. Or, without a change, the chosen code."""
+        out, room, self.hidden_rows, explained = [], MOST_ROWS[1], 0, 0
+        change = self.target["kind"] == "change"
+        for g, (group, pieces) in enumerate(zip(self.page.get("groups") or [], self.pieces), 1):
+            body, titles = "", []
+            for n, (piece, places) in enumerate(pieces, 1):
+                where, blocks, seen = f"group {g}, code {n}", "", set()
+                for place, (sheet, a, b, item) in enumerate(places, 1):
+                    notes = {}
+                    for lines, text in (item.get("notes") or {}).items():
+                        got = self.note_lines(lines, where)
+                        if not got:
+                            continue
+                        old = got[0] or str(item["ref"]).startswith("old:")
+                        rows = [sheet.at.get((old, x)) for x in got[1:]]
+                        if None in rows or not a <= rows[0] <= rows[1] < b:
+                            self.bad(where, f"the note on {lines} is outside {item['ref']}.")
+                            continue
+                        self.cap(text, 45, f"{where}, note on {lines}")
+                        notes[tuple(rows)] = (self.prose(text, f"{where}, note on {lines}", block=False), got[1], got[2])
+                    self.told.setdefault(sheet.path, {}).update(notes)
+                    state = self.state_of(sheet)
+                    if state and sheet.path in seen:
+                        state = None
+                    seen.add(sheet.path)
+                    explained += sum(k in sheet.changed for k in range(a, b))
+                    blocks += self.code_of(sheet, a, b, notes, state)
+                title = self.prose(self.get(piece, "title", where), where + " title", block=False)
+                titles.append(f'<li><a href="#code-{g}-{n}">{self.plain(piece.get("title"))}</a></li>')
+                body += f'<article class="piece" id="code-{g}-{n}"><h4>{g}.{n} {title}</h4>{self.prose(piece.get("say"), where)}{blocks}</article>'
+            if len(titles) > 2:
+                body = f'<ol class="titles">{"".join(titles)}</ol>' + body
+            left = ""
+            for n, (f, sheet, rows) in enumerate(self.rest[g - 1], 1):
+                inner, budget, put = self.picture(f), min(MOST_ROWS[0], room), 0
+                for a, b in sheet.pieces(rows):
+                    b = min(b, a + budget)
+                    if a == b:
+                        break
+                    inner += self.code_of(sheet, a, b, {}, None)
+                    budget, room, put = budget - (b - a), room - (b - a), put + len(rows & set(range(a, b)))
+                if put < len(rows):
+                    inner += f"<p>{len(rows) - put:,} more changed lines of this file are not on the page.</p>"
+                    self.hidden_rows += len(rows) - put
+                if not rows and not inner:
+                    if sheet.changed:
+                        continue  # all of it is in the pieces, here or in another group
+                    inner = "<p>" + ("Renamed. No line changed." if f["status"] == "renamed" else "This file has no lines of text, so the page cannot show it.") + "</p>"
+                came = sum(sheet.sign[k] == "+" for k in rows)
+                size = f"+{came} \u2212{len(rows) - came}" if rows else "no text lines"
+                state = self.state_of(sheet)
+                tag = f' <span class="tag {state[0]}">{state[1]}</span>' if state else ""
+                left += (f'<details class="rest" id="rest-{g}-{n}"><summary><code>{html.escape(f["path"])}</code> <span class="size">{size}</span>{tag}</summary>{inner}</details>')
+            if left:
+                name = "Smaller changes, without an explanation" if pieces else "The changes, without explanations"
+                body += f"<h4>{name}</h4>{left}"
+            if not body:
+                continue
+            read = group.get("read") if group.get("read") in self.READ else "quickly"
+            out.append(f'<details class="code" id="code-{g}"><summary><span class="name">{g}. {self.plain(group.get("name"))}</span> <span class="size">{self.sizes[g - 1]}</span>'
+                       f' <span class="tag {read}">{self.READ[read]}</span></summary><div class="folded">{body}</div></details>')
+        self.explained = explained
+        return "".join(out)
+
+    def count(self, mine):
+        """What each group holds, in words, and which other groups have changes of the same file."""
+        t, self.sizes, self.shares = self.target, [], {}
+        if t["kind"] != "change":
+            for files in mine:
+                self.sizes.append(f"{len(files)} file{'s' if len(files) != 1 else ''}, {sum(f['lines'] for f in files):,} lines")
+            return
+        names = {f["path"] for f in t["files"]}
+        for g, (pieces, rest) in enumerate(zip(self.pieces, self.rest), 1):
+            for sheet, rows in [(s, {k for k in range(a, b) if k in s.changed}) for _, places in pieces for s, a, b, _ in places] + [(s, r) for _, s, r in rest]:
+                if sheet.path not in names:
+                    continue  # unchanged code that a piece shows
+                came = sum(sheet.sign[k] == "+" for k in rows)
+                was = self.shares.setdefault(sheet.path, {}).get(g, (0, 0))
+                if rows or not sheet.changed:
+                    self.shares[sheet.path][g] = was[0] + came, was[1] + len(rows) - came
+        for g in range(1, len(mine) + 1):
+            here = [x[g] for x in self.shares.values() if g in x]
+            self.sizes.append(f"{len(here)} file{'s' if len(here) != 1 else ''}, +{sum(x[0] for x in here)} \u2212{sum(x[1] for x in here)}")
+
+    READ = {"closely": "Read closely", "quickly": "Quick look", "skip": "Can be skipped"}
+
+    def groups(self, mine):
+        """The list of groups near the top of the page."""
+        out, t = "", self.target
+        for i, (g, files) in enumerate(zip(self.page.get("groups") or [], mine), 1):
             where = f"group {i}"
             name = self.get(g, "name", where)
             self.cap(name, 8, where + " name")
@@ -710,11 +978,6 @@ class Builder:
             shown = [f for f in files if {(False, f["path"]), (True, f["old"])} & (self.used.keys() | self.boxed)]
             if read == "closely" and files and not shown:
                 self.bad(where, "is marked 'closely', but the page shows none of its code. Explain it, or say 'quickly'.")
-            count = f"{len(files)} file{'s' if len(files) != 1 else ''}"
-            if t["kind"] == "change":
-                size = f"{count}, +{sum(f['added'] for f in files)} \u2212{sum(f['deleted'] for f in files)}"
-            else:
-                size = f"{count}, {sum(f['lines'] for f in files):,} lines"
             extra = ""
             if g.get("note"):
                 self.cap(g["note"], 25, where + " note")
@@ -726,11 +989,23 @@ class Builder:
             own = self.folder.parent / slug(name) / "page.html"
             if own.exists() and own.parent != self.folder:
                 links += f' <a href="../{slug(name)}/page.html">Its own page</a>'
-            rows = "".join(self.file_row(f) for f in files)
-            out += (f'<li class="group" id="group-{i}"><div class="about"><h3>{html.escape(name)}</h3><p>{self.prose(self.get(g, "say", where), where, block=False)} {links}</p>{extra}</div>'
-                    f'<p class="size">{size}</p><p class="how-to"><span class="tag {read}">{self.READ[read]}</span></p>'
-                    f'<details><summary>Files</summary><ul class="files folded">{rows}</ul></details></li>')
+            if t["kind"] == "change":
+                here = [(path, by) for path, by in self.shares.items() if i in by]
+                rows = "".join(self.share_row(path, by, i) for path, by in here)
+            else:
+                rows = "".join(f'<li>\1{f["path"]}\0010\1{f["path"]}\1 <span>{f["lines"]:,} lines</span></li>' for f in files)
+            into = f'<a class="into" href="#code-{i}">{"Read its changes" if t["kind"] == "change" else "Read its code"}</a>' if t["kind"] == "change" or g.get("code") else ""
+            out += (f'<li class="group" id="group-{i}"><div class="about"><h3>{i}. {html.escape(name)}</h3><p>{self.prose(self.get(g, "say", where), where, block=False)} {links}</p>{extra}</div>'
+                    f'<p class="size">{self.sizes[i - 1]}</p><p class="how-to"><span class="tag {read}">{self.READ[read]}</span></p>'
+                    f'<div class="more">{into}<details><summary>Files</summary><ul class="files folded">{rows}</ul></details></div></li>')
         return f'<ol class="groups">{out}</ol>'
+
+    def share_row(self, path, by, group):
+        """One file in the list of a group: how much of it belongs here, and where the rest is."""
+        came, gone = by[group]
+        others = [f'<a href="#code-{g}">group {g}</a>' for g in by if g != group]
+        text = f"+{came} \u2212{gone}" if came or gone else "no text lines"
+        return f"<li><code>{html.escape(path)}</code> <span>{text}{', the rest is in ' + ' and '.join(others) if others else ''}</span></li>"
 
     def purpose(self, thing, where):
         """The number of the group that a case, risk or choice belongs to, or None."""
@@ -745,20 +1020,8 @@ class Builder:
         """A title without its marks, for the contents."""
         return html.escape(re.sub(r"`|\*\*", "", INLINE_REF.sub(lambda m: m[2] or m[1], str(text or ""))))
 
-    def file_row(self, f):
-        if self.target["kind"] != "change":
-            return f"<li><code>{html.escape(f['path'])}</code> <span>{f['lines']:,} lines</span></li>"
-        text = f"+{f['added']} \u2212{f['deleted']}" if f["added"] or f["deleted"] else "no text lines"
-        if f["status"] in ("new", "deleted", "renamed"):
-            text = f"{f['status']}, {text}"
-        added, removed = self.marks(False, f["path"]), self.marks(True, f["old"])
-        seen = len(added & self.used.get((False, f["path"]), set())) + len(removed & self.used.get((True, f["old"]), set()))
-        if seen:
-            text += f", {seen} of {len(added) + len(removed)} changed lines shown or linked here"
-        return f"<li><code>{html.escape(f['path'])}</code> <span>{text}</span></li>"
-
     def removed_code(self):
-        """Removed program lines that nothing on the page mentions. Lost behaviour hides there."""
+        """Removed program lines that nothing on the page explains or links to. Lost behaviour hides there."""
         for f in self.target["files"] if self.target["kind"] == "change" else []:
             left = sorted(self.marks(True, f["old"]) - self.used.get((True, f["old"]), set())) if sort_of(f["path"]) == "program" else []
             if left:
@@ -1105,9 +1368,14 @@ class Builder:
         unchecked = self.get(p, "not_checked", "not_checked", list)
         checks = "<ul>" + "".join(f"<li>{self.prose(x, 'not_checked', block=False)}</li>" for x in unchecked) + "</ul>"
         banner = self.banner(state)
-        self.check_names()
+        mine = self.owners()
+        self.place(mine)
+        self.count(mine)
+        code = self.code()
         self.removed_code()
-        groups = self.groups()  # last: it counts what the rest of the page shows
+        groups = self.groups(mine)  # last: it looks at what the rest of the page shows
+
+        self.check_names()
 
         legend = ('<p class="legend">Choose a step to see its code' + (", where <strong>+</strong> marks added and <strong>\u2212</strong> marks removed lines" if t["kind"] == "change" else "")
                   + ".<span class='keys'> The left and right arrow keys work too.</span></p>")
@@ -1132,7 +1400,7 @@ class Builder:
             for n, g in enumerate(purposes, 1):
                 mine = [[x for x in items if x[0] == g] for items in (choices, risks, cases)]
                 titles = "Why it is built this way", "What could break", "Step by step"
-                sections.append((f"purpose-{n}", f"{n}. {self.plain(p['groups'][g - 1].get('name'))}",
+                sections.append((f"purpose-{n}", f"{g}. {self.plain(p['groups'][g - 1].get('name'))}",
                                  "".join(f'<h3 class="part">{h}</h3>{legend if h == titles[2] and n == 1 else ""}{text(items)}' for h, items in zip(titles, mine) if items), [y for items in mine for y in lines(items)]))
             rest = [x for x in risks + choices if x[0] not in purposes]
             if rest or also:
@@ -1140,8 +1408,23 @@ class Builder:
         else:
             sections += [("how", "How the parts connect", big + terms, []), ("why", "Why it is built this way", text(choices) + also, lines(choices) + more),
                          ("break", "What could break", text(risks), lines(risks)), ("steps", "Step by step", legend + text(cases), lines(cases))]
+        if code:
+            about = (f"<p>Every changed line is here, in the group it belongs to{', except those that a line below names' if self.hidden_rows else ''}. Notes stand above the lines they explain. "
+                     "<span class='keys'>\"Whole file\" opens the full file with its changes.</span></p>" if t["kind"] == "change" else "<p>The most important code of each group. Notes stand above the lines they explain.</p>")
+            sections.append(("code", "All changes, group by group" if t["kind"] == "change" else "The code, group by group", f'<div class="legend">{about}</div>{code}',
+                             [(f"code-{g}", f"Group {g}. {self.plain(x.get('name'))}", "") for g, x in enumerate(p["groups"], 1) if f'id="code-{g}"' in code]))
         sections.append(("on", "Go on with Claude", f"{self.go_on()}<h3>Not checked</h3>{checks}", []))
         body = "".join(f'<section id="{key}"><h2>{name}</h2>{inner}</section>' for key, name, inner, _ in sections)
+        index, files = self.travel()
+
+        def button(m):
+            path, row, label = m.groups()
+            if path not in index:
+                return f"<code>{html.escape(path)}</code>" if label == path else ""
+            name = f"<code>{html.escape(path)}</code>" if label == path else label
+            return f'<button type="button" class="{"ref" if label == path else "whole"}" data-file="{index[path]}" data-row="{row}">{name}</button>'
+
+        body = self.WHOLE_MARK.sub(button, body)
         fill = {"TITLE": html.escape(title), "SOURCE": html.escape(f"{repo_name(t)}, {what}"), "COMMIT": commit, "UP": up, "BANNER": banner, "CARDS": cards, "SECTIONS": body}
 
         # Count what the finished page shows, section by section. The code beside the steps is counted apart, because it is optional.
@@ -1180,7 +1463,10 @@ class Builder:
 
         dialogs = "".join(f'<dialog id="{i}" aria-label="Code"><form method="dialog"><button>Close</button></form>{b}</dialog>'
                           for i, b in self.dialogs.values())
-        fill |= {"MINUTES": str(max(1, round(core))), "CODE_MINUTES": str(max(1, round(beside))), "NAV": nav, "DIALOGS": dialogs,
+        dialogs = self.WHOLE_MARK.sub(button, dialogs) + (
+            '<dialog id="file" aria-label="Whole file"><form method="dialog"><strong></strong><button type="button" data-go="-1">Previous change</button><button type="button" data-go="1">Next change</button><button>Close</button></form><div class="rows"></div></dialog>'
+            f'<script type="application/json" id="files">{files}</script>' if index else "")
+        fill |= {"MINUTES": str(max(1, round(core))), "CODE_MINUTES": str(max(1, round(beside))), "ALL": " All changed lines are at the end, group by group." if t["kind"] == "change" else "", "NAV": nav, "DIALOGS": dialogs,
                  "CSS": (ASSETS / "page.css").read_text(), "JS": (ASSETS / "page.js").read_text()}
         out = re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: fill[m[1]], (ASSETS / "page.html").read_text())
         (self.folder / "page.html").write_text(out)
@@ -1190,6 +1476,11 @@ class Builder:
             return 0
         print(f"BUILT {self.folder / 'page.html'}")
         print(f"The page takes about {core:.1f} minutes ({words} words with all labels), the code beside the steps {beside:.1f} more. {len(t['files'])} files in {len(p['groups'])} groups.")
+        if t["kind"] == "change":
+            total = sum(len(self.sheet(f["status"] == "deleted", f["old"] if f["status"] == "deleted" else f["path"]).changed) for f in t["files"])
+            print(f"All {total:,} changed lines are on the page, {self.explained:,} of them explained." if not self.hidden_rows
+                  else f"{total - self.hidden_rows:,} of {total:,} changed lines are on the page, {self.explained:,} of them explained. The rest did not fit, and the page says so.")
+        print(f"{len(index)} whole files are on the page" + (f", {len(self.left_out)} were too large: {', '.join(self.left_out[:5])}{' and more' if len(self.left_out) > 5 else ''}." if self.left_out else "."))
         if self.notes:
             print("Look at these once. They do not stop the build:")
             for x in self.notes:
