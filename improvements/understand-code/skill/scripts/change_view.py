@@ -59,14 +59,8 @@ class Sheet:
                 k += 1
 
     def rows(self, old, first, last):
-        """The rows from line first to line last, with the lines that were removed directly before or, at the end of the file, after them."""
-        a, b = self.at[old, first], self.at[old, last] + 1
-        if not old:
-            while a and self.sign[a - 1] == "-":
-                a -= 1
-            if all(s == "-" for s in self.sign[b:]):
-                b = len(self)
-        return a, b
+        """The rows from line first to line last."""
+        return self.at[old, first], self.at[old, last] + 1
 
     def pieces(self, rows, near=2 * AROUND):
         """The given rows as ranges. Rows that are close together share one, unless a change that is shown elsewhere lies between them."""

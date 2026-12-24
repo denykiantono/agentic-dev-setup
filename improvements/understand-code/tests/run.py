@@ -56,7 +56,7 @@ def old_python(path):
     open_, found = [], []
     for k in tokenize.generate_tokens(io.StringIO(path.read_text()).readline):
         name = tokenize.tok_name[k.type]
-        if open_ and name in ("STRING", "FSTRING_START") and (k.string.lstrip("rbfuRBFU")[:1] == open_[-1][0] and len(open_[-1]) == 1 or "\\" in k.string):
+        if open_ and name in ("STRING", "FSTRING_START") and (k.string.lstrip("rbfuRBFU")[:1] in [x for x in open_ if len(x) == 1] or "\\" in k.string):
             found.append(k.start[0])
         if name == "FSTRING_START":
             open_.append(k.string.lstrip("rbfuRBFU"))
@@ -200,6 +200,55 @@ def whole_changes(tmp):
     ok(html.count("data:image/png;base64,") == 2 and "Renamed. No line changed." in html, "a picture is shown before and after, and a rename says so")
     ok(html.count("</script>") == 2 and "no. &lt;b&gt;" in html, "code cannot end the data in the page")
     ok("<u>no. &lt;b&gt; </u>" in html, "the words that differ within a line are marked")
+
+
+def odd_changes(tmp):
+    """What Git allows and nobody expects."""
+    repo, out = tmp / "odd", tmp / "odd-pages"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    long = "\n".join(f"old_{i} = {i}" for i in range(120)) + "\n"
+    write(repo, {"run": "a = 1\n" * 8, "s.sh": "true\n", "a.py": "x = 1\n", "b.py": "y = 2\n" * 9, "long.py": "first = 0\n" + long + "last = 1\n", "secret.txt": "one\n", ".gitattributes": "secret.txt -diff\n", "file": "f\n"})
+    (repo / "big.bin").write_bytes(b"\0\1\n" * 3000)
+    git(repo, "add", "."); git(repo, "commit", "-qm", "Start")
+    git(repo, "mv", "run", "tmp"); (repo / "run").mkdir(); git(repo, "mv", "tmp", "run/run")
+    git(repo, "mv", "a.py", "t"); git(repo, "mv", "b.py", "a.py"); git(repo, "mv", "t", "b.py"); git(repo, "mv", "big.bin", "moved.bin")
+    (repo / "s.sh").chmod(0o755); (repo / "file").unlink()
+    write(repo, {"run/config": "c = 1\nd = 2\n", "file/inside": "new\n", "long.py": "first = 0\nnew_1 = 1\nnew_2 = 2\nnew_3 = 3\nnew_4 = 4\nlast = 1\n", "secret.txt": "two\n"})
+    (repo / os.fsdecode(b"caf\xe9.py")).write_text("e = 1\nf = 2\n")
+    git(repo, "add", "-A"); git(repo, "commit", "-qm", "Odd")
+    code, said = page("start", "--repo", repo, "--commit", "HEAD", "--out", out)
+    ok(code == 0 and "run/run  +0 -0" in said and "file  +0 -1" in said, "a renamed file is not mixed up with a folder of the same name", said)
+    folder = next(out.glob("*"))
+    p = sample() | {"why": {"from": "unknown", "text": "Nobody said."}, "idea": "Lines.", "what": "Lines.", "corrected": []}
+    part = lambda i, ref, x: {"id": i, "name": i, "does": "holds lines", "ref": ref, "at": [x, 1]}
+    p["map"] = {"parts": [part("a", "long.py:1-3", 1), part("b", "run/run:1-2", 2), part("c", "run/config:1", 3)], "links": [{"from": "a", "to": "b", "label": "lines", "ref": "long.py:2"}, {"from": "b", "to": "c", "label": "lines", "ref": "run/run:2"}]}
+    step = lambda x, ref: {"part": x, "title": "A step", "say": "It is read.", "show": [{"ref": ref}], "values": {"a": ref}}
+    p["cases"] = [{"name": "One", "situation": "Now.", "evidence": "read", "outcome": "Done.", "steps": [step("a", "long.py:1-3"), step("b", "run/run:1")]}]
+    p["risks"][0]["refs"] = ["long.py:2"]
+    p["choices"][0] |= {"show": [{"ref": "long.py:2"}], "reason": {"from": "guess", "text": "Simple."}}
+    piece = lambda *refs, **more: {"title": "A part", "say": "It is here.", "show": [{"ref": r, **more} for r in refs]}
+    def build(code):
+        p["groups"] = [{"name": "Long", "say": "Some.", "files": ["long.py"], "read": "closely", "code": code}, {"name": "The rest", "say": "All.", "files": ["*"], "read": "quickly"}]
+        (folder / "page.json").write_text(json.dumps(p))
+        code, said = page("build", folder)
+        return code, said, (folder / "page.html").read_text() if code == 0 else ""
+    code, said, html = build([piece("old:long.py:2-61"), piece("old:long.py:62-121"), piece("long.py:2-5")])
+    ok(code == 0 and "are on the page" in said, "many removed lines and the few that replace them can be explained apart", said)
+    if html:
+        got = shown(html)
+        ok(len(got["long.py"]) == 124 and len(set(got["long.py"])) == 124 and got["file"] == [("gone", "1")] and got["file/inside"] == [("added", "1")] and got["caf?.py"] == [("added", "1"), ("added", "2")], "and nothing is lost or doubled, also in a file whose name is not UTF-8", {k: len(v) for k, v in got.items()})
+        ok("It can now be run as a program. No line changed." in html and "treat this file as binary" in html, "a file without changed lines says why")
+        ok("moved.bin" not in html[html.index('id="files"'):] and len(html) < 400_000, "a file that is not text does not travel as text", len(html))
+        ok(len(got["a.py"]) == len(got["b.py"]) == 10 and len(got["run/config"]) == 2, "two files that swap their names are shown as Git shows them", got.keys())
+    code, said, _ = build([piece("long.py:1-1")])
+    ok(code == 1 and "shows 121 lines" in said, "removed lines count for the size of a piece, also those directly below it", said)
+    code, said, _ = build([piece("./long.py:2-5")])
+    ok(code == 1 and "as Git does, from the top of the repository: long.py" in said, "a path that Git would write differently is refused", said)
+    code, said, _ = build([piece("run:1-2"), piece(".:1"), piece("lo\0ng.py:1", "x\0:2")])
+    ok(code == 1 and "Traceback" not in said and "run does not exist after" in said, "a folder is not a file", said)
+    code, said, _ = build([piece("old:long.py:2-61"), piece("old:long.py:62-121"), piece("long.py:1-5", notes={"1": "One.", "old:1": "Two."})])
+    ok(code == 1 and "two notes on the same line" in said, "a second note on one line is not lost in silence", said)
 
 
 def names(tmp):
@@ -388,6 +437,7 @@ def main():
         slips(repo, out, folder, build, refused)
         names(tmp)
         whole_changes(tmp)
+        odd_changes(tmp)
         ok(before == git(repo, "status", "--porcelain") + git(repo, "for-each-ref") + git(repo, "rev-parse", "HEAD"), "the repository did not change")
     print(f"\n{wrong} WRONG" if wrong else "\nAll checks passed.")
     return bool(wrong)

@@ -29,6 +29,7 @@ from html.parser import HTMLParser
 import json
 import math
 import os
+import posixpath
 import re
 import subprocess
 import sys
@@ -53,7 +54,7 @@ PICTURES = {"png": "png", "jpg": "jpeg", "jpeg": "jpeg", "gif": "gif", "webp": "
 MOST_PICTURE = 400_000         # bytes
 SMALL, LARGE = 100, 800  # changed lines of program code: below, answer in the chat; above, sort into parts first
 EMPTY = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # Git's empty tree
-REF = re.compile(r"^(old:)?([^:|\n]+):(\d+)(?:-(\d+))?$")  # a path may hold spaces and brackets, such as app/[id]/page.tsx
+REF = re.compile(r"^(old:)?([^:|\n\0]+):(\d+)(?:-(\d+))?$")  # a path may hold spaces and brackets, such as app/[id]/page.tsx
 ABSOLUTE = re.compile(r"(?<!-)\b(always|never|only|every\w*|any\w*|all|none|no one|nobody|nothing|nowhere|each|must|cannot|impossible)\b(?!-)", re.I)
 INLINE_REF = re.compile(r"\[\[([^:|`\n]+(?:(?<=old):[^:|`\n]+)?:\d+(?:-\d+)?)(?:\|(.+?))?\]\](?!\])")
 
@@ -61,11 +62,11 @@ INLINE_REF = re.compile(r"\[\[([^:|`\n]+(?:(?<=old):[^:|`\n]+)?:\d+(?:-\d+)?)(?:
 # ---------------------------------------------------------------- git and gh
 
 
-def run(*args, cwd=None, check=True):
+def run(*args, cwd=None, check=True, errors="replace"):
     done = subprocess.run(args, cwd=cwd, capture_output=True)
     if check and done.returncode:
         sys.exit(f"{' '.join(a for a in args if a != '-c' and '=' not in a)[:120]} failed: {done.stderr.decode(errors='replace').strip()[:500]}")
-    return done.stdout.decode("utf-8", errors="replace") if done.returncode == 0 else ""
+    return done.stdout.decode("utf-8", errors=errors) if done.returncode == 0 else ""
 
 
 class Measure(HTMLParser):
@@ -134,22 +135,37 @@ class Repo:
         self._files = {}
         self.path = self.git("rev-parse", "--show-toplevel", check=False).strip() or self.path
 
-    def git(self, *args, check=True):
+    def git(self, *args, check=True, errors="replace", literal=True):
         # The user's own Git settings must not change what is read.
-        plain = [x for s in ("color.ui=false", "core.quotePath=false", "color.grep=false", "grep.lineNumber=false", "grep.column=false") for x in ("-c", s)]
+        plain = [x for s in ("color.ui=false", "core.quotePath=false", "diff.submodule=short", "color.grep=false", "grep.lineNumber=false", "grep.column=false") for x in ("-c", s)]
         if args[0] == "diff":
             args = ("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--inter-hunk-context=0", "--src-prefix=a/", "--dst-prefix=b/", *args[1:])
-        return run("git", "-C", self.path, "--literal-pathspecs", *plain, *args, check=check)
+        return run("git", "-C", self.path, *(["--literal-pathspecs"] if literal else []), *plain, *args, check=check, errors=errors)
 
     def commit(self, ref):
         return self.git("rev-parse", "--verify", f"{ref}^{{commit}}").strip()
 
     def text(self, sha, path):
         if (sha, path) not in self._files:
-            kind = (self.git("ls-tree", sha, "--", path, check=False).split() + ["", "", ""])[1:3]
+            kind = self.entry(sha, path)[1:]
             self._files[sha, path] = (self.git("show", f"{sha}:{path}").replace("\r\n", "\n").replace("\1", "\u2401") if kind[0] == "blob"
                                       else f"Subproject commit {kind[1]}\n" if kind[0] == "commit" else None)
         return self._files[sha, path]
+
+    def entry(self, sha, path):
+        """(mode, kind, id) of exactly this path at one commit, or three empty texts. A file name need not be UTF-8."""
+        for x in self.git("ls-tree", "-z", sha, "--", path, check=False, errors="surrogateescape").split("\0"):
+            about, _, name = x.partition("\t")
+            if name == path:
+                return tuple(about.split())
+        return "", "", ""
+
+    def compare(self, how, base, head, old, new):
+        """git diff of one file. A folder of the same name on the other side does not count."""
+        if old != new and self.entry(base, old)[1] == self.entry(head, new)[1] == "blob":
+            return self.git("diff", how, f"{base}:{old}", f"{head}:{new}")
+        paths = [f":(literal){p}" for p in dict.fromkeys([old, new])] + ([f":(exclude,literal){old}/"] if old == new else [])
+        return self.git("diff", how, "-M", base, head, "--", *paths, literal=False)
 
     def raw(self, sha, path):
         return subprocess.run(["git", "-C", self.path, "show", f"{sha}:{path}"], capture_output=True).stdout
@@ -161,7 +177,7 @@ class Repo:
 
     def changed_files(self, base, head):
         """[{path, old, added, deleted, status}] with exact paths, renames followed."""
-        names = self.git("diff", "--name-status", "-M", "-z", base, head).split("\0")
+        names = self.git("diff", "--name-status", "-M", "-z", base, head, errors="surrogateescape").split("\0")
         files, i = [], 0
         while i < len(names) - 1:
             status = names[i][0]
@@ -173,23 +189,22 @@ class Repo:
                 files.append({"old": names[i + 1], "path": names[i + 1], "status": word})
                 i += 2
         for f in files:
-            paths = sorted({f["old"], f["path"]})
-            stat = self.git("diff", "--numstat", "-M", base, head, "--", *paths).split("\t")
+            stat = self.compare("--numstat", base, head, f["old"], f["path"]).split("\t")
             f["added"], f["deleted"] = (int(n) if n.strip().isdigit() else 0 for n in (stat + ["0", "0"])[:2])
         return files
 
     def names(self, sha):
-        return [n for n in self.git("ls-tree", "-r", "-z", "--name-only", sha).split("\0") if n]
+        return [n for n in self.git("ls-tree", "-r", "-z", "--name-only", sha, errors="surrogateescape").split("\0") if n]
 
     def sizes(self, sha):
         """Lines of text per file at one commit, in one call."""
-        rows = (r.split("\t", 2) for r in self.git("diff", "--numstat", "-z", "--no-renames", EMPTY, sha).split("\0"))
+        rows = (r.split("\t", 2) for r in self.git("diff", "--numstat", "-z", "--no-renames", EMPTY, sha, errors="surrogateescape").split("\0"))
         return {r[2]: int(r[0]) if r[0].isdigit() else 0 for r in rows if len(r) == 3}
 
-    def changed_lines(self, base, head, *paths):
-        """Line numbers added (in head) and removed (in base) for one file. Give both names of a renamed file."""
+    def changed_lines(self, base, head, old, new):
+        """Line numbers added (in head) and removed (in base) for one file."""
         added, removed = set(), set()
-        for line in self.git("diff", "-U0", "-M", base, head, "--", *paths).split("\n"):
+        for line in self.compare("-U0", base, head, old, new).split("\n"):
             hit = re.match(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
             if hit:
                 a, an, b, bn = (int(x) if x is not None else 1 for x in hit.groups())
@@ -404,6 +419,9 @@ class Builder:
             self.page = json.loads((self.folder / "page.json").read_text(), object_hook=lambda d: {k: v for k, v in d.items() if v is not None})
         except json.JSONDecodeError as e:
             sys.exit(f"page.json is not valid JSON: {e}")
+        # These two letters have a meaning in this script.
+        clean = lambda x: re.sub("[\0\1]", "", x) if isinstance(x, str) else [clean(y) for y in x] if isinstance(x, list) else {clean(k): clean(y) for k, y in x.items()} if isinstance(x, dict) else x
+        self.page = clean(self.page)
         self.repo = Repo(self.target["repo"])
         self.problems = []
         self.used = {}      # path -> set of line numbers shown or linked, new side
@@ -453,6 +471,9 @@ class Builder:
             self.bad(where, f"'{ref}' is not a reference. Write path:10-20, or old:path:10-20 for the code before the change.")
             return None
         old, path, first, last = bool(hit[1]), hit[2], int(hit[3]), int(hit[4] or hit[3])
+        if path != posixpath.normpath(path) or path.startswith(("/", "../")):
+            self.bad(where, f"write the path in '{ref}' as Git does, from the top of the repository: {posixpath.normpath(path).lstrip('/')}.")
+            return None
         text = self.repo.text(self.target["base" if old else "head"], path)
         if text is None:
             self.bad(where, f"{path} does not exist {'before' if old else 'after'} the change." if self.target["kind"] == "change"
@@ -475,7 +496,7 @@ class Builder:
         if not f:
             return set()
         if f["path"] not in self._changed:
-            self._changed[f["path"]] = self.repo.changed_lines(self.target["base"], self.target["head"], *dict.fromkeys([f["old"], f["path"]]))
+            self._changed[f["path"]] = self.repo.changed_lines(self.target["base"], self.target["head"], f["old"], f["path"])
         return self._changed[f["path"]][1 if old else 0]
 
     def sheet(self, old, path):
@@ -487,7 +508,7 @@ class Builder:
                 before = self.repo.text(self.target["base"], f["old"]) if f["status"] != "new" else ""
                 after = self.repo.text(self.target["head"], name) if f["status"] != "deleted" else ""
                 gone, came = self.marks(True, f["old"]), self.marks(False, name)
-                if not gone and not came and before != after:  # a picture, or a file that Git is told to treat like one
+                if not gone and not came and (before != after or "\0" in after):  # a picture, or a file that Git is told to treat like one
                     before = after = ""
             else:
                 gone, came = (), ()
@@ -545,9 +566,9 @@ class Builder:
             path = sheet.old_path if old else sheet.path
             if number and self.file_of(False, sheet.path) or number and self.file_of(True, sheet.path):  # there a reviewer can comment
                 side = f"{'L' if old else 'R'}"
-                link = f"pull/{number[1]}/files#diff-{hashlib.sha256(sheet.path.encode()).hexdigest()}{side}{first}" + (f"-{side}{last}" if last > first else "")
+                link = f"pull/{number[1]}/files#diff-{hashlib.sha256(os.fsencode(sheet.path)).hexdigest()}{side}{first}" + (f"-{side}{last}" if last > first else "")
             else:
-                link = f"blob/{t['base' if old else 'head']}/{url_quote(path)}{'?plain=1' if path.endswith('.md') else ''}#L{first}-L{last}"
+                link = f"blob/{t['base' if old else 'head']}/{url_quote(os.fsencode(path))}{'?plain=1' if path.endswith('.md') else ''}#L{first}-L{last}"
             out += f' <a href="https://github.com/{html.escape(t["github"])}/{html.escape(link)}" target="_blank" rel="noopener" aria-label="GitHub, {html.escape(sheet.path)}">GitHub</a>'
         return out
 
@@ -788,7 +809,7 @@ class Builder:
         for g, group in enumerate(self.page.get("groups") or [], 1):
             self.pieces.append([])
             for n, piece in enumerate(group.get("code") or [], 1):
-                where, places, size = f"group {g}, code {n}", [], 0
+                where, places = f"group {g}, code {n}", []
                 self.cap(self.get(piece, "title", where), 10, where + " title")
                 self.cap(self.get(piece, "say", where), 50, where + " say")
                 for item in self.get(piece, "show", where, list):
@@ -811,23 +832,28 @@ class Builder:
                             taken[sheet.path, k] = where
                     for other, rows in twice.items():
                         self.bad(where, f"{item['ref']} shows changes that {other} already shows: {sheet.where(min(rows), max(rows) + 1)}. Show each changed line once.")
-                    size += b - a
                     places.append([sheet, a, b, item])
-                if size > 80:
-                    self.bad(where, f"shows {size} lines, with the removed ones. Show at most 80, and explain the rest in a piece of its own.")
                 self.pieces[-1].append((piece, places))
+        every = [(f"group {g}, code {n}", places) for g, pieces in enumerate(self.pieces, 1) for n, (_, places) in enumerate(pieces, 1)]
+        # Removed lines directly above a piece belong to it, or else to the piece directly before them, unless a piece names them itself.
+        for up in (True, False):
+            for where, places in every:
+                for spot in places:
+                    sheet, a, b, _ = spot
+                    k = a - 1 if up else b
+                    while 0 <= k < len(sheet) and sheet.sign[k] == "-" and (sheet.path, k) not in taken:
+                        taken[sheet.path, k] = where
+                        spot[1 if up else 2] = k if up else k + 1
+                        k += -1 if up else 1
+        for where, places in every:
+            size = sum(b - a for _, a, b, _ in places)
+            if size > 80:
+                self.bad(where, f"shows {size} lines, with the removed ones. Show at most 80, and explain the rest in a piece of its own. Removed lines can have their own piece: old:path:10-40.")
+            for sheet, a, b, _ in places:
+                self.used.setdefault((True, sheet.old_path), set()).update(x for x in sheet.old[a:b] if x)
         if self.target["kind"] != "change":
             self.rest = [[] for _ in mine]
             return
-        # Lines that were only removed directly after a piece belong to it, if nobody else shows them.
-        for g, pieces in enumerate(self.pieces, 1):
-            for n, (_, places) in enumerate(pieces, 1):
-                for spot in places:
-                    sheet, _, b, _ = spot
-                    while b < len(sheet) and sheet.sign[b] == "-" and (sheet.path, b) not in taken:
-                        taken[sheet.path, b] = f"group {g}, code {n}"
-                        spot[2] = b = b + 1
-                    self.used.setdefault((True, sheet.old_path), set()).update(x for x in sheet.old[spot[1]:b] if x)
         for g, files in enumerate(mine):
             left, bare = [], []
             for f in files:
@@ -865,6 +891,18 @@ class Builder:
             return "quickly", "not changed"
         return {"new": ("stated", "new file"), "deleted": ("not", "deleted file"), "renamed": ("quickly", f"was {html.escape(f['old'])}")}.get(f["status"])
 
+    def no_lines(self, f):
+        """Why a changed file has no lines to show."""
+        (was, _, a), (now, kind, b) = self.repo.entry(self.target["base"], f["old"]), self.repo.entry(self.target["head"], f["path"])
+        said = ["Renamed."] if f["status"] == "renamed" else []
+        if was and now and was != now:
+            said.append({"100755": "It can now be run as a program.", "100644": "It can no longer be run as a program."}.get(now, "Its kind changed."))
+        if a == b:
+            return " ".join([*said, "No line changed."])
+        text = self.repo.text(self.target["head" if now else "base"], f["path"] if now else f["old"]) or ""
+        return " ".join([*said, "The file is empty." if not text else "This file is not text, so the page cannot show it." if "\0" in text
+                         else "Git is told to treat this file as binary, so it names no changed lines."])
+
     def picture(self, f):
         """A picture that the change adds, replaces or removes."""
         kind = PICTURES.get(f["path"].rsplit(".", 1)[-1].lower())
@@ -895,6 +933,8 @@ class Builder:
                         if None in rows or not a <= rows[0] <= rows[1] < b:
                             self.bad(where, f"the note on {lines} is outside {item['ref']}.")
                             continue
+                        if tuple(rows) in notes:
+                            self.bad(where, f"has two notes on the same line, {lines}. Write one.")
                         self.cap(text, 45, f"{where}, note on {lines}")
                         notes[tuple(rows)] = (self.prose(text, f"{where}, note on {lines}", block=False), got[1], got[2])
                     self.told.setdefault(sheet.path, {}).update(notes)
@@ -922,7 +962,7 @@ class Builder:
                 if not rows and not inner:
                     if sheet.changed:
                         continue  # all of it is in the pieces, here or in another group
-                    inner = "<p>" + ("Renamed. No line changed." if f["status"] == "renamed" else "This file has no lines of text, so the page cannot show it.") + "</p>"
+                    inner = f"<p>{self.no_lines(f)}</p>"
                 came = sum(sheet.sign[k] == "+" for k in rows)
                 size = f"+{came} \u2212{len(rows) - came}" if rows else "" if sheet.changed else "no text lines"
                 state = self.state_of(sheet)
@@ -1468,7 +1508,7 @@ class Builder:
         fill |= {"MINUTES": str(max(1, round(core))), "CODE_MINUTES": str(max(1, round(beside))), "ALL": " All changed lines are at the end, group by group." if t["kind"] == "change" else "", "NAV": nav, "DIALOGS": dialogs,
                  "CSS": (ASSETS / "page.css").read_text(), "JS": (ASSETS / "page.js").read_text()}
         out = re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: fill[m[1]], (ASSETS / "page.html").read_text())
-        (self.folder / "page.html").write_text(out)
+        (self.folder / "page.html").write_bytes(out.encode("utf-8", "replace"))
         self.target.update(state=state, written_for=[t["base"], t["head"]])
         (self.folder / "target.json").write_text(json.dumps(self.target, indent=1))
         if quiet:
@@ -1499,6 +1539,7 @@ class Builder:
 
 
 def main():
+    sys.stdout.reconfigure(errors="replace")  # a file name need not be UTF-8
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="do", required=True)
     s = sub.add_parser("start")
