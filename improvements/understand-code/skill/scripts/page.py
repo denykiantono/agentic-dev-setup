@@ -780,9 +780,9 @@ class Builder:
         return mine
 
     def place(self, mine):
-        """Which group shows which rows. self.pieces: [[(title, say, [(sheet, from, to, notes, item)])] per group]. self.rest: the rows that no piece explains, by group and file.
+        """Which group shows which rows. Every changed row ends up in exactly one: that of the piece that shows it, or else that of its file.
 
-        Every changed row ends up in exactly one group: that of the piece that shows it, or else the group of its file.
+        self.pieces holds for each group [(piece, [[sheet, from row, to row, item of 'show']])], and self.rest [(file, sheet, rows that no piece shows)].
         """
         taken, self.pieces, self.rest = {}, [], []
         for g, group in enumerate(self.page.get("groups") or [], 1):
@@ -857,9 +857,10 @@ class Builder:
         return sheet.block(a, b, notes, head)
 
     def state_of(self, sheet):
-        f = next((f for f in self.target["files"] if f["path"] == sheet.path), None) if self.target["kind"] == "change" else None
+        """What the reader should know about this file, as (look, words)."""
         if self.target["kind"] != "change":
             return None
+        f = next((f for f in self.target["files"] if f["path"] == sheet.path), None)
         if not f:
             return "quickly", "not changed"
         return {"new": ("stated", "new file"), "deleted": ("not", "deleted file"), "renamed": ("quickly", f"was {html.escape(f['old'])}")}.get(f["status"])
@@ -878,13 +879,12 @@ class Builder:
 
     def code(self):
         """The last part of the page: all changes, group by group, with explanations. Or, without a change, the chosen code."""
-        out, room, self.hidden_rows, explained = [], MOST_ROWS[1], 0, 0
-        change = self.target["kind"] == "change"
+        out, room, self.hidden_rows, self.explained = [], MOST_ROWS[1], 0, 0
         for g, (group, pieces) in enumerate(zip(self.page.get("groups") or [], self.pieces), 1):
             body, titles = "", []
             for n, (piece, places) in enumerate(pieces, 1):
                 where, blocks, seen = f"group {g}, code {n}", "", set()
-                for place, (sheet, a, b, item) in enumerate(places, 1):
+                for sheet, a, b, item in places:
                     notes = {}
                     for lines, text in (item.get("notes") or {}).items():
                         got = self.note_lines(lines, where)
@@ -898,11 +898,9 @@ class Builder:
                         self.cap(text, 45, f"{where}, note on {lines}")
                         notes[tuple(rows)] = (self.prose(text, f"{where}, note on {lines}", block=False), got[1], got[2])
                     self.told.setdefault(sheet.path, {}).update(notes)
-                    state = self.state_of(sheet)
-                    if state and sheet.path in seen:
-                        state = None
+                    state = self.state_of(sheet) if sheet.path not in seen else None
                     seen.add(sheet.path)
-                    explained += sum(k in sheet.changed for k in range(a, b))
+                    self.explained += sum(k in sheet.changed for k in range(a, b))
                     blocks += self.code_of(sheet, a, b, notes, state)
                 title = self.prose(self.get(piece, "title", where), where + " title", block=False)
                 titles.append(f'<li><a href="#code-{g}-{n}">{self.plain(piece.get("title"))}</a></li>')
@@ -926,19 +924,17 @@ class Builder:
                         continue  # all of it is in the pieces, here or in another group
                     inner = "<p>" + ("Renamed. No line changed." if f["status"] == "renamed" else "This file has no lines of text, so the page cannot show it.") + "</p>"
                 came = sum(sheet.sign[k] == "+" for k in rows)
-                size = f"+{came} \u2212{len(rows) - came}" if rows else "no text lines"
+                size = f"+{came} \u2212{len(rows) - came}" if rows else "" if sheet.changed else "no text lines"
                 state = self.state_of(sheet)
                 tag = f' <span class="tag {state[0]}">{state[1]}</span>' if state else ""
                 left += (f'<details class="rest" id="rest-{g}-{n}"><summary><code>{html.escape(f["path"])}</code> <span class="size">{size}</span>{tag}</summary>{inner}</details>')
             if left:
-                name = "Smaller changes, without an explanation" if pieces else "The changes, without explanations"
-                body += f"<h4>{name}</h4>{left}"
+                body += f"<h4>{'Also changed' if pieces else 'The changes'}, without explanations</h4>{left}"
             if not body:
                 continue
             read = group.get("read") if group.get("read") in self.READ else "quickly"
             out.append(f'<details class="code" id="code-{g}"><summary><span class="name">{g}. {self.plain(group.get("name"))}</span> <span class="size">{self.sizes[g - 1]}</span>'
                        f' <span class="tag {read}">{self.READ[read]}</span></summary><div class="folded">{body}</div></details>')
-        self.explained = explained
         return "".join(out)
 
     def count(self, mine):

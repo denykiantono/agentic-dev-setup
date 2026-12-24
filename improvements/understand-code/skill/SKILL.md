@@ -71,7 +71,7 @@ Try to disprove each sentence in the code before you send it. End with one line:
 
 ## 4. Write page.json
 
-Read `references/page-json.md` for the exact shape, with an example. It is one page to scroll, with its contents at the side. The script puts it in this order: the top, the groups, the map, the choices, the risks, and last the cases step by step. In tests, readers who stopped after five minutes knew more this way than with the cases first. So the choices and risks have to make sense to someone who has only seen the top, the groups and the map. The text takes about 7 minutes and has to make sense alone. The real code of each step stands beside the steps, for those who want proof or depth. The last part holds all the code, group by group, with your explanations in it. The reader has nothing but this page: no editor, no repository.
+Read `references/page-json.md` for the exact shape, with an example. It is one page to scroll, with its contents at the side. The script puts it in this order: the top, the groups, the map, the choices, the risks, the cases step by step, and all the code of each group. In tests, readers who stopped after five minutes knew more this way than with the cases first. So the choices and risks have to make sense to someone who has only seen the top, the groups and the map. The text takes about 7 minutes and has to make sense alone. The real code of each step stands beside the steps, for those who want proof or depth. The last part holds all the code, group by group, with your explanations in it. The reader has nothing but this page: no editor, no repository.
 
 Work in this order, which is not the order of the page:
 
