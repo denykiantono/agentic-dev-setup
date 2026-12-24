@@ -32,7 +32,7 @@ python3 SKILL/scripts/page.py start --repo PATH --project            # the whole
 - **Reasons outside Git.** If a brief or progress notes for this repository exist, for example in `~/Documents/dev/briefs/`, add them with `--notes FILE ...`. For code that Claude wrote alone they are often the only place where a reason is written down.
 - **If the target is unclear,** take the reading that fits the request best and say which one you took.
 
-The script prints the folder, the files, the size, an advice, and the names of the sources you can quote. The folder is `~/code-pages/<repo>/<name>/`, or `DIR/<name>/` with `--out DIR`. It also has `sources.json` (what people wrote: the pull request, reviews, linked issues with their discussion, commits, your notes) and, for a change, `change.diff`.
+The script prints the folder, the files, the size, for a small or a large change also an advice, and the names of the sources you can quote. The folder is `~/code-pages/<repo>/<name>/`, or `DIR/<name>/` with `--out DIR`. It also has `sources.json` (what people wrote: the pull request, reviews, linked issues with their discussion, commits, your notes) and, for a change, `change.diff`.
 
 Then choose the form:
 
@@ -104,7 +104,7 @@ It lists all problems it can find together, and builds only when they are solved
 
 After building, it lists removed code that the page never mentions, and sentences with words such as "only", "every" and "nothing". Look at the removed code once more. For each sentence, look for the one exception that makes it wrong.
 
-Then check two things yourself: no sentence at the top may say that something always works when a risk says it can fail, and no guess may sound like a fact.
+Read the page once as its reader will, code and explanations included: `python3 SKILL/scripts/page.py text FOLDER`. Then check two things yourself: no sentence at the top may say that something always works when a risk says it can fail, and no guess may sound like a fact.
 
 ## 6. Let a fresh agent check it, and hand over the draft
 

@@ -9,7 +9,7 @@ Write to these sizes from the start, in words: the top 170, a group 25, a risk 7
 - `` `name` `` marks code. A name that does not exist in the repository is reported. List example values and outside names in `made_up`.
 - `**bold**`, blank lines between paragraphs, and lines that start with `- ` for lists.
 - `[[path:10-20|words]]` links words to real lines. `[[path:10-20]]` uses the file name as the words.
-- `risk 2` becomes a link to that risk.
+- `risk 2`, `choice 1`, `case 1 step 3`, `group 2` and `piece 1.3` (the third piece of code in group 1) become links.
 - No question marks outside code and quotes.
 
 ## References to code
@@ -127,8 +127,10 @@ A made-up shop, shortened. A real page has 1 to 6 groups (up to 9 for a whole pr
 - **code,** in a group: the last part of the page, where the reader reads the code itself without an editor. A list of pieces in the order that makes them easy to follow: what the others build on first, then who uses it. A piece has a `title` (10 words), a `say` (50 words) and `show`: one or more places that only make sense together, at most 80 lines in all.
   - For a change, `path:10-40` also shows the lines that were removed there. For lines that were only removed, use `old:path:10-40`. Unchanged code may be shown too, such as the caller that makes a change matter.
   - Each changed line belongs to one group. A piece takes its lines out of the group that has the file, so one file can be split over several groups. What no piece shows stays with the group of its file, under "Also changed, without explanations". Nothing gets lost.
-  - In a group to read `closely`, every change to program code of more than three lines needs a piece. The script lists the ones that are missing. In the other groups, `code` is for what would surprise a reader.
+  - In a group to read `closely`, every change to program code of more than three lines needs a piece, apart from imports. The script lists the ones that are missing. In the other groups, `code` is for what would surprise a reader.
   - **Notes** say what the code does not say by itself: why the line is there, what it relies on elsewhere, which value it has in case 1, what happens when it fails, what the removed lines did. Refer to `risk 1` where the risk sits. No note for a line that explains itself. Two to four notes in a piece of 40 lines is normal, none is fine.
+  - The script adds up to three unchanged lines above and below each place, and the reader can unfold more. So name only the lines that matter.
+  - A test that shows best what a piece promises can stand beside that piece. The other tests keep a group of their own.
   - For an area or a project it is optional: the few places that a reader has to see. The other files can be opened from the list of files.
 - **group,** in a case, risk or choice: the number of the group it belongs to. Use it when a change has two or more purposes and each has its own case. The page then has one chapter per purpose, with its cases, risks and choices together. Every case needs it then. Risks and choices without it come under "For the whole change". Leave it out everywhere if there is one story.
 - **Short fields.** `title` has at most 14 words, the name of a group or case 8, the `note` of a group 25, `avoid` 30.
@@ -142,7 +144,7 @@ A made-up shop, shortened. A real page has 1 to 6 groups (up to 9 for a whole pr
 - **splits_at.** The first step of case 1 that goes differently. It can be step 1. The case starts there and keeps the values from before it. Its first step has to show a value that differs and that is known in both cases. `start_values` can change values, for example a different setting. Leave `splits_at` out for a case that stands alone.
 - **evidence.** `run` if you saw the values in a real run, `read` if you worked them out. A case with `run` needs `command`: how the values can be seen again, with commands in backticks. A single step can have its own `evidence`, and the page then says so at that step. If a part of the run was a stand-in, say so in `command`, and name what nobody ran under `not_checked`.
 - **status.** `not handled`, `partly handled` or `handled`. A risk that the code handles well is worth showing when the handling is the clever part.
-- **show** in a choice or a risk is folded, so it costs no reading time. In a choice, leave it out if `say` links to the code.
+- **show** in a choice or a risk is folded, so it costs no reading time. A choice needs either `show` or a `[[path:10-20|link]]` in its `say`.
 - **also.** At most 8 facts of up to 35 words, each with a link. For something that is missing, link to the place where it would be, such as the list of routes or the test file.
 - **not_checked.** At least one entry. Nobody checks everything.
 - **corrected.** What the second agent found, as "It said X. In fact Y." Only shown on a page built with `--checked`.

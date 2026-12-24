@@ -11,6 +11,7 @@
       Prints the size, and whether a page is worth it. The repository itself is only read.
       --notes FILE ... adds files from outside the repository, such as a brief, as sources for reasons.
 
+  page.py text FOLDER                             the built page as plain text, to proofread it
   page.py build FOLDER [--draft | --checked]
       Checks page.json, copies the code from Git and writes FOLDER/page.html.
       Prints every problem at once and writes nothing until all are fixed.
@@ -97,6 +98,45 @@ class Measure(HTMLParser):
     def handle_data(self, data):
         if not self.hidden:
             self.words += len(data.split())
+
+
+class Words(HTMLParser):
+    """The page as plain text, in the order in which it is read."""
+    LINES, GAPS = {"p", "li", "dt", "dd", "tr", "summary", "div", "caption", "figcaption"}, {"h1", "h2", "h3", "h4", "article", "section"}
+
+    def __init__(self, page):
+        super().__init__()
+        self.out, self.skip = [], 0
+        self.feed(page[page.index("<main>"):page.index("</main>")])
+        self.text = re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+\n", "\n", "".join(self.out))).strip()
+
+    def handle_starttag(self, tag, attrs):
+        about = dict(attrs)
+        kinds = (about.get("class") or "").split()
+        if tag in ("br", "input", "path", "rect", "img"):
+            return
+        if self.skip or tag == "svg" or {"whole", "titles", "aid", "copy"} & set(kinds) or about.get("target") == "_blank":
+            self.skip += 1
+            return
+        self.out.append("\n\n" if tag in self.GAPS else "\n" if tag in self.LINES else "")
+        self.out.append("# " * (tag in ("h1", "h2", "h3", "h4")) + "    > " * ("note" in kinds) + (f"Step {about['value']}. " if tag == "li" and about.get("value") else "") + " " * ("sign" in kinds))
+
+    def handle_endtag(self, tag):
+        if tag in ("br", "input", "path", "rect", "img"):
+            return
+        if self.skip:
+            self.skip -= 1
+        elif tag in ("dt", "th", "td", "span"):
+            self.out.append(" ")
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.out.append(data)
+
+
+# Lines that only name other files. They need no explanation.
+IMPORT = re.compile(r"(package|import|from|use|using|require\w*|module|namespace)\b|#include|export .* from |\} from ")
+IN_IMPORT = re.compile(r"""([\w.]+ )?(["'])[^"']*\2[;,]?$|(type )?[\w$*]+( as \w+)?,?$|[(){}\[\];,]+$|\\?[\w\\]+;?$""")
 
 
 def sort_of(path):
@@ -631,10 +671,7 @@ class Builder:
             if "[[" in s:
                 self.bad(where, "has a link that is not complete. Write [[path:10-20|words]].")
             s = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", html.escape(s, quote=False))
-            s = re.sub(r"\b([Rr]isk) (\d)\b", lambda m: f'<a href="#risk-{m[2]}">{m[0]}</a>', s)
-            for n in re.findall(r"\b[Rr]isk (\d)\b", s):
-                if int(n) > len(self.page.get("risks") or []):
-                    self.bad(where, f"mentions risk {n}, which does not exist.")
+            s = re.sub(r"\b(risk|choice|case|group|piece) (\d)(?:\.(\d+))?(,? step (\d))?\b", lambda m: self.point_to(m, where), s, flags=re.I)
             return re.sub(r"\0(\d+)\0", lambda m: keep[int(m[1])], s)
 
         if not block:
@@ -647,6 +684,21 @@ class Builder:
             else:
                 out.append(f"<p>{inline(' '.join(rows))}</p>")
         return "".join(out)
+
+    def point_to(self, m, where):
+        """'risk 2', 'choice 1', 'case 1 step 3', 'group 2' and 'piece 1.3' become links."""
+        kind, n, part, step = m[1].lower(), int(m[2]), int(m[3] or 0), int(m[5] or 0)
+        if (kind == "piece") != bool(part):
+            return m[0]
+        things = self.page.get("groups" if kind in ("group", "piece") else kind + "s") or []
+        inner = (things[n - 1].get("code") if part else things[n - 1].get("steps")) or [] if 1 <= n <= len(things) else []
+        first = (things[n - 1].get("splits_at") or 1) if step and 1 <= n <= len(things) else 1
+        if not 1 <= n <= len(things) or part > len(inner) or step >= first + len(inner):
+            self.bad(where, f"mentions {m[0]}, which does not exist.")
+            return m[0]
+        if step and step < first:  # told in case 1
+            n = 1
+        return f'<a href="#{"code" if part else kind}-{n}{f"-{part}" if part else ""}{f"-step-{step}" if step else ""}">{m[0]}</a>'
 
     NAME_PARTS = re.compile(r"\.|::|->|\\|/|\(\)")
 
@@ -835,13 +887,13 @@ class Builder:
                     places.append([sheet, a, b, item])
                 self.pieces[-1].append((piece, places))
         every = [(f"group {g}, code {n}", places) for g, pieces in enumerate(self.pieces, 1) for n, (_, places) in enumerate(pieces, 1)]
-        # Removed lines directly above a piece belong to it, or else to the piece directly before them, unless a piece names them itself.
+        # Removed and empty lines directly above a piece belong to it, or else to the piece directly before them, unless a piece names them itself.
         for up in (True, False):
             for where, places in every:
                 for spot in places:
                     sheet, a, b, _ = spot
                     k = a - 1 if up else b
-                    while 0 <= k < len(sheet) and sheet.sign[k] == "-" and (sheet.path, k) not in taken:
+                    while 0 <= k < len(sheet) and (sheet.sign[k] == "-" or sheet.sign[k] == "+" and not sheet.html[k].strip()) and (sheet.path, k) not in taken:
                         taken[sheet.path, k] = where
                         spot[1 if up else 2] = k if up else k + 1
                         k += -1 if up else 1
@@ -863,7 +915,10 @@ class Builder:
                 if self.page["groups"][g].get("read") != "closely" or sort_of(f["path"]) != "program":
                     continue
                 for a, b in sheet.pieces(rows):
-                    here = [k for k in range(a, b) if k in rows and re.sub(r"<[^>]*>", "", sheet.html[k]).strip()]
+                    plain = {k: re.sub(r"<[^>]*>", "", html.unescape(sheet.html[k])).strip() for k in range(max(0, a - 12), min(len(sheet), b + 12))}
+                    here = [k for k in range(a, b) if k in rows and plain[k]]
+                    if any(IMPORT.match(x) for x in plain.values()):
+                        here = [k for k in here if not IMPORT.match(plain[k]) and not IN_IMPORT.match(plain[k])]
                     gone = sum(sheet.sign[k] == "-" for k in here)
                     if max(gone, len(here) - gone) > 3:
                         old = gone == len(here)
@@ -1476,10 +1531,12 @@ class Builder:
         nav, core, words, each, beside = "", 0, 0, [], minutes(Measure(self.frames))
         for (a, key), (b, _) in zip(at, at[1:]):
             seen = Measure("<div " + body[a:b])
-            words, core = words + seen.words, core + minutes(seen)
+            if key != "code":  # read piece by piece, when it is wanted
+                words, core = words + seen.words, core + minutes(seen)
             name, below = names[key]
-            each.append(f"{html.unescape(name)} {minutes(seen):.1f}")
-            long = f" <span>{round(minutes(seen))} min</span>" if minutes(seen) >= 0.75 else ""  # shorter parts carry no time
+            if key != "code":
+                each.append(f"{html.unescape(name)} {minutes(seen):.1f}")
+            long = f" <span>{round(minutes(seen))} min</span>" if minutes(seen) >= 0.75 and key != "code" else ""  # shorter parts carry no time
             nav += f'<a href="#{key}">{name}{long}</a>'
             nav += "".join(f'<a class="sub" href="#{i}">{open_risk(label) if status else label}</a>' for i, label, status in below)
         extra = MORE_MINUTES * max(0, len(purposes) - 1)
@@ -1556,9 +1613,13 @@ def main():
     state = b.add_mutually_exclusive_group()
     state.add_argument("--draft", action="store_const", const="draft", dest="state")
     state.add_argument("--checked", action="store_const", const="checked", dest="state")
+    sub.add_parser("text").add_argument("folder")
     args = ap.parse_args()
     if args.do == "start":
         start(args)
+    elif args.do == "text":
+        page = Path(args.folder).expanduser() / "page.html"
+        print(Words(page.read_text()).text if page.exists() else sys.exit(f"There is no {page}. Build it first."))
     else:
         sys.exit(Builder(args.folder).build(args.state))
 
