@@ -76,7 +76,7 @@ Read `references/page-json.md` for the exact shape, with an example. It is one p
 Work in this order, which is not the order of the page:
 
 1. **The groups.** Sort all files by what they are for, not by folder. Each group gets a name that says its purpose, one sentence, and whether to read it closely, quickly or not at all. If a change has two purposes, the first screen must show that. Point out what nobody announced: an unrelated change, code that nothing uses yet, packages that move to an older version.
-2. **The cases.** Case 1 is the main job of the most important group, from start to end, with one concrete input. Case 2 shows the most important risk happening. If it belongs to the same story, it starts like case 1 and then goes wrong. Otherwise it stands alone. If a second group needs its own story, give it a case that stands alone, and give every case, risk and choice its `group`. The page then tells one story per purpose, in chapters, instead of mixing them.
+2. **The cases.** Case 1 is the main job of the most important group, from start to end, with one concrete input. Case 2 shows the most important risk happening. If it belongs to the same story, it starts like case 1 and then goes wrong. Otherwise it stands alone. If the program does nothing new, as after a refactoring or a change that only makes it smaller, follow one thing through the change instead: one call before and after, or one function through the build. If a second group needs its own story, give it a case that stands alone, and give every case, risk and choice its `group`. The page then tells one story per purpose, in chapters, instead of mixing them.
 3. **The map.** The parts that the cases pass through, plus outside systems. Every box is a named piece of code. Every arrow says what passes.
 4. **The risks.** Most serious first: what breaks something that worked, or stops the user's main job, comes before what happens rarely. Each has a trigger, a result, a cause in named lines and, if there is one, what to do about it. If the sentence would fit any project, it is not a risk of this code.
 5. **The choices.** The decisions that shape this code, with the reason and where it is written. Name an alternative only if it is a real one.
@@ -100,7 +100,7 @@ Rules for the writing:
 python3 SKILL/scripts/page.py build FOLDER --draft
 ```
 
-It lists all problems it can find together, and builds only when they are solved. Fields of the wrong kind come first, and the rest after that. Fix the content, not the check. For a group to read closely it names the changes that nobody has explained yet: work through that list. When it says a name does not appear in the repository, look it up again before you add it to `made_up`.
+It lists all problems it can find together, and builds only when they are solved. The limit for the reading time counts what everybody reads, not the code of the groups. Fields of the wrong kind come first, and the rest after that. Fix the content, not the check. For a group to read closely it names the changes that nobody has explained yet: work through that list. When it says a name does not appear in the repository, look it up again before you add it to `made_up`.
 
 After building, it lists removed code that the page never mentions, and sentences with words such as "only", "every" and "nothing". Look at the removed code once more. For each sentence, look for the one exception that makes it wrong.
 
@@ -115,7 +115,7 @@ In tests, about 1 statement in 20 was still wrong after its writer had checked t
 While it works, hand over the draft so the user can start reading:
 
 1. Three to five sentences: why it exists, what it does, the main idea, the most important weak spot.
-2. For a change with several groups: the groups, one line each.
+2. For a change with several groups: the groups, one line each, with the minutes that the build printed for their code.
 3. The command that opens the page: `xdg-open FOLDER/page.html`, or `open` on a Mac. Say that it is a draft and that you will report corrections.
 
 If nobody is there to read it, for example in an unattended run, wait for the check and hand over only the checked page.

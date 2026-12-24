@@ -1104,7 +1104,7 @@ class Builder:
                 rows = "".join(f'<li>\1{f["path"]}\0010\1{f["path"]}\1 <span>{f["lines"]:,} lines</span></li>' for f in files)
             into = f'<a class="into" href="#code-{i}">{"Read its changes" if t["kind"] == "change" else "Read its code"}</a>' if t["kind"] == "change" or g.get("code") else ""
             out += (f'<li class="group" id="group-{i}"><div class="about"><h3>{i}. {html.escape(name)}</h3><p>{self.prose(self.get(g, "say", where), where, block=False)} {links}</p>{extra}</div>'
-                    f'<p class="size">{self.sizes[i - 1]}</p><p class="how-to"><span class="tag {read}">{self.READ[read]}</span></p>'
+                    f'<p class="size">{self.sizes[i - 1]}{f", about {max(1, round(self.took[i]))} min" if t["kind"] == "change" and i in self.took else ""}</p><p class="how-to"><span class="tag {read}">{self.READ[read]}</span></p>'
                     f'<div class="more">{into}<details><summary>Files</summary><ul class="files folded">{rows}</ul></details></div></li>')
         return f'<ol class="groups">{out}</ol>'
 
