@@ -1,14 +1,14 @@
 # My terminal workflow
 
-This guide describes the terminal setup on this Ubuntu machine and how to use it in day-to-day engineering work. Open a new terminal after configuration changes.
+This guide describes the terminal setup on this Ubuntu machine and how to use it in day-to-day engineering work. For working with Claude Code in it, see the [README of the repository](../../README.md). After a change to the Zsh settings, open a new tab (**Ctrl-A**, then **c**). After a change to `~/.tmux.conf`, run `tmux source-file ~/.tmux.conf`.
 
 ## A good starting routine
 
 1. Run `pj` to pick a project under `~/Documents/dev`, or `cd` to any other project.
-2. Start a tmux session named for the **work**, such as `tmux new -s fix-login`. You can have several sessions in the same repository.
+2. Start a tmux session named for the **work**, such as `fix-login`: press **Ctrl-A**, then **Space**, and choose New session. It asks for the name, and then which Claude to start; Esc there leaves you with an empty tab. (Outside tmux: `tmux new -s fix-login`.) You can have several sessions in the same repository.
 3. Keep an editor in one pane, `ai` in another, and a server or logs in a third.
 4. Use `rg`, `fd`, and `bat` to explore. Review changes with `git diff` or `lg`.
-5. Detach with **Ctrl-A, then D**. Return later with `tmux attach -t fix-login`.
+5. Detach with **Ctrl-A, then d**. Return later by typing `claude-sidebar`, or by closing the window and opening Ghostty again (without the sidebar: `tmux attach -t fix-login`).
 
 The `ai` command lets you choose between the already installed Codex and OpenCode. `ai codex` and `ai opencode` skip the menu. They start in your current directory, so enter the intended project first.
 
@@ -26,7 +26,7 @@ The `ai` command lets you choose between the already installed Codex and OpenCod
 | **Delta** | Easier-to-read `git diff`, with syntax highlighting, line numbers, and section navigation | `git diff`; use `n`/`N` in its pager |
 | **GitHub CLI (`gh`)** | Pull requests, issues, and repository tasks from the terminal | `gh auth login`, then `gh pr status` |
 | **Lazygit** | Interactive Git review and staging | `lg` |
-| **tmux** | Named, persistent terminal sessions with windows and panes | `tmux new -s feature-name` |
+| **tmux** | Named, persistent terminal sessions with windows and panes | `tmux ls` |
 
 Zsh also has **autosuggestions** from your command history and **syntax highlighting** while you type. Press the right arrow to accept a suggestion. Your existing Oh My Zsh, Powerlevel10k prompt, Neovim, Codex, and OpenCode remain part of the workflow.
 
@@ -48,18 +48,18 @@ The tmux prefix is **Ctrl-A**. Press it, release it, then press the command key:
 
 | Action | Keys or command |
 | --- | --- |
-| Start a session with your own name | `tmux new -s fix-login` |
+| Start a session with your own name | **Ctrl-A**, then **Space**, then New session; outside tmux `tmux new -s fix-login` |
 | List sessions | `tmux ls` |
-| Reattach | `tmux attach -t fix-login` |
-| Detach and leave programs running | **Ctrl-A**, then **D** |
-| New window | **Ctrl-A**, then **C** |
+| Reattach | `claude-sidebar`; without the sidebar `tmux attach -t fix-login` |
+| Detach and leave programs running | **Ctrl-A**, then **d** |
+| New window | **Ctrl-A**, then **c** |
 | Split into left and right panes | **Ctrl-A**, then **%** |
 | Split into top and bottom panes | **Ctrl-A**, then **"** |
 | Move between panes | **Ctrl-A**, then an arrow key |
-| Zoom or unzoom the current pane | **Ctrl-A**, then **Z** |
+| Zoom or unzoom the current pane | **Ctrl-A**, then **z** |
 | Rename the current session | **Ctrl-A**, then **$** |
 
-The status bar shows the session name, active window, and time. Window and pane numbers start at **1**, and window numbers close gaps when a window is removed. Mouse support is on, scrollback holds 50,000 lines, and Ghostty gets true color. tmux uses its own session names; there is no repo-based `work` shortcut.
+The status bar shows the session name, its windows, your usage limits for Claude, and the date and time. Window and pane numbers start at **1**, and window numbers close gaps when a window is removed. Mouse support is on, scrollback holds 50,000 lines, and Ghostty gets true color. tmux uses its own session names; there is no repo-based `work` shortcut.
 
 **Ctrl-A normally moves to the beginning of a shell command.** Inside tmux, press **Ctrl-A twice** to send that key to the shell or an app. Outside tmux, Ctrl-A behaves normally.
 
@@ -67,7 +67,7 @@ The status bar shows the session name, active window, and time. Window and pane 
 
 For an AI-assisted change, start the agent from the right project with `ai`, keep it in a tmux pane, and use another pane for your own review. `git diff` uses Delta; `lg` gives you an interactive Git view. `gh` helps when you are ready to inspect a pull request. Git's `zdiff3` conflict style includes the shared base in merge conflicts, making the conflicting changes easier to compare.
 
-Useful aliases: `ll` is a detailed file listing with Git status, `lt` is a two-level tree, `b` is `bat` without a pager, and `lg` opens Lazygit. Existing Git aliases such as `git st` and `git sw` remain available.
+Useful aliases: `ll` is a detailed file listing with Git status, `lt` is a two-level tree, `b` is `bat` without a pager, and `lg` opens Lazygit. Git aliases of your own stay as they are.
 
 ## Project environments and setup notes
 
@@ -75,6 +75,6 @@ Useful aliases: `ll` is a detailed file listing with Git status, `lt` is a two-l
 
 The added shell configuration lives in `~/.config/terminal-kit/init.zsh`; `~/.zshrc` sources it. tmux settings live in `~/.tmux.conf`. Git's Delta settings live in `~/.gitconfig`. The installed command files are under `~/.local/opt/terminal-kit`, exposed through `~/.local/bin`. The original Zsh and Git configs were backed up under the directory pointed to by `~/.local/share/terminal-kit/latest-backup`.
 
-These user-local installs are outside APT's installed package database, so they need manual updates. GitHub CLI needs `gh auth login` on each new machine. AI tools likewise need their own sign-in. A retired Zellij binary is kept outside PATH solely to recover an older exited `dev` session.
+These user-local installs are outside APT's installed package database, so they need manual updates. GitHub CLI needs `gh auth login` on each new machine. AI tools likewise need their own sign-in.
 
 For rebuilding this setup on another device, give the AI agent [README.md](README.md).
