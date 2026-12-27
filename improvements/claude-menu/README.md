@@ -77,12 +77,13 @@ tmux 3.4 or newer and Python 3.9. The sidebar and Claude comeback add their line
 python3 improvements/claude-menu/tests/run.py
 ```
 
-It takes about a minute and touches nothing of yours: temporary home folders, two tmux servers of its own (one plays the terminal, so the menu has a screen to be drawn on) and a stand-in for Claude Code.
+It takes about a minute and a half and touches nothing of yours: temporary home folders, two tmux servers of its own (one plays the terminal, so the menu has a screen to be drawn on) and a stand-in for Claude Code.
 
 | Tested on | Result |
 | --- | --- |
-| Ubuntu 24.04, tmux 3.4, the checks above | 101 pass |
+| Ubuntu 24.04, tmux 3.4, the checks above | 106 pass |
+| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `../claude-sidebar/tests/mac-like.Dockerfile` | 106 pass. tmux 3.8a keeps a dot and a colon in the name of a session, where 3.4 writes them as _; a name is found again either way |
 | From the key to the menu on the screen, with six tabs with a stand-in Claude | About 90 thousandths of a second |
 | `/diff` typed into a real Claude Code 2.1.357 | Opens the list of changed files; tried by hand |
 | Grey suggestion text of a real Claude Code told apart from your own words | Not yet tried |
-| macOS | Not yet tried |
+| macOS | GitHub runs these checks on a Mac as a trial (a step added on 27 Dec 2026): a failure there does not turn the run red; it shows as a warning on the run's page under Actions. By hand, nobody had tried them on a Mac when this was written. |
