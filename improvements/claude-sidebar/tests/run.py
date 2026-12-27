@@ -8,7 +8,7 @@ Nothing of yours is touched: everything happens in a temporary home folder, on t
 servers of its own. The sidebar is put there by the real installer, so that is tested too.
 Claude and Ghostty are simulated: events are sent by hand and another tmux plays the terminal.
 """
-import importlib.machinery, importlib.util, json, os, re, shlex, shutil, statistics, subprocess, sys, tempfile, threading, time
+import importlib.machinery, importlib.util, json, os, platform, re, shlex, shutil, statistics, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -22,6 +22,8 @@ BLUE, WHITE, PEACH = "137;180;250", "60;62;78", "250;179;135"        # WHITE: be
 CARD = {"needs": "92;58;46", "done": "36;70;58", "turn": "46;47;66", "work": "30;30;45"}       # at the left; it fades to grey
 STATUSES = ("Needs you", "Finished", "Your turn", "Working", "Idle")
 LEAD, HIDE = "\x01", "\x1b[115;6u"           # Ctrl-a, and what Ghostty sends for Ctrl+Shift+S
+# Whether the installer sets up a Mac, decided as it decides. SETUP_SYSTEM=Darwin in front of the command tries a Mac's set-up on Linux.
+MAC = (os.environ.get("SETUP_SYSTEM") or platform.system()) == "Darwin"
 
 
 def until(test, wait=10):
@@ -57,6 +59,7 @@ def make_home(folder):
     env = {"HOME": folder, "SETUP_SNAP_APPS": folder + "/no-snap", "TMUX_TMPDIR": os.path.dirname(folder), "USER": os.environ.get("USER", "test"), "SHELL": "/bin/sh", "TERM": "xterm-256color",
            "LANG": os.environ.get("LANG") or "en_US.UTF-8",
            "PATH": os.pathsep.join([str(home / "bin"), str(home / ".local/bin"), os.path.dirname(TMUX), "/usr/bin", "/bin", "/usr/sbin", "/sbin"])}
+    env.update({"SETUP_SYSTEM": os.environ["SETUP_SYSTEM"]} if os.environ.get("SETUP_SYSTEM") else {})
     done = subprocess.run([sys.executable, str(TOOL / "install.py")], env=env, capture_output=True, text=True)
     if done.returncode:
         sys.exit("The installer failed in an empty home folder:\n" + done.stdout + done.stderr)
@@ -84,6 +87,7 @@ class Window:
         self.names = {"inner": group + "-inner", "frame": group + "-frame", "term": group + "-term"}
         self.env = dict(ENV, CLAUDE_SIDEBAR_SERVER=self.names["inner"], CLAUDE_SIDEBAR_OUTER=self.names["frame"], CLAUDE_SIDEBAR_VIEW=view)
         self.home, self.program = Path(ENV["HOME"]), ENV["HOME"] + "/.local/bin/claude-sidebar"
+        self.conf = self.home / ".tmux.conf"        # your tmux settings. A group can put a file of its own here before its first session
 
     def tmux(self, server, *args):
         done = subprocess.run([TMUX, "-u", "-L", self.names[server], *map(str, args)], env=self.env, capture_output=True, text=True, timeout=15)
@@ -101,7 +105,7 @@ class Window:
 
     def session(self, name, *tabs, run=SLEEP, folder=None):
         """A session with these tabs. The first one on a server also loads the installed tmux.conf."""
-        first = ["-f", self.home / ".tmux.conf"] if self.inner("list-sessions") is None else []
+        first = ["-f", self.conf] if self.inner("list-sessions") is None else []
         self.inner(*first, "new-session", "-d", "-s", name, "-n", tabs[0], "-x", 120, "-y", 40, "-c", folder or self.home, run)
         for tab in tabs[1:]:
             self.inner("new-window", "-d", "-t", name + ":", "-n", tab, run)
@@ -228,7 +232,7 @@ class Window:
 
     def back(self):
         self.type("\x1b")
-        until(lambda: not self.in_sidebar())
+        until(lambda: not self.in_sidebar() and "Enter open" not in self.left())      # the list is drawn without the keyboard too, because the next step reads it
         time.sleep(0.05)            # nobody presses Esc and Ctrl-a 5 ms apart
 
     def go_to(self, text):
@@ -243,8 +247,14 @@ class Window:
         """tmux drops a press with another button within 0.3 s of the last, which is faster than a person."""
         time.sleep(wait)
         until(lambda: text in self.left())
-        row, line = next(((i, line) for i, line in enumerate(self.left().split("\n"), 1) if text in line), (0, text))
-        column = line.index(text) + 2       # on the text itself, because several tabs can share a line
+        where = lambda: next(((i, line.index(text) + 2) for i, line in enumerate(self.left().split("\n"), 1) if text in line), (0, 2))
+        spot = where()                      # on the text itself, because several tabs can share a line
+        for _ in range(20):                 # a slow computer may still be drawing: click where the text has stayed. A change that the list has yet to read cannot be seen here: wait for that before the click
+            time.sleep(0.05)
+            row, column = where()
+            if (row, column) == spot:
+                break
+            spot = row, column
         self.type(f"\x1b[<{button};{column};{row}M")
         self.type(f"\x1b[<{button};{column};{row}m")
 
@@ -512,6 +522,7 @@ def manage(w):
     w.check("a long name is shortened before the question mark, which stays", lambda: re.search(r"Close Website tracker for th…\? *$", w.left(), re.M))
     w.type("n")
     w.inner("select-pane", "-t", "alpha:main.1", "-T", "✳ Website tracker")
+    until(lambda: "Website tracker for" not in w.left())        # the shorter title makes its card a line shorter. Aimed before the list shows that, the click could land one row too low
     w.back()
     w.click("2 cmd", 2)
     w.check("right-click on a tab asks too", lambda: "Close cmd?" in w.left())
@@ -1057,7 +1068,7 @@ def names(w):
     w.claude("webshop:3.1", "work", "brief-notes", 60, task="yes, do that please")
     w.claude("webshop:5.1", "work", "Show train delays", 60)
     w.claude("notes:1.1", "idle", "Packing list")
-    w.claude("notes:2.1", "idle", "Dark mode")
+    w.claude("notes:2.1", "idle", "Dark mode", 5)       # a few seconds older than the one above. Urgent lists idle ones newest first, and with the same age the two swapped whenever the clock went to the next second between them
     w.open("webshop:home")
     w.term("pipe-pane", "-t", "term", "cat >> " + shlex.quote(str(log)))
     w.check("a tab name of 25 letters is shown whole in the 34 columns", lambda: " ▌ 1 invoice-export-per-client " in w.left() and w.width() == 34)
@@ -1117,18 +1128,31 @@ def poke(w):
            [event for event in ("session-window-changed", "client-session-changed", "window-pane-changed") if re.search(rf"^{event}\[90\] .*poke", hooked, re.M)],
            ["session-window-changed", "client-session-changed", "window-pane-changed"])
 
+    def least():
+        """Seconds for the least that a poke needs: starting Python once, as the program does, and asking tmux twice."""
+        started = time.monotonic()
+        for _ in range(5):          # five in a row, because a computer that is given only part of a processor is fast for a moment and then waits
+            subprocess.run(["/usr/bin/python3", "-IS", "-c", "pass"])
+            w.inner("list-panes", "-a")
+            w.inner("list-panes", "-a")
+        return (time.monotonic() - started) / 5
+
+    unit = statistics.median(least() for _ in range(3))         # how fast this computer is. The program under test has no part in it, so being slow does not excuse it
+
     def follow(tab):
         """Seconds from going to a tab until the sidebar says "here" on it."""
-        time.sleep(0.35)
+        time.sleep(0.15)        # the list has just shown the last tab, so by itself it looks again most of a second from now
         started = time.monotonic()
         w.inner("select-window", "-t", "alpha:" + tab.split()[1])
         while not w.here(tab) and time.monotonic() < started + 3:
-            pass
+            time.sleep(0.02)    # without a pause, looking here takes the processor away from the list, and a slow computer seems slower than it is
         return time.monotonic() - started
 
     times = [follow(tab) for tab in ("3 two", "1 home", "3 two", "1 home", "3 two", "1 home", "3 two")]
-    w.record(statistics.median(times) < 0.25, f"the blue card follows you to another tab within a quarter of a second: {statistics.median(times) * 1000:.0f} ms, the middle of 7",
-             " ".join(f"{t * 1000:.0f}" for t in times))
+    middle, each = statistics.median(times), " ".join(f"{t * 1000:.0f}" for t in times)
+    w.record(middle < 0.7, f"the blue card follows you to another tab sooner than the list's own look, once a second, could show it: {middle * 1000:.0f} ms, the middle of 7", each)
+    most = max(0.25, 13 * unit)         # measured on 27 Dec 2026: 4 to 5 times on a fast Linux computer, 7 in the container with tmux 3.8a, and up to 11 when that got only 0.6 of a processor
+    w.record(middle < most, f"and within {most * 1000:.0f} ms: a quarter of a second, or on a slow computer 13 times what it needs to start Python once and ask tmux twice, which took {unit * 1000:.0f} ms", each)
     time.sleep(0.35)
     w.inner("select-window", "-t", "alpha:three")
     for _ in range(3):
@@ -1193,7 +1217,11 @@ def tabs(w):
         found = re.match(r"keybind = ([^=]+)=text:(.*)", line)
         if found:
             keys[found[1]] = found[2].encode().decode("unicode_escape")
-    w.same("each Alt and number is bound for both ways a keyboard can name it", [n for n in range(1, 10) if keys.get(f"alt+{n}") != "\x1b" + str(n) or keys.get(f"alt+digit_{n}") != "\x1b" + str(n)], [])
+    if MAC:         # there those keys type signs on many keyboards. tmux is set up for them all the same, for a keyboard that sends them
+        w.same("on a Mac the Ghostty file leaves Alt and a number alone", [key for key in keys if key.startswith("alt+")], [])
+        keys.update({f"alt+{name}{n}": "\x1b" + str(n) for n in range(1, 10) for name in ("", "digit_")})
+    else:
+        w.same("each Alt and number is bound for both ways a keyboard can name it", [n for n in range(1, 10) if keys.get(f"alt+{n}") != "\x1b" + str(n) or keys.get(f"alt+digit_{n}") != "\x1b" + str(n)], [])
     typed = {name: w.home / f"tabs-{name}.bin" for name in ("first", "second")}
     listen = lambda name: " ".join(map(shlex.quote, [sys.executable, str(HERE / "typed.py"), str(typed[name])]))
     got = lambda name: typed[name].read_bytes() if typed[name].exists() else b""
@@ -1202,6 +1230,10 @@ def tabs(w):
     w.inner("new-window", "-d", "-t", "webshop:", "-n", "third", SLEEP)
     w.session("blog", "drafts", run="exec sh")
     w.same("tmux reads the whole file of settings without a complaint", w.inner("source-file", "-n", w.home / ".tmux.conf"), "")
+    bound = w.inner("list-keys", "-T", "root")
+    w.same("Ctrl+Shift+Tab is bound under both names that a tmux gives it: 3.4 says C-S-Tab, 3.8a says C-BTab",
+           [name for name in ("C-S-Tab", "C-BTab") if not re.search(rf"^bind-key +-T root +{name} +previous-window$", bound, re.M)], [])
+    w.same("where you set extended-keys to always yourself, it stays that way", w.inner("show", "-sv", "extended-keys"), "always")
     w.open("webshop")
     until(lambda: "READY" in w.screen())
     at = lambda: w.at().split(":")[-1][:-2]
@@ -1233,8 +1265,9 @@ def tabs(w):
     w.check("in the folder you are in", lambda: w.inner("display", "-p", "-t", "webshop:", "#{pane_current_path}") == str(w.home / "work/folder"))
     w.inner("kill-window", "-t", "webshop:4")
     w.type("\x14\x1b[13;2u")
-    until(lambda: got("first").endswith(b"u"), 3)
-    w.same("Ctrl+T and Shift+Enter still go to the program", got("first"), b"straight on\x14\x1b[13;2u")
+    enter = (b"\x1b[13;2u", b"\x1b[27;2;13~")       # tmux 3.4 passes Shift+Enter on as it came; 3.8a passes it on in xterm's form, unless told otherwise
+    until(lambda: got("first").endswith(enter), 3)
+    w.record(got("first") in [b"straight on\x14" + form for form in enter], "Ctrl+T and Shift+Enter still go to the program", repr(got("first")))
     before = w.tabs("webshop"), w.at(), got("first")
     w.keyboard()
     for key in ("ctrl+shift+t", "ctrl+tab", "ctrl+shift+tab", "alt+2"):
@@ -1268,6 +1301,18 @@ def tabs(w):
     w.type("exit\r")
     w.check("closing the last tab of a session shows your other session", lambda: not w.has("blog") and w.at().startswith("webshop:"))
     w.check("with the list still on the screen", lambda: "Urgent" in w.left() and "webshop" in w.left() and "blog" not in w.left() and "exited" not in w.screen())
+
+    # Once more next to settings of yours that say nothing about extended-keys. tmux 3.8a then hands on Ctrl+Shift+T and Ctrl+Shift+Tab only because our lines ask for them
+    w.close()
+    until(lambda: w.inner("list-sessions") is None)
+    w.conf = w.home / "tmux-without-extended-keys.conf"
+    w.conf.write_text((w.home / ".tmux.conf").read_text().replace("set -s extended-keys always\n", ""))
+    w.session("webshop", "first", "second")
+    w.same("where your tmux settings do not set extended-keys, ours turn it on", w.inner("show", "-sv", "extended-keys"), "on")
+    w.open("webshop")
+    w.type(keys["ctrl+shift+t"])
+    w.check("and Ctrl+Shift+T opens a new tab there too", lambda: len(w.tabs("webshop")) == 3 and w.at().startswith("webshop:") and at() not in ("first", "second"))
+    w.same("and Ctrl+Shift+Tab goes back", press("ctrl+shift+tab"), "second")
 
 
 # Made-up Claudes with texts as long as real ones, to see how rows are handed out.
@@ -1593,12 +1638,12 @@ def install(w):
     run("uninstall")
     w.same("and the rest of those files is untouched", contents(folder), {".tmux.conf": "set -g mouse on\n\n# Plugins\nset -g @plugin 'x'\n", ".config/ghostty/config.ghostty": "font-size = 14\n"})
 
-    own = {".tmux.conf": "set -g detach-on-destroy off\nset -g detach-on-destroy on\nbind -n M-1 select-window -t :1\nbind -N 'x y' -n C-Tab last-window\nset-hook -g session-window-changed[3] 'display hi'\n",
+    own = {".tmux.conf": "set -g detach-on-destroy off\nset -g detach-on-destroy on\nbind -n M-1 select-window -t :1\nbind -N 'x y' -n C-Tab last-window\nset -s extended-keys always\nset -s extended-keys off\nset-hook -g session-window-changed[3] 'display hi'\n",
            ".config/ghostty/config.ghostty": "confirm-close-surface = false\nkeybind = ctrl+shift+e=unbind\nkeybind = alt+2=text:x\nkeybind = ctrl+shift+t=new_tab\nkeybind = ctrl+shift+c=copy_to_clipboard\n"}
     folder, run = home("own-lines", own, SETUP_SYSTEM="Linux")
     said = run().stdout
     w.same("it names each setting and key of yours that it also sets, and not the ones that are the same", re.findall(r"already has '(.*)':", said),
-           ["keybind = alt+2=text:x", "keybind = ctrl+shift+t=new_tab", "bind -n M-1 select-window -t :1", "bind -N 'x y' -n C-Tab last-window", "set -g detach-on-destroy on"])
+           ["keybind = alt+2=text:x", "keybind = ctrl+shift+t=new_tab", "bind -n M-1 select-window -t :1", "bind -N 'x y' -n C-Tab last-window", "set -s extended-keys off", "set -g detach-on-destroy on"])
     now = contents(folder)
     hooks_there = lambda text: re.findall(r"^set-hook -g (\S+)", text, re.M)
     w.same("the lines for the hooks and the browser keys come with it", (hooks_there(now[".tmux.conf"]), now[".tmux.conf"].count(" -n M-"), now[".config/ghostty/config.ghostty"].count("keybind = alt+")),
