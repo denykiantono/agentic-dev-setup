@@ -78,6 +78,15 @@ def tmux_lines(folder):
         for table in ("copy-mode", "copy-mode-vi"):
             drag = tmux("list-keys", "-T", table, "MouseDragEnd1Pane").stdout
             record("copy-pipe-and-cancel" in drag and "Copied" in drag, f"selecting with the mouse still copies, and says so ({table})", drag)
+
+        # The optional terminal-tools has lines for Shift+Enter. Only those are loaded, because the file also starts plugins.
+        lines = [line for line in (ALL / "terminal-tools/tmux.conf").read_text().splitlines() if "extended-keys" in line and not line.startswith("#")]
+        Path(folder, "keys.conf").write_text("\n".join(lines) + "\n")
+        loaded = tmux("source-file", str(Path(folder, "keys.conf")))
+        keys = tmux("show", "-sv", "extended-keys").stdout.strip()
+        form = tmux("show", "-sv", "extended-keys-format")          # tmux 3.4 does not know this setting, and fails here
+        record(lines and loaded.returncode == 0 and not loaded.stderr.strip() and keys == "always" and (form.returncode or form.stdout.strip() == "csi-u"),
+               "the lines of terminal-tools for Shift+Enter load without a complaint and turn the long form of keys on" + ("" if form.returncode else ", in the form that tmux 3.4 uses"), (lines, loaded.stderr, keys, form.stdout))
     finally:
         tmux("kill-server")
 
@@ -244,6 +253,9 @@ def installer(folder):
 if __name__ == "__main__":
     for test in (tmux_lines, questions, installer):
         with tempfile.TemporaryDirectory(prefix="fixes-", dir="/tmp") as folder:
-            test(os.path.realpath(folder))
+            try:
+                test(os.path.realpath(folder))
+            except Exception as error:          # one group that breaks must not hide the others; each group ends its own tmux
+                record(False, f"{test.__name__} ran to its end", repr(error))
     print(f"\n{sum(RESULTS)} passed, {len(RESULTS) - sum(RESULTS)} failed")
     sys.exit(0 if all(RESULTS) else 1)

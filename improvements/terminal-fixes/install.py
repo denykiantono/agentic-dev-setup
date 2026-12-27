@@ -31,7 +31,7 @@ OWN = ((r"\s*set(-option)?\s.*\bescape-time\b", "the delay after Esc"), (r"\s*se
 def needs():
     """Yield (must, message) for everything missing or too old."""
     if (version(find("tmux") or "tmux", "-V") or (9,)) < (3, 4):
-        yield True, "tmux must be 3.4 or newer, the version these lines were tested with."
+        yield True, "tmux must be 3.4 or newer: 3.4 is the oldest version these lines were tested with."
     if not MAC and not os.environ.get("WAYLAND_DISPLAY") and not (find("xclip") or find("xsel")):
         yield False, "xclip was not found, so Ctrl+V cannot paste a picture into Claude Code. The README says how to get it without sudo."
 
