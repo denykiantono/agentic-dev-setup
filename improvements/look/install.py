@@ -7,8 +7,9 @@
   install.py uninstall   take it out again, and put back what it replaced
 
 In Claude Code's settings it changes theme, statusLine, spinnerVerbs and one variable in env, which
-lets Claude Code use exact colours inside tmux. What you had there is remembered in ~/.local/share/agentic-dev-setup/look-replaced.json. Every file it changes is
-first copied to ~/.local/share/agentic-dev-setup/backups.
+lets Claude Code use exact colours inside tmux. What you had there is remembered in
+~/.local/share/agentic-dev-setup/look-replaced.json. In the settings of tmux and Ghostty it adds one block
+of lines each. Every file it changes is first copied to ~/.local/share/agentic-dev-setup/backups.
 """
 import json, re, sys
 from pathlib import Path
@@ -22,7 +23,8 @@ PROGRAM = BIN / "claude-statusline"
 THEME = HOME / ".claude/themes/catppuccin-mocha.json"
 REPLACED = SHARE / "look-replaced.json"
 BLOCK = Block("look")
-OURS = {"theme": "custom:catppuccin-mocha", "statusLine": {"type": "command", "command": str(PROGRAM)},
+# refreshInterval: every minute as well, so that "not committed" is still right after you commit somewhere else
+OURS = {"theme": "custom:catppuccin-mocha", "statusLine": {"type": "command", "command": str(PROGRAM), "refreshInterval": 60},
         "spinnerVerbs": {"mode": "replace", "verbs": read(HERE / "spinner-words.txt").split("\n")[:-1]},
         "env/CLAUDE_CODE_TMUX_TRUECOLOR": "1"}          # without it Claude Code uses only 256 colours inside tmux, so nothing matches exactly
 
@@ -80,7 +82,7 @@ def plan(install):
             if not ours(key, there, old):
                 old["yours"][key] = there
             elif key == "statusLine":
-                value = {**there, **value}              # with the padding you may have added
+                value = {**value, **there, "type": "command", "command": str(PROGRAM)}      # with the padding or the interval you may have chosen
             old["ours"][key] = OURS[key]
             put(after, key, value)
         elif ours(key, there, old):                     # what you chose yourself since then stays
@@ -93,21 +95,36 @@ def plan(install):
             (SETTINGS, settings_text(now, after))]
 
 
+def yours(path):
+    """The lines of a settings file that are not in our block."""
+    inside = False
+    for line in (read(path) or "").splitlines():
+        inside = line == BLOCK.start or (inside and line != BLOCK.end)
+        if not inside and line != BLOCK.end:
+            yield line
+
+
 def warnings():
     """Settings of yours that ours replace."""
     now = settings()[1]
     for key, what in (("theme", "colour theme"), ("statusLine", "status line"), ("spinnerVerbs", "spinner words")):
         if now.get(key) is not None and not ours(key, now[key], remembered()):
             yield f"Your own {what} in {short(SETTINGS)} is replaced. Uninstalling puts it back."
-    inside = False
-    for line in (read(ghostty_conf()) or "").splitlines():
-        inside = line == BLOCK.start or (inside and line != BLOCK.end)
-        if re.match(r"\s*theme\s*=", line) and not inside:
+    setting = lambda line: tuple(part.strip() for part in line.partition("=")[::2])
+    ghostty = dict(setting(line) for line in read(HERE / "ghostty.conf").splitlines() if not line.startswith("#"))
+    for line in yours(ghostty_conf()):
+        name, value = setting(line)
+        if name in ghostty and value != ghostty[name]:
             yield f"{short(ghostty_conf())} already has '{line.strip()}': the last one in the file wins."
+    for line in yours(tmux_conf()):
+        if re.match(r"\s*set(-option)?\s.*\bstatus-format\b", line):
+            yield f"{short(tmux_conf())} has its own status-format. If tmux's own part for status-right is not in it, your usage limits stay in Claude's status line."
 
 
 if __name__ == "__main__":
     start(__doc__, "The look", plan, needs, warnings, [PROGRAM],
           "To see it: press Ctrl+Shift+, in Ghostty (on a Mac Cmd+Shift+,) to load its colours, and run: tmux source-file " + short(tmux_conf()) +
-          "\nClaude Code picks up the theme and the status line by itself; spinner words appear in new sessions.",
-          "Removed. In Ghostty press Ctrl+Shift+, (on a Mac Cmd+Shift+,). tmux keeps the colours until you restart it.")
+          "\nThe space at the edges comes with the next Ghostty window you open."
+          "\nClaude Code picks up the theme and the status line by itself, and your usage limits appear in the bar at the bottom"
+          "\nafter the next answer. Spinner words appear in new conversations.",
+          "Removed. In Ghostty press Ctrl+Shift+, (on a Mac Cmd+Shift+,). tmux keeps the bar and its colours until you restart it.")

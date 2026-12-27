@@ -2,7 +2,7 @@
 
 This file is the rebuild specification for the user's terminal workflow. The companion human guide is [GUIDE.md](GUIDE.md). Implement the desired behavior on the target device; adapt package names and binary paths to its OS and architecture. Preserve unrelated existing configuration and make a backup before editing dotfiles.
 
-[tmux.conf](tmux.conf) and [ghostty.conf](ghostty.conf) hold the settings in use on 2026-12-19. They are newer than the excerpts below and add Shift+Enter support, faster scrolling, and sessions that are restored after a restart (the tmux plugins need `git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm`, then the prefix and `I`). Merge them into existing files; do not copy over them. The Claude sidebar adds its own lines with `./install`.
+[tmux.conf](tmux.conf) and [ghostty.conf](ghostty.conf) hold the settings to merge. They are newer than the excerpts below and add Shift+Enter support, faster scrolling, and sessions that are restored after a restart (by the plugins tmux-resurrect and tmux-continuum, which are listed at the end of `tmux.conf`; they need `git clone https://github.com/tmux-plugins/tpm ~/.tmux/plugins/tpm`, then the prefix and `I`). Merge them into existing files; do not copy over them. The other improvements, such as the sidebar, the menu and the look, add their own lines with `./install`.
 
 ## User preferences that determine the design
 
@@ -28,7 +28,7 @@ This file is the rebuild specification for the user's terminal workflow. The com
 | `lazygit` | `jesseduffield/lazygit` | Interactive Git interface | 0.65.1 |
 | `tmux` | `tmux/tmux` | Persistent terminal sessions | 3.4 |
 
-These versions record the existing machine; choose supported current releases when rebuilding, while preserving the commands and integrations below. Prefer the OS package manager when it provides the required feature. In particular, the selected `fzf` **must support `fzf --zsh`**. On Ubuntu, `fd-find` may install as `fdfind` and `bat` as `batcat`; expose them as `fd` and `bat` in `~/.local/bin`. Lazygit usually comes from its upstream release. Download binaries only from official project releases, use the correct architecture, and verify published checksums when provided.
+These versions record the existing machine; choose supported current releases when rebuilding, while preserving the commands and integrations below. Prefer the OS package manager when it provides the required feature. In particular, the selected `fzf` **must support `fzf --zsh`**, and tmux must be 3.4 or newer for the improvements that `./install` sets up. On Ubuntu, `fd-find` may install as `fdfind` and `bat` as `batcat`; expose them as `fd` and `bat` in `~/.local/bin`. Lazygit usually comes from its upstream release. Download binaries only from official project releases, use the correct architecture, and verify published checksums when provided.
 
 If `sudo` is unavailable, install binaries under `~/.local/opt/terminal-kit` and expose commands via `~/.local/bin`. The current tmux is an Ubuntu package extracted with its `libevent-core` and `libutempter0` dependencies into that directory. Its `~/.local/bin/tmux` wrapper invokes the system dynamic loader with `--library-path` for those local libraries, avoiding a global `LD_LIBRARY_PATH`. A normal package-manager tmux install is simpler where permitted. Ensure `~/.local/bin` is on PATH in new terminals.
 
@@ -101,7 +101,7 @@ set -g prefix C-a
 bind C-a send-prefix
 ```
 
-The third line makes **Ctrl-A twice** pass Ctrl-A to the program inside tmux, where it can still mean “beginning of line.” The desired native theme and usability settings are:
+The third line makes **Ctrl-A twice** pass Ctrl-A to the program inside tmux, where it can still mean “beginning of line.” The colors, the left side of the status bar and the list of windows in it come from [look](../look/README.md), which `./install` sets up. Do not set them here as well, because the last line for a setting wins. The desired usability settings are:
 
 ```tmux
 set -g mouse on
@@ -112,18 +112,11 @@ set -g renumber-windows on
 set -g default-terminal "tmux-256color"
 set -as terminal-features ",xterm-ghostty:RGB"
 
-set -g status-style "bg=#1e1e2e,fg=#cdd6f4"
-set -g status-left-length 30
 set -g status-right-length 40
-set -g status-left ' #[fg=#89b4fa,bold]#S #[default]'
 set -g status-right ' #[fg=#a6adc8]%a %d %b %H:%M '
-setw -g window-status-format ' #[fg=#a6adc8]#I:#W '
-setw -g window-status-current-format '#[fg=#1e1e2e,bg=#89b4fa,bold] #I:#W #[default]'
-set -g pane-border-style 'fg=#45475a'
-set -g pane-active-border-style 'fg=#89b4fa'
 ```
 
-Keep the Ghostty RGB line only if the target terminal uses `xterm-ghostty`; otherwise adapt it to the actual terminal. Ensure `tmux-256color` terminfo is available. Do not add a repo-based session launcher. The user starts sessions explicitly, for example `tmux new -s fix-login`.
+Keep the Ghostty RGB line only if the target terminal uses `xterm-ghostty`; otherwise adapt it to the actual terminal. Ensure `tmux-256color` terminfo is available. Do not add a repo-based session launcher. The user starts sessions explicitly: with New session in the menu, or outside tmux with, for example, `tmux new -s fix-login`.
 
 ## Git settings
 
@@ -147,4 +140,4 @@ The Git identity and preexisting Git aliases belong to the user; preserve them.
 4. Show the user where to sign in to `gh`, Codex, and OpenCode if necessary; do not perform authentication on their behalf.
 5. Keep a recovery note with the paths of backups and any user-local binaries that need manual updates.
 
-The prior Zellij setup is retired. On the source machine, an exited `dev` session existed, so its binary was retained outside PATH solely for recovery. A new device does not need Zellij for this workflow.
+The prior Zellij setup is retired. A new device does not need Zellij for this workflow.

@@ -1,15 +1,25 @@
 #!/usr/bin/python3 -IS
 """claude-statusline: the line under Claude Code's prompt. For Linux and macOS.
 
-  Opus 5.6 xhigh   context ▰▰▰▱▱▱▱▱ 42%   5 hours 23% until 18:00   week 41% until Thu 09:00   webshop on main
+  context ▰▰▰▱▱▱▱▱ 42%   webshop on main   3 files not committed   Opus 5.6 xhigh
 
-Claude Code sends the facts as JSON on stdin. A part without data is left out, so the
-limits only appear after the first answer. Percentages turn yellow at 70 and red at 90.
-In a narrow window the parts get shorter, and then the least important ones go.
+Claude Code sends the facts as JSON on stdin. A part without data is left out. Colour only
+appears when something fills up: yellow from 70, red from 90. In a narrow tab whole parts go,
+the least important one first, and the words stay plain.
+
+Your usage limits are the same for every Claude, so inside tmux they are shown once, in the bar
+at the bottom. Each Claude only hears about them when it answers, so this program stores the
+newest reading in tmux, where the lines in tmux.conf show it. Without that bar, they are in this line.
 """
-import json, os, re, sys, time
+import json, os, re, subprocess, sys, time
 
-TEXT, DIM, YELLOW, RED, MAUVE, GREEN = "205;214;244", "147;153;178", "249;226;175", "243;139;168", "203;166;247", "166;227;161"
+TEXT, SOFT, DIM, EMPTY, YELLOW, RED = "205;214;244", "166;173;200", "147;153;178", "108;112;134", "249;226;175", "243;139;168"
+LIMITS = (("five_hour", "5 hours", "5h", 6 * 3600), ("seven_day", "week", "week", 8 * 86400))      # the last one: no limit can start again later than this
+YOURS = "#{T;=/#{status-right-length}:status-right}"                    # how tmux itself puts status-right into the bar
+OURS = "#{T:@claude_usage_bar}#{T;=/#{E:@look_date}:status-right}"      # the same, with the limits in front of it
+PATIENCE = 0.3                                                          # seconds that Git gets for its answer
+# What goes when there is no room, one after the other. A number is how long a name may still be.
+DROPS = "heading", "effort", 40, "model", 30, "bar", "files", "times", 20, "full", "work", "branch", "limits", 12
 
 
 def ink(text, colour, bold=False):
@@ -33,18 +43,14 @@ def heat(share):
 
 
 def moment(stamp):
-    """When a limit starts again: the time, with the day if that is not today."""
-    now = time.time()
-    if not isinstance(stamp, (int, float)) or not now < stamp < now + 400 * 86400:
-        return ""                                           # not a time, or it has passed already
-    then = time.localtime(stamp)
-    if time.strftime("%F", then) == time.strftime("%F"):
-        return time.strftime("%H:%M", then)
-    return time.strftime("%a %H:%M", then) if stamp - now < 6 * 86400 else f"{then.tm_mday} {time.strftime('%b %H:%M', then)}"
+    """When a limit starts again: the time, with the day only if it is 20 hours or more away."""
+    return time.strftime("%H:%M" if stamp - time.time() < 20 * 3600 else "%a %H:%M", time.localtime(stamp))
 
+
+# ---- the folder
 
 def branch(folder):
-    """The branch that is checked out, read from Git's own files, so no program has to be started."""
+    """The branch that is checked out, read from Git's own files: that always works, also when Git is slow."""
     while folder and os.path.isabs(folder):
         git = os.path.join(folder, ".git")
         try:
@@ -62,37 +68,138 @@ def branch(folder):
     return ""
 
 
-def limit(name, data, times):
-    used = percent(get(data, "used_percentage"))
-    if used is None:
-        return ""
-    until = moment(get(data, "resets_at")) if times else ""
-    return ink(name + " ", DIM) + ink(f"{used}%", heat(used), True) + (ink(" until " + until, DIM) if until else "")
+def ask_git(folder):
+    """Start Git, so that it works while we ask tmux. No optional locks: it must never be in the way of a commit."""
+    try:
+        return subprocess.Popen(["git", "--no-optional-locks", "-C", folder, "status", "--porcelain", "--branch"],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL), time.monotonic() + PATIENCE
+    except (OSError, ValueError):
+        return None
 
 
-def line(data, level):
-    """The whole line. Every level is shorter than the one before."""
-    model = str(get(data, "model", "display_name") or get(data, "model", "id") or "")
-    effort = str(get(data, "effort", "level") or "")
+def work(asked):
+    """(files not committed, commits not pushed), or None when Git cannot say or takes too long."""
+    if not asked:
+        return None
+    git, until = asked
+    try:
+        out = git.communicate(timeout=max(0.01, until - time.monotonic()))[0].decode("utf-8", "replace")
+    except subprocess.TimeoutExpired:
+        git.kill()
+        git.wait()
+        return None
+    if git.returncode:
+        return None
+    about, *files = out.splitlines() or [""]
+    ahead = re.search(r" \[ahead (\d+)", about)
+    return len(files), int(ahead[1]) if ahead else 0
+
+
+# ---- the limits, shared through tmux
+
+def tmux(*args):
+    try:
+        out = subprocess.run(["tmux", "-u", *args], stdin=subprocess.DEVNULL, capture_output=True, timeout=0.5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return out.stdout.decode("utf-8", "replace") if out.returncode == 0 else None
+
+
+def reading(data, key, most):
+    """What this Claude heard last about a limit, as (used, when it starts again), or None if that has passed already."""
+    used, until, now = percent(get(data, "rate_limits", key, "used_percentage")), get(data, "rate_limits", key, "resets_at"), time.time()
+    number = isinstance(until, (int, float)) and not isinstance(until, bool)
+    return (used, int(until)) if used is not None and number and now < until < now + most else None
+
+
+def newest(mine, known):
+    """The newer of two readings of one limit. A Claude that has been quiet for hours still has its old numbers, but no clock
+    is needed to tell: a period that ends later is newer (by more than ten minutes, as the end can move a little), and within
+    one period the higher number is, because use only goes up."""
+    if not mine or not known or known[1] <= time.time():
+        return mine or known
+    if abs(mine[1] - known[1]) > 600:
+        return max(mine, known, key=lambda one: one[1])
+    return max(mine, known)
+
+
+def put_in_bar(pane, bar):
+    """Put the limits into tmux's own line for the bar, once, just before status-right. A line without that part is not
+    ours to change: then the limits stay in the status line. True when they are in the bar."""
+    if bar.count(YOURS) != 1 or "\\$" in bar or bar.endswith(";"):      # tmux does not give back the last two as they were
+        return False
+    if (tmux("show-options", "-gv", "status-format[0]") or "").rstrip("\n") != bar:
+        return False                                                    # this session has a line of its own
+    return tmux("set-option", "-g", "status-format[0]", bar.replace(YOURS, OURS)) is not None
+
+
+def shared(data):
+    """Store what is newer than what tmux knows. Returns the limits that the bar shows, so that this line can leave them out."""
+    pane, mine = os.environ.get("TMUX_PANE"), {key: reading(data, key, most) for key, _, _, most in LIMITS}
+    if not os.environ.get("TMUX") or not pane:
+        return set()
+    ask = [f"#{{@claude_usage_{name}{more}}}" for _, _, name, _ in LIMITS for more in ("", "_until", "_time")]
+    said = (tmux("display-message", "-p", "-t", pane, "\n".join(["#{?@claude_usage_bar,1,0}#{?#{==:#{status},off},0,1}", *ask, "#{status-format[0]}"])) or "").split("\n")
+    if said[0] != "11" or len(said) < 8:                                # our lines are not in this tmux, or the bar is hidden
+        return set()
+    changes, there = [], set()
+    for (key, _, name, most), known in zip(LIMITS, (said[1:4], said[4:7])):
+        old = (int(known[0]), int(known[1])) if known[0].isdigit() and known[1].isdigit() and int(known[1]) < time.time() + most else None
+        new = newest(mine[key], old)
+        if new and new[1] > time.time():
+            there.add(key)
+            now = [str(new[0]), str(new[1]), moment(new[1])]
+            if now != known:
+                changes += [word for more, value in zip(("", "_until", "_time"), now) for word in ("set-option", "-g", f"@claude_usage_{name}{more}", value, ";")]
+    if changes and tmux(*changes[:-1]) is None:
+        return set()
+    return there if "#{T:@claude_usage_bar}" in said[7] or put_in_bar(pane, said[7]) else set()
+
+
+# ---- the line
+
+def limit(data, key, name, most, times):
+    used, known, end = percent(get(data, "rate_limits", key, "used_percentage")), reading(data, key, most), get(data, "rate_limits", key, "resets_at")
+    if used is None or (isinstance(end, (int, float)) and end <= time.time()):
+        return ""                                           # it has started again since, so the number is no longer true
+    until = moment(known[1]) if known and times and (key == "five_hour" or used >= 70) else ""
+    return ink(name + " ", DIM) + ink(f"{used}%", heat(used), True) + (ink(", resets " + until, DIM) if until else "")
+
+
+def line(data, dropped, state, in_bar):
+    """The whole line, without the parts that are dropped."""
+    has = lambda part: part not in dropped
+    longest = min([60] + [n for n in dropped if isinstance(n, int)])
+    cut = lambda text: text if len(text) <= longest else text[:longest - 1] + "…"
     share = percent(get(data, "context_window", "used_percentage"))
-    folder = get(data, "workspace", "current_dir") or get(data, "cwd")
-    folder = folder if isinstance(folder, str) else ""
-    on, place = branch(folder), os.path.basename(folder.rstrip("/"))
-    short, longest = level >= 2, (60, 40, 30, 20, 15, 12)[level]
-    on = on if len(on) <= longest else on[:longest - 1] + "…"
-    parts = [ink(model, MAUVE, True) + (ink(" " + effort, DIM) if effort and level < 2 else "") if model else ""]
+    folder = where(data)
+    on, place = ("".join(c if c.isprintable() else "?" for c in name) for name in (branch(folder), os.path.basename(folder.rstrip("/"))))
+    parts = []
     if share is not None:
         full = min(8, round(share * 8 / 100))
-        bar = ink("▰" * full, heat(share)) + ink("▱" * (8 - full), "88;91;112") + " " if level < 1 else ""
-        parts.append(ink("ctx " if short else "context ", DIM) + bar + ink(f"{share}%", heat(share), True))
-    if level < 5:
-        parts.append(limit("5h" if short else "5 hours", get(data, "rate_limits", "five_hour"), level < 4))
-        parts.append(limit("wk" if short else "week", get(data, "rate_limits", "seven_day"), level < 3))
-    if on:
-        parts.append((ink(place, TEXT) + ink(" on ", DIM) if place and level < 3 else "") + ink(on, GREEN, True))
-    elif place and level < 3:
-        parts.append(ink(place, TEXT))
+        bar = ink("▰" * full, heat(share)) + ink("▱" * (8 - full), EMPTY) + " " if has("bar") else ""
+        parts.append(ink("context ", DIM) + bar + ink(f"{share}%", heat(share), True) + (ink(" nearly full", heat(share)) if share >= 90 and has("full") else ""))
+    if place:
+        parts.append(ink(cut(place), TEXT, True) + (ink(" on ", DIM) + ink(cut(on), TEXT) if on and has("branch") else ""))
+    if state and has("work"):
+        files, ahead = state
+        if files:
+            parts.append(ink(f"{files} {('file ' if files == 1 else 'files ') if has('files') else ''}not committed", SOFT))
+        else:
+            parts.append(ink("all committed", DIM) + (ink(f", {ahead} not pushed", SOFT) if ahead else ""))
+    limits = [limit(data, key, name, most, has("times")) for key, name, _, most in LIMITS if key not in in_bar and has("limits")]
+    if any(limits):
+        parts += [ink("usage", DIM)] * has("heading") + limits
+    model = re.sub(r"\s*\(.*?\)", "", str(get(data, "model", "display_name") or get(data, "model", "id") or ""))      # without "(1M context)"
+    effort = str(get(data, "effort", "level") or "")
+    if model and has("model"):
+        parts.append(ink(model + (" " + effort if effort and has("effort") else ""), DIM))
     return "   ".join(part for part in parts if part)
+
+
+def where(data):
+    folder = get(data, "workspace", "current_dir") or get(data, "cwd")
+    return folder if isinstance(folder, str) else ""
 
 
 def main():
@@ -106,8 +213,11 @@ def main():
         room = int(os.environ.get("COLUMNS") or 0) - 4      # Claude Code keeps four columns for itself
     except ValueError:
         room = 0
-    for level in range(6):
-        text = line(data, level)
+    asked = ask_git(where(data)) if branch(where(data)) else None
+    in_bar = shared(data)
+    state = work(asked)
+    for gone in range(len(DROPS) + 1):
+        text = line(data, DROPS[:gone], state, in_bar)
         if room <= 0 or len(re.sub(r"\x1b\[[0-9;]*m", "", text)) <= room:
             break
     if text:
@@ -115,4 +225,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:                                       # what this prints is under every Claude: better no line than an error there
+        pass

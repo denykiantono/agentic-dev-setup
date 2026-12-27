@@ -1,0 +1,811 @@
+#!/usr/bin/python3 -IS
+"""claude-comeback: after a restart, every Claude Code conversation is back in its own tab. For Linux and macOS.
+
+  claude-comeback          list what is remembered: open now, and open before the restart
+  claude-comeback back     reopen the conversations that were open before the restart
+  claude-comeback forget   forget the ones from before the restart
+  claude-comeback adopt    remember Claudes that were already open when this was installed
+  claude-comeback count    print how many can be brought back, for other programs
+  claude-comeback hook     called by Claude Code hooks; reads the event JSON on stdin
+  claude-comeback saved    called when tmux-resurrect has saved
+
+It runs by itself when tmux starts (back --auto). The only thing it ever types is
+"claude --resume ID" plus the options that Claude was started with, and only into a
+tab that shows a shell. It never types inside a conversation. To switch the automatic
+part off: tmux set -g @claude-comeback off (or "ask" to be told and decide yourself).
+
+What it knows is kept in ~/.local/state/claude-comeback, one file per tmux server.
+"""
+import fcntl, glob, json, os, re, shlex, shutil, subprocess, sys, time
+
+PLACES = [os.path.expanduser("~/.local/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
+TMUX = shutil.which("tmux") or shutil.which("tmux", path=os.pathsep.join(PLACES)) or "tmux"
+SOCKET = os.environ.get("TMUX", "").split(",")[0]               # inside tmux: talk to the server we are in
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "claude-comeback")
+CLAUDE_HOME = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+PROC = os.path.isdir("/proc/self") and not os.environ.get("CLAUDE_COMEBACK_PS")      # macOS has no /proc
+SEP = "\u241f"
+ID = re.compile(r"[0-9a-fA-F-]{8,64}\Z")
+SHELLS = {"zsh", "bash", "fish", "sh", "dash", "ksh"}
+FIELDS = ["pane_id", "session_name", "window_index", "window_name", "pane_index", "pane_current_path", "pane_current_command", "pane_title",
+          "pane_pid", "pane_start_command", "pane_in_mode", "host", "automatic-rename", "@claude_seen", "@claude_since", "@comeback_id", "pid", "start_time", "socket_path"]
+LAST_MOMENTS = 90               # a Claude that ended this shortly before everything ended was a victim of the shutdown
+LONG_BREAK = 7 * 86400          # after a longer break nothing starts by itself
+FORGET = 30 * 86400
+YOUNG = float(os.environ.get("CLAUDE_COMEBACK_YOUNG", 300))          # "tmux has just started"; the checks change these two
+PATIENCE = float(os.environ.get("CLAUDE_COMEBACK_PATIENCE", 60))
+CUT_OFF = "Cut off by the restart. Say: continue"
+LEFT = ("prompt_input_exit", "logout")      # you ended that conversation yourself
+# Start options worth passing again, as Claude's own option reader takes them. Everything else is dropped:
+# the task, the name, the model and effort (resume restores what the conversation last used) and anything unknown.
+ONE = {"--settings", "--permission-mode", "--plugin-dir", "--append-system-prompt", "--append-system-prompt-file", "--system-prompt",
+       "--system-prompt-file", "--agents", "--setting-sources"}
+MANY = {"--add-dir", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools", "--tools", "--mcp-config"}
+NONE = {"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--strict-mcp-config"}
+FILES = {"--settings", "--mcp-config", "--append-system-prompt-file", "--system-prompt-file"}
+
+
+def tmux(*args):
+    try:
+        r = subprocess.run([TMUX, "-u", *(["-S", SOCKET] if SOCKET else []), *args], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
+def panes():
+    """Every pane of this tmux server, or None when the server does not answer."""
+    out = tmux("list-panes", "-a", "-F", SEP.join("#{%s}" % f for f in FIELDS))
+    if out is None:
+        return None
+    return [dict(zip(FIELDS, line.split(SEP))) for line in out.splitlines() if line.count(SEP) == len(FIELDS) - 1]
+
+
+def literal(text):
+    """For a folder or a name handed to tmux: tmux would read #(...) in it as a command to run, and split at a last semicolon."""
+    text = str(text).replace("#", "##")
+    return text[:-1] + "\\;" if text.endswith(";") else text
+
+
+def clean(text, limit=240):
+    text = "".join(c if c.isprintable() and c != SEP else " " for c in str(text or ""))
+    return " ".join(text.replace("#", "").replace(";", ",").split())[:limit]
+
+
+def plain(text, limit=240):
+    """The first words of a message, without its Markdown, tables or code blocks. As the sidebar does it."""
+    words, code = [], False
+    for line in str(text or "").splitlines():
+        line = line.strip()
+        if line.startswith("```"):
+            code = not code
+        elif line and not code and not line.startswith("|") and set(line) - set("-=* "):
+            line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
+            words.append(re.sub(r"^(#+|>|[-*]|\d+\.)\s+", "", line).replace("**", "").replace("`", ""))
+        if sum(map(len, words)) > limit:
+            break
+    return clean(" ".join(words), limit)
+
+
+# ------------------------------------------------------------ processes
+
+def processes():
+    """A function that gives (parent pid, program) for a pid, read in the way this system offers."""
+    if not PROC:
+        out = subprocess.run(["ps", "-axo", "pid=,ppid=,comm="], capture_output=True, text=True, timeout=3).stdout
+        table = {int(p[0]): (int(p[1]), p[2]) for p in (line.split(None, 2) for line in out.splitlines()) if len(p) == 3}
+        return lambda pid: table.get(pid, (0, ""))
+
+    def look(pid):
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                name, rest = f.read().split("(", 1)[1].rsplit(")", 1)
+        except (OSError, IndexError):
+            return 0, ""
+        try:
+            name = os.readlink(f"/proc/{pid}/exe") if name != "claude" else name
+        except OSError:
+            pass
+        return int(rest.split()[1]), name
+    return look
+
+
+def above(pid):
+    """The pids and programs above this process, nearest first."""
+    look, found = processes(), []
+    pid, _ = look(pid)
+    while pid > 1 and len(found) < 64:
+        parent, program = look(pid)
+        found.append((pid, program))
+        pid = parent
+    return found
+
+
+def nested(chain):
+    """True when this Claude was started by another Claude in the same pane. Takes what above() gave for it."""
+    return any(os.path.basename(program) == "claude" or "/claude/versions/" in program for _, program in chain)
+
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)
+    except PermissionError:
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+    return True
+
+
+def started_with(pid):
+    """The words this process was started with, exactly as they were given."""
+    try:
+        if PROC:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                return [a.decode("utf-8", "surrogateescape") for a in f.read().split(b"\0")[:-1]]
+    except (OSError, ValueError):
+        pass
+    return []       # without /proc (macOS) ps runs the words together, and a word of your task could pass for an option: keep none
+
+
+def kept_options(words):
+    """The start options worth passing again. Never the task."""
+    out, i = [], 1
+    while i < len(words):
+        word = words[i]
+        i += 1
+        if word == "--":
+            break
+        if "=" in word and word.split("=", 1)[0] in ONE | MANY:
+            out.append(word)
+        elif word in ONE and i < len(words):
+            out += [word, words[i]]
+            i += 1
+        elif word in MANY:
+            values = []
+            while i < len(words) and not words[i].startswith("-"):
+                values.append(words[i])
+                i += 1
+            out += [word, *values] if values else []
+        elif word in NONE:
+            out.append(word)
+    return out
+
+
+def still_there(options, folder):
+    """The options without those that cannot be passed again: a file that is gone, a value too long to type. And what was left out."""
+    out, gone, i = [], [], 0
+    missing = lambda value: value[:1] not in "{[" and not os.path.exists(os.path.join(folder, os.path.expanduser(value)))
+    typable = lambda value: len(value) <= 2000 and value.isprintable()
+    while i < len(options):
+        word = options[i]
+        flag, eq, value = word.partition("=")
+        i += 1
+        if eq:
+            if not typable(value):
+                gone.append(f"{flag}, too long or not plain text")
+            elif flag in FILES and missing(value):
+                gone.append(value)
+            else:
+                out.append(word)
+            continue
+        values = []
+        while word not in NONE and i < len(options) and not options[i].startswith("-"):
+            values.append(options[i])
+            i += 1
+        if not all(map(typable, values)):
+            gone.append(f"{word}, too long or not plain text")
+            continue
+        if word in FILES:
+            gone += [v for v in values if missing(v)]
+            values = [v for v in values if not missing(v)]
+            if not values:
+                continue
+        out += [word, *values]
+    return out, gone
+
+
+# ------------------------------------------------------------ what is remembered
+
+def boot():
+    if os.environ.get("CLAUDE_COMEBACK_BOOT"):
+        return os.environ["CLAUDE_COMEBACK_BOOT"]
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            return f.read().strip()
+    except OSError:
+        try:
+            return subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True, timeout=2).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return ""
+
+
+class Store:
+    """The state file of one tmux server. Seven Claudes write at the same moment, so: one lock, and the file is replaced whole."""
+
+    def __init__(self, rows=None):
+        name = os.path.basename(SOCKET or (rows[0]["socket_path"] if rows else "") or "default")
+        self.path = os.path.join(STATE, re.sub(r"[^\w.-]", "_", name) + ".json")
+
+    def __enter__(self):
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        self.lock = open(self.path + ".lock", "w")
+        fcntl.flock(self.lock, fcntl.LOCK_EX)
+        try:
+            with open(self.path) as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            data = {}
+        except (OSError, ValueError):
+            os.replace(self.path, self.path + ".broken")        # keep what was there, and start again
+            data = {}
+        self.data = data if isinstance(data, dict) else {}
+        for key in ("life", "records", "before"):
+            if not isinstance(self.data.get(key), dict):
+                self.data[key] = {}
+        self.was = json.dumps(self.data, sort_keys=True)
+        return self.data
+
+    def __exit__(self, *error):
+        try:
+            if not error[0] and json.dumps(self.data, sort_keys=True) != self.was:
+                fd = os.open(self.path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w") as f:
+                    json.dump(self.data, f, indent=1)
+                os.replace(self.path + ".new", self.path)
+        finally:
+            self.lock.close()
+
+
+def log(text):
+    try:
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        path = os.path.join(STATE, "log")
+        lines = (open(path).read().splitlines() if os.path.exists(path) else [])[-199:]
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write("\n".join(lines + [time.strftime("%Y-%m-%d %H:%M:%S ") + text]) + "\n")
+    except OSError:
+        pass
+
+
+def worth(rec, end):
+    """Was this Claude still open when everything ended?"""
+    if rec.get("ended_by_user") or rec.get("closed") or not ID.match(str(rec.get("id") or "")):
+        return False
+    return not rec.get("ended") or rec["ended"] >= end - LAST_MOMENTS
+
+
+def turn_life(data, rows, now):
+    """When tmux has started anew, what was open becomes "before"."""
+    key = " ".join([boot(), rows[0]["pid"], rows[0]["start_time"]]) if rows else ""
+    life = data["life"]
+    if life.get("key") != key:
+        end = life.get("last_seen") or 0
+        for rec in data["records"].values():
+            if worth(rec, end):
+                data["before"][rec["id"]] = dict(rec, life_end=end)
+        data["records"] = {}
+        data["life"] = life = {"key": key, "start": int(rows[0]["start_time"] or 0) if rows else 0}
+        data["before"] = {k: r for k, r in data["before"].items() if now - (r.get("life_end") or 0) < FORGET}
+    life["last_seen"] = now
+    return life
+
+
+def place(row):
+    named = row["automatic-rename"] in ("0", "off")         # a tab you named keeps its name; one that tmux names is not worth keeping
+    title = clean(re.sub(r"^[^\w]+", "", row["pane_title"]), 80)
+    if title == row["host"] or re.sub(r"\W", "", title).lower() in ("claude", "claudecode") or title.startswith("claude "):
+        title = ""                  # tmux's own title, or Claude's before it has one: the task says more
+    return {"session": row["session_name"], "window": int(row["window_index"] or 0), "window_name": row["window_name"] if named else "",
+            "pane": int(row["pane_index"] or 0), "title": title}
+
+
+def sweep(data, rows, now, own=None):
+    """Note who is still alive and where. Never forgets anybody."""
+    by = {r["pane_id"]: r for r in rows}
+    for pane, rec in data["records"].items():
+        if rec.get("ended"):
+            continue
+        row = by.get(pane)
+        if row and alive(rec.get("pid")):
+            rec.update(place(row), last_alive=now)
+            if pane != own:         # the sidebar's hook is writing these for our own pane right now
+                rec["seen"] = bool(row["@claude_seen"]) and row["@claude_seen"] == row["@claude_since"]
+        else:
+            rec["ended"] = now
+    return by
+
+
+def stopping():
+    """True while the computer shuts down, False when it does not, None when we cannot tell."""
+    if os.environ.get("CLAUDE_COMEBACK_STOPPING"):
+        return {"1": True, "0": False}.get(os.environ["CLAUDE_COMEBACK_STOPPING"])
+    if not shutil.which("systemctl"):
+        return None
+    try:
+        said = subprocess.run(["systemctl", "is-system-running"], capture_output=True, text=True, timeout=2).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return True if said == "stopping" else False if said in ("running", "degraded") else None
+
+
+def project_of(folder):
+    return re.sub(r"[^A-Za-z0-9]", "-", folder)
+
+
+# ------------------------------------------------------------ hook side
+
+def hook():
+    pane = os.environ.get("TMUX_PANE")
+    if not pane or not SOCKET:
+        return
+    ev, pid, now = json.load(sys.stdin), os.getppid(), int(time.time())
+    name, sid, chain, words = ev.get("hook_event_name"), str(ev.get("session_id") or ""), above(pid), started_with(pid)
+    if not ID.match(sid) or nested(chain):
+        return
+    if "-p" in words or "--print" in words:     # a job that answers and ends by itself: not a conversation to bring back
+        return
+    rows, status = panes(), None
+    with Store() as data:
+        rec = data["records"].get(pane)
+        if not rows:                # tmux is gone: this is what a shutdown looks like. Only your own goodbye counts.
+            if rec and rec.get("pid") == pid and name == "SessionEnd" and ev.get("reason") in LEFT:
+                rec.update(ended=now, ended_by_user=True)
+            return
+        turn_life(data, rows, now)
+        by = sweep(data, rows, now, own=pane)
+        rec, row = data["records"].get(pane), by.get(pane)
+        if row and chain and int(row["pane_pid"] or 0) not in [pid] + [p for p, _ in chain]:
+            return                  # this Claude does not live in that tab: it runs in a program that was started from there
+        if name == "SessionEnd":
+            reason = ev.get("reason")
+            if not rec or rec.get("pid") != pid or reason in ("clear", "resume"):       # not its own record, or a SessionStart with the new conversation follows
+                return
+            if reason in LEFT:
+                rec.update(ended=now, ended_by_user=True)
+            elif pane not in by:                                # the tab is gone while tmux lives
+                halt = stopping()
+                if halt is not True:
+                    rec.update(ended=now, closed=halt is False)     # False: you closed the tab. None: the last-moments rule decides
+            return                  # the tab is still there: Claude was killed. A shutdown looks like that, so say nothing
+        if not row:
+            return
+        if not rec or rec.get("pid") != pid:
+            folder, path = str(ev.get("cwd") or ""), str(ev.get("transcript_path") or "")
+            fits = lambda f: project_of(f) == os.path.basename(os.path.dirname(path))
+            if name != "SessionStart" and not fits(folder) and fits(row["pane_current_path"]):
+                folder = row["pane_current_path"]       # Claude has moved to another folder since it started
+            rec = data["records"][pane] = {"cwd": folder, "options": kept_options(words), "turn_open": False,
+                                           "task": "", "said": "", "ended_turn_at": 0, "seen": False}
+        if name == "SessionStart" and ev.get("source") != "compact":
+            rec.update(turn_open=False, task="", said="", ended_turn_at=0, seen=False)
+            old = None
+            if ev.get("source") == "resume":
+                key = sid if sid in data["before"] else next((k for k, r in data["before"].items() if r.get("resume_as") == sid), None)
+                old = data["before"].pop(key, None)
+            if old:                 # it is back, by us or by your own hand
+                rec.update({k: old[k] for k in ("turn_open", "task", "said", "ended_turn_at", "seen") if k in old})
+                if old.get("at_save"):          # until the next save, a second restart rebuilds the same tabs: the place still holds
+                    rec.setdefault("at_save", old["at_save"])
+                if row["@comeback_id"] == sid:
+                    status = dict(rec)
+        rec.update(place(row), id=sid, pid=pid, last_alive=now, ended=None, ended_by_user=False, closed=False,
+                   transcript=str(ev.get("transcript_path") or rec.get("transcript") or ""))
+        prompt = str(ev.get("prompt") or "").strip()
+        if name == "UserPromptSubmit":
+            rec["turn_open"] = True
+            if prompt and not prompt.startswith("<"):           # "<" is Claude Code talking to itself
+                rec["task"] = plain(prompt)
+        elif name == "Stop":
+            agents = [t for t in ev.get("background_tasks") or [] if t.get("type") not in ("shell", "monitor")]
+            rec.update(turn_open=bool(agents), said=plain(ev.get("last_assistant_message")), ended_turn_at=now, seen=False)
+        elif name in ("Interrupt", "StopFailure"):
+            rec.update(turn_open=False, ended_turn_at=now, seen=name == "Interrupt")
+    if row["@comeback_id"]:
+        show_status(pane, pid, status)
+
+
+def show_status(pane, pid, rec):
+    """Put back what the sidebar showed, once the sidebar's own hook has written. In a process of its own, so Claude never waits."""
+    if os.fork():
+        return
+    try:
+        os.setsid()
+        null = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(null, fd)
+        end, there = time.time() + 2, False
+        while rec and not there and time.time() < end:
+            there = (tmux("display", "-p", "-t", pane, "#{@claude_pid}") or "").strip() == str(pid)
+            time.sleep(0 if there else 0.05)
+        cmd = [["set", "-pu", "-t", pane, "@comeback_id"]]
+        put = lambda key, value: cmd.append(["set", "-p", "-t", pane, "@claude_" + key, str(value)])
+        if there and rec.get("turn_open"):
+            for key, value in (("state", "needs"), ("why", CUT_OFF), ("who", "main"), ("since", int(time.time())), ("task", rec.get("task") or "")):
+                put(key, value)
+        elif there and rec.get("ended_turn_at"):
+            for key, value in (("state", "done"), ("why", ""), ("since", rec["ended_turn_at"]), ("task", rec.get("task") or ""), ("said", rec.get("said") or "")):
+                put(key, value)
+            if rec.get("seen"):
+                put("seen", rec["ended_turn_at"])
+        tmux(*[word for one in cmd for word in one + [";"]][:-1])
+    finally:
+        os._exit(0)
+
+
+def saved():
+    """tmux-resurrect has saved: remember where everybody is, because that is what a restore rebuilds."""
+    rows, now = panes(), int(time.time())
+    if not rows:
+        return
+    with Store(rows) as data:
+        turn_life(data, rows, now)
+        sweep(data, rows, now)
+        for rec in data["records"].values():
+            if not rec.get("ended"):
+                rec["at_save"] = {"session": rec["session"], "window": rec["window"], "pane": rec["pane"], "when": now}
+
+
+# ------------------------------------------------------------ bringing back
+
+def can_return(rec, now, auto=False):
+    if not os.path.isfile(str(rec.get("transcript") or "")):       # a Claude that never got a message cannot be resumed
+        return False
+    if auto:
+        return now - (rec.get("life_end") or 0) < LONG_BREAK and not rec.get("typed_at")
+    return now - (rec.get("typed_at") or 0) > 60
+
+
+def newest_id(rec):
+    """A conversation that was sent to the background goes on under a new id; resuming the old one would open the old copy."""
+    sid, path = rec["id"], rec["transcript"]
+    for _ in range(5):
+        found = None
+        try:
+            with open(path, "rb") as f:
+                f.seek(max(0, os.path.getsize(path) - 65536))
+                for line in f.read().decode("utf-8", "replace").splitlines():
+                    if '"continued-in"' in line:
+                        try:
+                            note = json.loads(line)
+                        except ValueError:
+                            continue
+                        if isinstance(note, dict) and note.get("type") == "continued-in" and ID.match(str(note.get("continuedInSessionId") or "")):
+                            found = note["continuedInSessionId"]
+        except OSError:
+            break
+        further = os.path.join(os.path.dirname(path), f"{found}.jsonl")
+        if not found or found == sid or not os.path.isfile(further):
+            break
+        sid, path = found, further
+    return sid
+
+
+def is_shell(command):
+    return command.lstrip("-") in SHELLS
+
+
+def at_prompt(pid):
+    """True when the tab's own shell is in front: not a program or a script started from it, which may be waiting for an answer."""
+    try:
+        said = subprocess.run(["ps", "-o", "pgid=,tpgid=", "-p", str(int(pid))], capture_output=True, text=True, timeout=3).stdout.split()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return len(said) == 2 and said[0] == said[1]
+
+
+def same_folder(one, two):
+    return bool(one and two) and os.path.realpath(one) == os.path.realpath(two)
+
+
+def wait_for_shell(pane, most=8.0):
+    """Wait until the tab shows something and has stopped changing."""
+    last, since, end = None, time.time(), time.time() + most
+    while time.time() < end:
+        text = tmux("capture-pane", "-p", "-t", pane) or ""
+        if text != last:
+            last, since = text, time.time()
+        elif text.strip() and time.time() - since >= 0.3:
+            return
+        time.sleep(0.1)
+
+
+def where(rec):
+    return f'{rec.get("session") or "?"}, tab {rec.get("window", "?")}' + (f' ({rec["window_name"]})' if rec.get("window_name") else "")
+
+
+def bring(recs, rows, dry):
+    """Reopen these conversations. Returns (lines to show, how many were typed, how many could not be)."""
+    lines, typed, failed, taken = [], 0, 0, set()
+    coming, told = sum(os.path.isdir(rec.get("cwd") or "") for rec in recs), 0
+    sessions = {r["session_name"] for r in rows}
+    recs = sorted(recs, key=lambda r: (str(r.get("session")), r.get("window") or 0, r.get("pane") or 0))
+    # A tab that was opened with a program of its own can look like a shell while that program runs: leave those alone.
+    # Keys sent to a tab that is scrolled back would be read as scrolling commands, so those are left alone too.
+    usable = [r for r in rows if is_shell(r["pane_current_command"]) and not r["pane_start_command"] and not r["@comeback_id"]
+              and r["pane_in_mode"] != "1" and at_prompt(r["pane_pid"])]
+
+    def find(rec, fits):
+        row = next((r for r in usable if r["pane_id"] not in taken and same_folder(r["pane_current_path"], rec.get("cwd") or "") and fits(r)), None)
+        if row:
+            taken.add(row["pane_id"])
+        return row
+
+    # First every conversation whose place was saved, then the others by the name of their tab: so that none takes another's place
+    old = {}
+    for rec in recs:
+        at = rec.get("at_save") or {}
+        old[rec["id"]] = find(rec, lambda r: at and (r["session_name"], r["window_index"], r["pane_index"]) == (at.get("session"), str(at.get("window")), str(at.get("pane"))))
+    for rec in recs:
+        if not old[rec["id"]] and rec.get("window_name"):
+            old[rec["id"]] = find(rec, lambda r: (r["session_name"], r["window_name"]) == (rec.get("session"), rec["window_name"]))
+    for rec in recs:
+        folder, name, row = rec.get("cwd") or "", rec.get("title") or rec.get("task") or "a conversation", old[rec["id"]]
+        if not os.path.isdir(folder):
+            lines.append(f"not reopened, its folder is gone: {where(rec)}: {name} ({folder})")
+            failed += 1
+            continue
+        options, gone = still_there(rec.get("options") or [], folder)
+        command = " ".join(map(shlex.quote, ["claude", "--resume", rec["resume_as"], *options]))
+        note = "".join(f" (left out: {g})" for g in gone)
+        if dry:
+            lines.append(f"would reopen in {'its old tab' if row else 'a new tab'}: {where(rec)}: {name}{note}")
+            continue
+        if time.time() - told > 5:      # and again when it takes longer: you may be about to type into one of these tabs
+            announce(f"Bringing back {plural(coming)}. Give it a moment before you type.", 4500)
+            told = time.time()
+        if row:
+            pane = row["pane_id"]
+        else:
+            session, tab = rec.get("session") or "main", (["-n", literal(rec["window_name"])] if rec.get("window_name") else [])
+            made = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={session}:", "-c", literal(folder), *tab) if session in sessions else \
+                tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", literal(session), "-c", literal(folder), *tab)
+            pane = (made or "").strip()
+            sessions.add(session)
+        if not pane:
+            lines.append(f"not reopened, no tab could be made: {where(rec)}: {name}")
+            failed += 1
+            continue
+        taken.add(pane)
+        wait_for_shell(pane)
+        now = (tmux("display", "-p", "-t", pane, "#{pane_current_command}" + SEP + "#{pane_in_mode}" + SEP + "#{pane_pid}") or "").strip().split(SEP)
+        if len(now) != 3 or not is_shell(now[0]) or now[1] == "1" or (row and not at_prompt(now[2])):
+            lines.append(f"not reopened, something else runs in its tab now: {where(rec)}: {name}")
+            failed += 1
+            continue
+        # In a tab that was already there, first clear a line you may have begun (Ctrl-y gives it back).
+        # The space in front keeps our line out of your shell history where the shell is set up that way.
+        clear = ["send-keys", "-t", pane, "C-e", "C-u", ";"] if row else []
+        if tmux("set", "-p", "-t", pane, "@comeback_id", rec["resume_as"], ";", *clear, "send-keys", "-t", pane, "-l", " " + command, ";", "send-keys", "-t", pane, "Enter") is None:
+            tmux("set", "-pu", "-t", pane, "@comeback_id")
+            lines.append(f"not reopened, the line could not be typed: {where(rec)}: {name}")
+            failed += 1
+            continue
+        lines.append(f"reopened: {where(rec)}: {name}{note}")
+        rec["typed_at"] = int(time.time())
+        typed += 1
+    return lines, typed, failed
+
+
+def plural(n, word="conversation"):
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def announce(sentence, ms):
+    """Say it in tmux's own message line, to everybody who is there now. True when somebody was."""
+    clients = [c for c in (tmux("list-clients", "-F", "#{client_name}") or "").splitlines() if c]
+    for client in clients:
+        # tmux holds the screen still while it shows a message, until you press a key. From version 3.6 on, -C prevents that.
+        words = ["-d", str(ms), "-c", client, sentence]
+        if tmux("display-message", "-C", *words) is None:
+            tmux("display-message", *words)
+    return bool(clients)
+
+
+def tell(sentence, ms=4000):
+    """Say it once somebody is there to read it."""
+    tmux("set", "-s", "@comeback_note", sentence, ";", "set", "-s", "@comeback_note_at", str(int(time.time())))
+    end = time.time() + 2 * PATIENCE
+    while time.time() < end:
+        if tmux("list-clients"):
+            time.sleep(1.5)             # let the terminal finish drawing first
+            announce(sentence, ms)
+            return
+        time.sleep(0.5)
+
+
+def how_to():
+    """What to do to bring them back: the menu's key where that works, or else the command."""
+    key = tmux("show", "-gv", "prefix") or ""
+    key = "" if key.strip() == "None" else key.strip().replace("C-", "Ctrl-").replace("M-", "Alt-")
+    menu = os.path.exists(os.path.join(os.path.dirname(os.path.realpath(__file__)), "claude-menu"))
+    if key and menu and "claude-menu" in (tmux("list-keys", "-T", "prefix", "b") or ""):
+        return f"Press {key} b to bring them back"
+    return "Run: claude-comeback back"
+
+
+def restore_expected():
+    """True when tmux-continuum is about to rebuild the tabs, False when nothing will, None when you rebuild them by hand."""
+    get = lambda name: (tmux("show", "-gqv", name) or "").strip()
+    if not get("@resurrect-restore-script-path"):
+        return False
+    if get("@continuum-restore") != "on" or os.path.exists(os.path.expanduser("~/tmux_no_auto_restore")):
+        return None
+    home = os.path.expanduser("~")
+    folder = get("@resurrect-dir").replace("\\$", "$").replace("$HOME", home).replace("~", home, 1)      # tmux prints a $ as \$
+    folders = [folder] if folder else [home + "/.tmux/resurrect", os.path.join(os.environ.get("XDG_DATA_HOME") or home + "/.local/share", "tmux/resurrect")]
+    return any(os.path.exists(os.path.join(f, "last")) for f in folders)
+
+
+def back(auto=False, trigger="", dry=False):
+    setting = (tmux("show", "-gqv", "@claude-comeback") or "").strip() or "on"
+    if auto and setting == "off":
+        return 0
+    if auto and trigger == "at-start":
+        first = panes()
+        if first and time.time() - int(first[0]["start_time"] or 0) > YOUNG:
+            return 0                    # your settings were read again by a tmux that has been running for a while: nothing to do
+        time.sleep(float(os.environ.get("CLAUDE_COMEBACK_WAIT", 3)))
+        expected = restore_expected()
+        if expected is None:
+            return 0                    # tmux-resurrect is there and you restore by hand: then we come with your restore
+        if expected:
+            end = time.time() + PATIENCE
+            while time.time() < end and not tmux("show", "-sqv", "@comeback_restored"):
+                time.sleep(0.5)
+    rows, now = panes(), int(time.time())
+    if not rows:
+        if not auto:
+            print("tmux is not running, so there is nowhere to reopen them.")
+        return 1
+    if trigger == "after-restore":
+        tmux("set", "-s", "@comeback_restored", "1")
+    with Store(rows) as data:
+        life = turn_life(data, rows, now)
+        sweep(data, rows, now)
+        if auto and (life.get("auto") or (trigger == "at-start" and now - life["start"] > YOUNG)):
+            return 0                    # once for each start of tmux, and only when it has just started
+        if auto:
+            life["auto"] = now
+        for rec in data["before"].values():
+            if can_return(rec, now, auto):
+                rec["resume_as"] = newest_id(rec)       # noted before anything is typed, so the hook knows it when Claude starts
+        recs = [dict(r) for r in data["before"].values() if can_return(r, now, auto)]
+    if not recs:
+        if not auto:
+            print("Nothing to bring back.")
+        return 0
+    if auto and setting == "ask":
+        tell(f"{plural(len(recs))} from before the restart can come back. {how_to()}", 8000)
+        return 0
+    lines, typed, failed = bring(recs, rows, dry)
+    with Store(rows) as data:
+        for rec in recs:
+            if rec.get("typed_at") and rec["id"] in data["before"]:
+                data["before"][rec["id"]]["typed_at"] = rec["typed_at"]
+    summary = (f"Welcome back. {plural(typed)} {'is' if typed == 1 else 'are'} open again." if typed else "") + \
+        (f" {failed} could not be reopened: run claude-comeback" if failed else "")
+    for line in lines:
+        log(line)
+        if not auto:
+            print(line)
+    if auto and summary:
+        tell(summary.strip())
+    elif summary and not dry:
+        print(summary.strip())
+        announce(summary.strip(), 4000)     # it takes the place of "Bringing back ..."
+    return 0
+
+
+# ------------------------------------------------------------ by hand
+
+def ago(then, now):
+    minutes = max(0, int(now - (then or now)) // 60)
+    return "just now" if minutes < 2 else f"{minutes} minutes ago" if minutes < 120 else f"{minutes // 60} hours ago" if minutes < 2880 else f"{minutes // 1440} days ago"
+
+
+def listing():
+    rows, now = panes(), int(time.time())
+    with Store(rows) as data:
+        if rows:
+            turn_life(data, rows, now)
+            sweep(data, rows, now)
+        here = [r for r in data["records"].values() if not r.get("ended")]
+        before = list(data["before"].values())
+    show = lambda r, more="": print(f"  {where(r):<34} {r.get('title') or r.get('task') or '(no title yet)'}{more}")
+    print("Open now" if here else "No Claude is remembered as open. One is remembered from its next message on.")
+    for rec in sorted(here, key=where):
+        show(rec)
+    if before:
+        print("Open before the restart, not back yet")
+        for rec in sorted(before, key=where):
+            reason = "" if os.path.isfile(str(rec.get("transcript") or "")) else ", nothing was said in it, so it cannot be reopened"
+            show(rec, f"   ({ago(rec.get('life_end'), now)}{reason})")
+        print("Bring them back with: claude-comeback back        Forget them with: claude-comeback forget")
+    return 0
+
+
+def count():
+    """Only looks: the menu asks this each time it opens, so nothing is written and nobody has to wait for the lock."""
+    rows, now = panes(), int(time.time())
+    try:
+        with open(Store(rows).path) as f:
+            data = json.load(f)
+        data = {key: data[key] if isinstance(data.get(key), dict) else {} for key in ("life", "records", "before")}
+    except (OSError, ValueError, AttributeError):
+        data = {"life": {}, "records": {}, "before": {}}
+    if rows:
+        turn_life(data, rows, now)
+    print(sum(can_return(r, now) for r in data["before"].values()))
+    return 0
+
+
+def forget():
+    rows, now = panes(), int(time.time())
+    with Store(rows) as data:
+        if rows:
+            turn_life(data, rows, now)      # what was open before the restart is sorted out here, if nothing else has done it yet
+        n, data["before"] = len(data["before"]), {}
+    print(f"Forgot {plural(n)} from before the restart.")
+    return 0
+
+
+def adopt():
+    """Remember Claudes that were opened before this was installed. Claude Code's own notes say where they run."""
+    rows, now, added = panes(), int(time.time()), 0
+    if not rows:
+        print("tmux is not running.")
+        return 1
+    with Store(rows) as data:
+        turn_life(data, rows, now)
+        by = sweep(data, rows, now)
+        for path in glob.glob(os.path.join(CLAUDE_HOME, "sessions", "*.json")):
+            try:
+                with open(path) as f:
+                    note = json.load(f)
+                pid, sid, pane = int(note["pid"]), str(note["sessionId"]), str(note["tmux"]).rsplit(".", 1)[-1]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            row, old = by.get(pane), data["records"].get(pane)
+            if note.get("kind", "interactive") != "interactive" or not ID.match(sid) or not row or not alive(pid) or (old and not old.get("ended")):
+                continue
+            if int(row["pane_pid"] or 0) not in [p for p, _ in above(pid)]:
+                continue                # not in this tmux server
+            transcript = next(iter(glob.glob(os.path.join(CLAUDE_HOME, "projects", "*", sid + ".jsonl"))), "")
+            data["records"][pane] = dict(place(row), id=sid, pid=pid, cwd=str(note.get("cwd") or row["pane_current_path"]), transcript=transcript,
+                                         options=kept_options(started_with(pid)), turn_open=note.get("status") == "busy", task="", said="",
+                                         ended_turn_at=0, seen=False, last_alive=now, ended=None)
+            added += 1
+    print(f"Now also remembered: {plural(added)} that {'was' if added == 1 else 'were'} already open.")
+    return 0
+
+
+def main(args):
+    command = args[0] if args else "list"
+    if command == "hook":
+        try:                            # a hook that fails or prints can disturb Claude Code: never do either
+            hook()
+        except BaseException:
+            pass
+        return 0
+    if command == "saved":
+        saved()
+        return 0
+    if command == "back":
+        trigger = "at-start" if "--at-start" in args else "after-restore" if "--after-restore" in args else ""
+        if "--auto" not in args:
+            return back(False, trigger, "--dry-run" in args)
+        try:                            # by itself at the start of tmux: an error there would cover your first tab with a message
+            back(True, trigger)
+        except Exception as error:
+            log(f"the automatic run failed: {error!r}")
+        return 0
+    known = {"list": listing, "count": count, "forget": forget, "adopt": adopt}
+    if command in known:
+        return known[command]()
+    print(__doc__.strip())
+    return 0 if command in ("help", "-h", "--help") else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

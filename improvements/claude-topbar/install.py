@@ -22,8 +22,7 @@ TESTED = json.loads(read(HERE / "extension/metadata.json"))["shell-version"]
 FOLDER = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "gnome-shell/extensions" / UUID
 CHOICE = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "claude-topbar/dance"
 FILES = ("metadata.json", "extension.js", "dancer.js", "words.js", "stylesheet.css")
-RESTART = ("To see it: press Alt+F2, type r and press Enter. The screen flickers once and your windows stay open."
-           if os.environ.get("XDG_SESSION_TYPE") == "x11" else "To see it: log out and in again.")
+RESTART = "To see it: save your work, then log out and in again."
 
 
 def needs():
