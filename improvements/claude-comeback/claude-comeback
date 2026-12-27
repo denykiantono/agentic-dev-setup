@@ -207,16 +207,16 @@ def still_there(options, folder):
 # ------------------------------------------------------------ what is remembered
 
 def boot():
+    """The id of this start of the computer, or nothing where the system has no file with it, as macOS. Then tmux's process id and start time alone tell one start of tmux from the next."""
     if os.environ.get("CLAUDE_COMEBACK_BOOT"):
         return os.environ["CLAUDE_COMEBACK_BOOT"]
-    try:
-        with open("/proc/sys/kernel/random/boot_id") as f:
-            return f.read().strip()
-    except OSError:
+    if PROC:
         try:
-            return subprocess.run(["sysctl", "-n", "kern.boottime"], capture_output=True, text=True, timeout=2).stdout.strip()
-        except (OSError, subprocess.SubprocessError):
-            return ""
+            with open("/proc/sys/kernel/random/boot_id") as f:
+                return f.read().strip()
+        except OSError:
+            pass
+    return ""                   # not macOS's kern.boottime: by public reports it moves when the clock is set right, and open Claudes would then look like ones from before a restart. Neither that nor another value could be tried on a real Mac
 
 
 class Store:
@@ -277,8 +277,13 @@ def worth(rec, end):
 
 def turn_life(data, rows, now):
     """When tmux has started anew, what was open becomes "before"."""
-    key = " ".join([boot(), rows[0]["pid"], rows[0]["start_time"]]) if rows else ""
+    start = boot()
+    key = " ".join([start, rows[0]["pid"], rows[0]["start_time"]]) if rows else ""
     life = data["life"]
+    # Without an id for the start of the computer, the same tmux (its process id and start time) is the same start,
+    # whatever stands in front of those two in the notes: an earlier version put a value there on macOS that, by public reports, can move
+    if key and not start and str(life.get("key") or "").split(" ")[-2:] == key.split(" ")[-2:]:
+        life["key"] = key
     if life.get("key") != key:
         end = life.get("last_seen") or 0
         for rec in data["records"].values():
@@ -485,6 +490,32 @@ def is_shell(command):
     return command.lstrip("-") in SHELLS
 
 
+def only_shell(pid):
+    """True when this process is a plain shell right now: not a shell that runs a script, or a command given with -c."""
+    try:
+        words = subprocess.run(["ps", "-ww", "-o", "args=", "-p", str(int(pid))], capture_output=True, text=True, timeout=3).stdout.split()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return bool(words) and is_shell(os.path.basename(words[0])) and all(w.startswith("--") or (w.startswith("-") and "c" not in w) for w in words[1:])
+
+
+def own_program(row):
+    """True when this tab was opened with a program of its own.
+
+    Where the tmux setting default-command is set, tmux names that command as the start of every tab. Such a tab is a plain one,
+    once the command has come to its shell: until then a program or a question of yours can be waiting there for an answer.
+    """
+    if not row["pane_start_command"]:
+        return False
+    # Asked for one tab at a time: the setting can hold a line break, which would cut the lines that panes() reads in two
+    default = (tmux("display", "-p", "-t", row["pane_id"], "#{default-command}") or "").rstrip("\n")
+    bare = lambda text: re.sub(r"\\+(?=[$~])", "", text)        # tmux prints a \ in front of $ and ~, but not in both answers: 3.4 and 3.8a differ in that
+    try:
+        return [bare(word) for word in shlex.split(row["pane_start_command"])] != [bare(default)] or not only_shell(row["pane_pid"])
+    except ValueError:
+        return True
+
+
 def at_prompt(pid):
     """True when the tab's own shell is in front: not a program or a script started from it, which may be waiting for an answer."""
     try:
@@ -517,12 +548,12 @@ def where(rec):
 def bring(recs, rows, dry):
     """Reopen these conversations. Returns (lines to show, how many were typed, how many could not be)."""
     lines, typed, failed, taken = [], 0, 0, set()
+    made_here = {}      # the id of each session made here, under the name that was asked for: tmux can write the name back with more backslashes than it was given
     coming, told = sum(os.path.isdir(rec.get("cwd") or "") for rec in recs), 0
-    sessions = {r["session_name"] for r in rows}
     recs = sorted(recs, key=lambda r: (str(r.get("session")), r.get("window") or 0, r.get("pane") or 0))
     # A tab that was opened with a program of its own can look like a shell while that program runs: leave those alone.
     # Keys sent to a tab that is scrolled back would be read as scrolling commands, so those are left alone too.
-    usable = [r for r in rows if is_shell(r["pane_current_command"]) and not r["pane_start_command"] and not r["@comeback_id"]
+    usable = [r for r in rows if is_shell(r["pane_current_command"]) and not own_program(r) and not r["@comeback_id"]
               and r["pane_in_mode"] != "1" and at_prompt(r["pane_pid"])]
 
     def find(rec, fits):
@@ -558,10 +589,14 @@ def bring(recs, rows, dry):
             pane = row["pane_id"]
         else:
             session, tab = rec.get("session") or "main", (["-n", literal(rec["window_name"])] if rec.get("window_name") else [])
-            made = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={session}:", "-c", literal(folder), *tab) if session in sessions else \
-                tmux("new-session", "-d", "-P", "-F", "#{pane_id}", "-s", literal(session), "-c", literal(folder), *tab)
-            pane = (made or "").strip()
-            sessions.add(session)
+            # The session is named to tmux by the id tmux gave it. A newer tmux (seen with 3.8a) keeps a colon in a name, and such a name cannot stand in a target
+            there = dict(line.split(" ", 1)[::-1] for line in (tmux("list-sessions", "-F", "#{session_id} #{session_name}") or "").splitlines() if " " in line)
+            there = {**made_here, **there}
+            made = tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", there[session] + ":", "-c", literal(folder), *tab) if session in there else \
+                tmux("new-session", "-d", "-P", "-F", "#{session_id} #{pane_id}", "-s", literal(session), "-c", literal(folder), *tab)
+            *new, pane = (made or "").split() or [""]
+            if new:
+                made_here[session] = new[0]
         if not pane:
             lines.append(f"not reopened, no tab could be made: {where(rec)}: {name}")
             failed += 1
@@ -632,7 +667,7 @@ def restore_expected():
     if get("@continuum-restore") != "on" or os.path.exists(os.path.expanduser("~/tmux_no_auto_restore")):
         return None
     home = os.path.expanduser("~")
-    folder = get("@resurrect-dir").replace("\\$", "$").replace("$HOME", home).replace("~", home, 1)      # tmux prints a $ as \$
+    folder = get("@resurrect-dir").replace("\\$", "$").replace("$HOME", home).replace("~", home, 1)      # tmux 3.4 prints a $ as \$
     folders = [folder] if folder else [home + "/.tmux/resurrect", os.path.join(os.environ.get("XDG_DATA_HOME") or home + "/.local/share", "tmux/resurrect")]
     return any(os.path.exists(os.path.join(f, "last")) for f in folders)
 
