@@ -152,6 +152,7 @@ def warnings():
                               (tmux_conf(), bind("a"), "this key now moves to the sidebar"),
                               (tmux_conf(), bind("u"), "this key now goes to the next Claude that waits for you"),
                               (tmux_conf(), bind(r"(-n|-T\s*root)\s+(M-[1-9]|C-S-t|S-C-t|C-Tab|C-S-Tab|S-C-Tab|C-BTab)"), "the sidebar uses this key for your tabs, and " + last),
+                              (tmux_conf(), r"\s*set(-option)?\s.*\bextended-keys\s+[\"']?off\b", "the sidebar turns it on, because Ctrl+Shift+T and Ctrl+Shift+Tab need it in a newer tmux, and " + last),
                               (tmux_conf(), r"\s*set(-option)?\s.*\bdetach-on-destroy\b", "the sidebar sets it to off, and " + last)):
         inside = False
         for line in (read(path) or "").splitlines():

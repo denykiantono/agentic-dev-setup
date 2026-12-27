@@ -78,16 +78,21 @@ def keys_lines(tight=False):
     return [line for line in lines if line.strip()] if tight else lines
 
 
-def tmux(*args):
+def ask_tmux(*args):
+    """What tmux answers, or None when it refuses, and the reason it gives then."""
     try:
         r = subprocess.run([TMUX, "-u", *(["-S", SOCKET] if SOCKET else []), *args], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.SubprocessError):
-        return None
-    return r.stdout if r.returncode == 0 else None
+        return None, ""
+    return (r.stdout if r.returncode == 0 else None), r.stderr
+
+
+def tmux(*args):
+    return ask_tmux(*args)[0]
 
 
 def say(text, client=None):
-    tmux("display-message", "-d", "4000", *(["-c", client] if client else []), text.replace("#", "##"))
+    tmux("display-message", "-d", "4000", *(["-c", client] if client else []), text.replace("#", "##").replace("%", "%%"))      # tmux would read # as one of its formats, and % as part of a date
 
 
 def pane_of(word):
@@ -351,15 +356,17 @@ def new_session(client, pane):
     name, there = typed_name("@claude_menu_session"), ["-c", client] if client else []
     if not name:
         return say("Without a name, no session was made.", client)
-    known = dict(line.split(" ", 1)[::-1] for line in (tmux("list-sessions", "-F", "#{session_id} #{session_name}") or "").splitlines())
-    old = known.get(re.sub("[:.]", "_", name))      # tmux writes : and . in the name of a session as _
-    if old:
+    folder = get(pane, "#{pane_current_path}") or os.path.expanduser("~")
+    answer, reason = ask_tmux("new-session", "-d", "-P", "-F", "#{session_id} #{pane_id}", "-s", name, "-c", literal(folder))
+    made = (answer or "").split()
+    if len(made) != 2:                              # when the name is already there, tmux says so, with the name as it wrote it (3.4 makes : and . into _, 3.8a keeps them): go there
+        taken = re.search("^duplicate session: (.*)$", reason, re.M)
+        known = dict(line.split(" ", 1)[::-1] for line in (tmux("list-sessions", "-F", "#{session_id} #{session_name}") or "").splitlines())
+        old = known.get(taken[1] if taken else name)        # without that answer, for example when tmux took too long to give one, the session can be there all the same (under another name where tmux 3.4 changed a . or : in it; that one is not guessed)
+        if not old:
+            return say("Could not make the session.", client)
         tmux("switch-client", *there, "-t", old)
         return say(f"The session {name} was already there. You are in it now.", client)
-    folder = get(pane, "#{pane_current_path}") or os.path.expanduser("~")
-    made = (tmux("new-session", "-d", "-P", "-F", "#{session_id} #{pane_id}", "-s", name, "-c", literal(folder)) or "").split()
-    if len(made) != 2:
-        return say("Could not make the session.", client)
     tmux("switch-client", *there, "-t", made[0])
     new_menu(client, made[1], here=True)
 

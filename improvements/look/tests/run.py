@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Checks for the look: the status line, the bar, the colours, the spinner words and the installer. They need Python 3.9, tmux and Git.
+"""Checks for the look: the status line, the bar, the colours, the spinner words and the installer. They need Python 3.9, tmux and Git,
+and on a Mac also cc, which comes with Apple's developer tools, as Git does.
 
 Nothing of yours is touched: everything happens in temporary home folders and on a tmux server of its own.
 """
@@ -41,7 +42,7 @@ def git_env(folder):
 def git(folder, where, *args):
     done = subprocess.run(["git", "-C", str(where), "-c", "user.name=Test", "-c", "user.email=test@example.com", *args], env=git_env(folder), capture_output=True, text=True)
     if done.returncode:
-        raise SystemExit(f"git {' '.join(args)}: {done.stderr}")
+        raise RuntimeError(f"git {' '.join(args)}: {done.stderr}")
 
 
 def new_repo(folder, name, branch, files=0):
@@ -206,13 +207,44 @@ def statusline(folder):
     record(not any(re.search(r"\b(ctx|5h|wk)\b", text) for text in every.values()), "in plain words, never in abbreviations", every)
 
 
+STARTER = """#include <sys/wait.h>
+#include <unistd.h>
+int main(int count, char **words) {
+    int status = 1;
+    pid_t child = fork();
+    if (child == 0) {
+        execv(RUN, words);
+        _exit(127);
+    }
+    if (child > 0)
+        waitpid(child, &status, 0);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+}
+"""
+
+
+def stand_in(path, run):
+    """Build a small program at this path that runs `run` with the words it was given, and stays in front of it under its own name.
+    By its source, tmux on a Mac names a program by the file it was loaded from, not by its first word. And by public reports,
+    a Mac with Apple's own processor refuses to run a copy of its bash. So the stand-in for Claude is a few lines of C, built with cc.
+    None of this could be tried on a Mac when it was written. False when there is no cc or it fails."""
+    cc = shutil.which("cc")
+    if not cc:
+        return False
+    source = Path(str(path) + ".c")
+    source.write_text(STARTER)
+    return subprocess.run([cc, f'-DRUN="{run}"', "-o", str(path), str(source)], capture_output=True).returncode == 0
+
+
 class Bar:
     """A tmux of its own with our lines in it, on a screen that is itself a tmux, so that the bar can be read as you would see it."""
 
     def __init__(self, folder, columns=150, base="", session="webshop"):
         self.home = Path(tempfile.mkdtemp(dir=folder))
         (self.home / "bin").mkdir()
-        shutil.copy("/bin/bash" if os.path.exists("/bin/bash") else "/bin/sh", self.home / "bin/claude")        # a program that is called claude and does nothing
+        shell, claude = "/bin/bash" if os.path.exists("/bin/bash") else "/bin/sh", self.home / "bin/claude"        # a program that is called claude and does nothing
+        if not stand_in(claude, shell):
+            shutil.copy(shell, claude)                          # without cc a copy of the shell has to do, which works on Linux
         self.count = self.home / "count"
         (self.home / "conf").write_text(f"set -g status-right '#(echo x >> {self.count}) %a %d %b %H:%M '\nset -g status-interval 1\nset -g base-index 1\n{base}\n" + (LOOK / "tmux.conf").read_text())
         self.env = {**{k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}, "TMUX_TMPDIR": str(self.home), "TZ": "UTC", "TERM": "xterm-256color", "LANG": os.environ.get("LANG") or "en_US.UTF-8"}
@@ -562,6 +594,12 @@ def installer(folder):
 if __name__ == "__main__":
     for test in (statusline, bar, waiting, tight, colours, installer):
         with tempfile.TemporaryDirectory(prefix="look-", dir="/tmp") as folder:
-            test(os.path.realpath(folder))
+            try:
+                test(os.path.realpath(folder))
+            except Exception as error:          # one group that breaks must not hide the others
+                record(False, f"{test.__name__} ran to its end", repr(error))
+            finally:                            # every tmux of a group has its socket, the file through which it is reached, in this folder or one below it
+                for socket in [*Path(folder).glob("tmux-*/*"), *Path(folder).glob("*/tmux-*/*")]:
+                    subprocess.run([TMUX, "-S", str(socket), "kill-server"], capture_output=True)
     print(f"\n{sum(RESULTS)} passed, {len(RESULTS) - sum(RESULTS)} failed")
     sys.exit(0 if all(RESULTS) else 1)

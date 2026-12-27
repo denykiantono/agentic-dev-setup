@@ -32,7 +32,7 @@ def needs():
     if not tmux:
         yield True, "tmux is not installed. " + ("brew install tmux" if MAC else "Install the package called tmux, for example: sudo apt install tmux")
     elif (version(tmux, "-V") or (0,)) < (3, 4):
-        yield True, "tmux must be 3.4 or newer, the version this was tested with."
+        yield True, "tmux must be 3.4 or newer: 3.4 is the oldest version this was tested with."
     if not find("claude"):
         yield False, "Claude Code was not found. The menu opens, but its lines about Claude do nothing until it is installed."
 

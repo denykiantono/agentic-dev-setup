@@ -4,6 +4,9 @@
 Nothing of yours is touched: everything happens in temporary home folders, on tmux servers of their own,
 and with a stand-in for Claude Code. One group uses tmux-resurrect when it is installed: a copy of it,
 saving into the temporary home.
+
+With CLAUDE_COMEBACK_PS=1 in front of the command, everything runs as on a system without /proc, the folder
+where Linux shows its running programs. A Mac has none.
 """
 import importlib.machinery, importlib.util, json, os, shlex, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -13,6 +16,7 @@ COMEBACK = HERE.parent
 ALL = COMEBACK.parent
 TMUX = shutil.which("tmux") or shutil.which("tmux", path="/opt/homebrew/bin:/usr/local/bin:/opt/local/bin")
 PLUGIN = next((p for p in (Path.home() / ".tmux/plugins/tmux-resurrect", Path.home() / ".config/tmux/plugins/tmux-resurrect") if (p / "scripts/save.sh").exists()), None)
+NO_PROC = not os.path.isdir("/proc/self") or bool(os.environ.get("CLAUDE_COMEBACK_PS"))         # the program decides in the same way. What it cannot do then is in the README
 RESULTS = []
 CUT_OFF = "Cut off by the restart. Say: continue"
 
@@ -114,17 +118,24 @@ def program():
 class World:
     """A temporary home, a tmux server of its own, and stand-in Claudes."""
 
+    folders = []        # where one was made: a check that breaks off leaves its tmux running, and the clean-up at the end of this file ends it there
+
     def __init__(self, folder):
+        World.folders.append(str(folder))
         self.folder, self.home = Path(folder), new_home(Path(folder, "home"))
         for path in ("bin", ".local/bin", "ctl"):
             (self.home / path).mkdir(parents=True, exist_ok=True)
         (self.home / "bin/claude").write_text(STUB)
         (self.home / "bin/claude").chmod(0o755)
+        # New tabs start a login shell, which may set a PATH of its own: Debian's does, and a Mac's puts its own folders first. The stand-in must stay in front.
+        (self.home / ".profile").write_text(f'PATH="$HOME/bin:{os.path.dirname(TMUX)}:$PATH"\n')
         shutil.copy(COMEBACK / "claude-comeback", self.home / ".local/bin/claude-comeback")
         self.sock = Path(folder, f"tmux-{os.getuid()}", "cb")
-        self.env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "XDG_STATE_HOME", "XDG_DATA_HOME") and not k.startswith("CLAUDE")}
+        self.env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "XDG_STATE_HOME", "XDG_DATA_HOME") and (k == "CLAUDE_COMEBACK_PS" or not k.startswith("CLAUDE"))}
         self.env.update(HOME=str(self.home), TMUX_TMPDIR=str(folder), SHELL="/bin/sh", PATH=f"{self.home}/bin:{os.path.dirname(TMUX)}:{os.environ['PATH']}",
-                        CLAUDE_COMEBACK_BOOT="boot-1", CLAUDE_COMEBACK_WAIT="0", CLAUDE_COMEBACK_PATIENCE="1", CLAUDE_COMEBACK_STOPPING="0")
+                        CLAUDE_COMEBACK_WAIT="0", CLAUDE_COMEBACK_PATIENCE="1", CLAUDE_COMEBACK_STOPPING="0")
+        if not NO_PROC:             # with /proc the program has an id for the start of the computer: a fixed one here. Without /proc it has none, as on a Mac, and none is given
+            self.env["CLAUDE_COMEBACK_BOOT"] = "boot-1"
 
     def tmux(self, *args):
         r = subprocess.run([TMUX, "-L", "cb", *args], env=self.env, capture_output=True, text=True)
@@ -216,7 +227,11 @@ def options(folder):
          c.still_there(["--settings", "gone.json", "--mcp-config", "here.json", "lost.json", "--permission-mode", "plan", "--settings={\"a\": 1}"], folder),
          (["--mcp-config", "here.json", "--permission-mode", "plan", "--settings={\"a\": 1}"], ["gone.json", "lost.json"]))
     same("names are handed to tmux so that it cannot read them as commands", [c.literal("#(touch x)"), c.literal("a;"), c.literal("plain name")], ["##(touch x)", "a\\;", "plain name"])
+    os.environ.pop("CLAUDE_COMEBACK_BOOT", None)        # the variable through which the other groups give the program a fixed id: here its own answer is asked
+    twice = (c.boot(), c.boot())
     c.PROC = False
+    same("the id of this start of the computer is the same each time it is asked, and without /proc there is none",
+         (twice[0] == twice[1], bool(twice[0]), c.boot()), (True, not NO_PROC and os.path.exists("/proc/sys/kernel/random/boot_id"), ""))
     same("without /proc, where the words of a command line run together, no start option is kept", c.kept_options(c.started_with(os.getpid())), [])
     same("an option too long to type, or with a line break, is left out and named",
          c.still_there(["--append-system-prompt", "x" * 3000, "--settings=a\nb", "--permission-mode", "plan"], folder),
@@ -226,6 +241,18 @@ def options(folder):
          [c.worth(rec, 1000), c.worth(rec, 150), c.worth(dict(rec, closed=True), 150), c.worth(dict(rec, ended_by_user=True), 150), c.worth({"id": "x; rm"}, 0)],
          [False, True, False, False, False])
 
+    def turned(noted, start):
+        """What becomes of an open conversation when the notes hold this key, and tmux has process id 77 and start time 400."""
+        c.boot = lambda: start
+        data = {"life": {"key": noted, "last_seen": 500}, "records": {"%1": {"id": "12345678-aaaa"}}, "before": {}}
+        c.turn_life(data, [{"pid": "77", "start_time": "400"}], 600)
+        return "open" if data["records"] else "before", data["life"]["key"]
+    same("without an id for the start of the computer, the same tmux is the same start, whatever an earlier version noted in front of it",
+         [turned(" 77 400", ""), turned("{ sec = 1, usec = 2 } Sat Dec 26 10:00:00 2026 77 400", ""), turned(" 78 400", ""), turned(" 77 401", ""), turned("", "")],
+         [("open", " 77 400"), ("open", " 77 400"), ("before", " 77 400"), ("before", " 77 400"), ("before", " 77 400")])
+    same("with such an id, another start of the computer is another start, and so is another tmux",
+         [turned("boot-1 77 400", "boot-1"), turned("boot-2 77 400", "boot-1"), turned("boot-1 78 400", "boot-1")],
+         [("open", "boot-1 77 400"), ("before", "boot-1 77 400"), ("before", "boot-1 77 400")])
 
     clock, heard = [0], []
     c.time = type("Clock", (), {"time": staticmethod(lambda: 1000 + clock[0]), "sleep": staticmethod(lambda _: None)})
@@ -251,7 +278,8 @@ def basics(folder):
     s = w.state()["records"]
     same("it notes the conversation, its tab and the name you gave the tab", [(s[p]["id"], s[p]["session"], s[p]["window_name"]) for p in (a, b)],
          [(A["id"], "work", "api"), (B["id"], "work", "")])
-    same("it keeps the start options worth keeping, never the task", s[a]["options"], ["--settings", "mine.json"])
+    kept = [] if NO_PROC else ["--settings", "mine.json"]           # without /proc no start option is kept
+    same("without /proc it keeps no start options, and never the task: a known gap" if NO_PROC else "it keeps the start options worth keeping, never the task", s[a]["options"], kept)
     same("it knows who finished and who is in the middle of an answer", [(s[p]["turn_open"], s[p]["said"]) for p in (a, b)],
          [(False, "Done. The login page works again."), (True, "")])
     w.do(b, new_id=True)
@@ -281,7 +309,7 @@ def basics(folder):
     back = until(lambda: len(w.resumed(n)) == 2 and w.resumed(n))
     same("when tmux starts, both conversations are resumed, each once", sorted(s["id"] for s in back), sorted([A["id"], new]))
     mine = next(s for s in back if s["id"] == A["id"])
-    same("with the options it had, and never the task", mine["args"], ["--resume", A["id"], "--settings", "mine.json"])
+    same("without the options it had, the same known gap without /proc, and never the task" if NO_PROC else "with the options it had, and never the task", mine["args"], ["--resume", A["id"], *kept])
     record(w.where(mine["pane"]).startswith("work|") and "|api|" in w.where(mine["pane"]) and w.where(mine["pane"]).endswith("/webshop"),
            "in a session and a tab with the old names, in the old folder", w.where(mine["pane"]))
     other = next(s for s in back if s["id"] == new)
@@ -322,9 +350,11 @@ def crowd(folder):
     (w.home / "stopping").write_text("x")               # we cannot tell whether the computer is shutting down
     for pane in panes[:3]:
         w.tmux("kill-pane", "-t", pane)
+    # Wait until all three are noted as ended. When everything dies before that, they are simply still open, and the rule of the last 90 seconds is not tried
+    ended = until(lambda: sum(bool(r.get("ended")) for r in w.state()["records"].values()) == 3)
     w.kill()
     w.start()
-    same("three that vanished in the last moment before everything died still count as open", w.comeback("count").stdout.strip(), "7")
+    same("three that vanished in the last moment before everything died still count as open", (ended, w.comeback("count").stdout.strip()), (True, "7"))
     busy, typing = w.tab("seven", "tab0", "shop", "sleep 100"), w.tab("seven", "tab1", "shop")     # both sit where a conversation was
     w.tmux("send-keys", "-t", typing, "sleep 100", "Enter")
     until(lambda: w.tmux("display", "-p", "-t", typing, "#{pane_current_command}") == "sleep")
@@ -342,6 +372,7 @@ def crowd(folder):
     same("by hand, all seven are resumed, each once", sorted(s["id"] for s in back), sorted(ids))
     record(not any("claude" in (w.tmux("capture-pane", "-p", "-t", pane) or "") for pane in (busy, typing, spare)), "nothing is typed into a tab that runs a program, or into a tab of another session", said)
     record("Welcome back. 7 conversations are open again." in said, "and it says so", said)
+    until(lambda: not w.state()["before"])              # each Claude reports a moment after it starts, and only then counts as open again
     w.kill()
     w.start()
     same("forget empties the list", (w.comeback("count").stdout.strip(), "Forgot 7" in w.comeback("forget").stdout, w.comeback("count").stdout.strip()), ("7", True, "0"))
@@ -475,7 +506,8 @@ def places(folder):
     w.do(a, event="UserPromptSubmit", prompt="came later")
     job = w.tab("two", "job", "shop")
     w.claude(job, "-p", "do a big job")
-    record(job not in w.state()["records"], "a job started with -p is not taken for a conversation", w.state()["records"].get(job))
+    record((job in w.state()["records"]) == NO_PROC, "a job started with -p is taken for a conversation: a known gap without /proc" if NO_PROC else
+           "a job started with -p is not taken for a conversation", w.state()["records"].get(job))
     other = w.tab("two", "elsewhere", "shop")
     n = len(w.starts())
     w.tmux("send-keys", "-t", other, f"TMUX_PANE={b} claude", "Enter")        # as a Claude in an editor that was started from that tab would report
@@ -484,7 +516,8 @@ def places(folder):
     w.kill()
     w.start()
     said = w.comeback("forget").stdout
-    record("Forgot 2 conversations" in said and w.comeback("count").stdout.strip() == "0", "forget works as the first thing after a restart", said)
+    record(f"Forgot {3 if NO_PROC else 2} conversations" in said and w.comeback("count").stdout.strip() == "0",
+           "forget works as the first thing after a restart" + (", and counts that job too: the same known gap without /proc" if NO_PROC else ""), said)
     w.kill()
 
     w = World(Path(folder, "again"))
@@ -506,6 +539,78 @@ def places(folder):
     record(at.get(B["id"]) == only and at.get(A["id"]) not in (only, None), "the conversation whose place was saved gets it; the one opened later gets a new tab", (at, only))
     record(until(lambda: w.state()["records"].get(only, {}).get("at_save")), "and it still knows its saved place, for a second restart before the next save",
            w.state()["records"].get(only))
+    w.kill()
+
+    for place, session in (("named", "v2.0: next"), ("slashed", "x\\y")):
+        w = World(Path(folder, place))
+        w.start()
+        first = w.tab(session, "api", "shop")               # tmux 3.4 writes the dot and the colon as _, tmux 3.8a keeps them. Both write the backslash as two
+        second = w.tmux("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", w.option(first, "session_id") + ":", "-n", "web", "-c", str(w.folder / "shop"))
+        for pane in (first, second):
+            w.claude(pane)
+            w.do(pane, event="UserPromptSubmit", prompt="work in a session with signs in its name")
+        name = w.where(first).split("|")[0]
+        w.kill()
+        w.start()
+        n = len(w.starts())
+        said = w.comeback("back").stdout
+        back = until(lambda: len(w.resumed(n)) == 2 and w.resumed(n)) or w.resumed(n)
+        names = [w.where(s["pane"]).split("|")[0] for s in back]
+        if place == "named":
+            same("two conversations of a session with a dot and a colon in its name both come back to it: with the colon, the name cannot stand in a target", names, [name, name])
+        else:
+            record(len(names) == 2 and names[0] == names[1], "and with a backslash in its name both come back to one session, although tmux writes that name back differently", (names, said))
+        w.kill()
+
+
+def wrapped(folder):
+    """Set-ups where tmux starts every tab with a command of its own: the tmux setting default-command. tmux then names it as the start command of every tab."""
+    def saved_and_gone(place, conf=""):
+        """A conversation in the tab two:api, noted there by a save. Then everything dies."""
+        w = World(Path(folder, place))
+        (w.home / "x.sh").write_text("#!/bin/sh\n")
+        (w.home / "x.sh").chmod(0o755)
+        w.start(conf)
+        tab = w.tab("two", "api", "shop")
+        made = w.claude(tab)
+        w.do(tab, event="UserPromptSubmit", prompt="saved here")
+        w.comeback("saved")
+        w.kill()
+        return w, made["id"]
+
+    def back(w):
+        n = len(w.starts())
+        w.comeback("back")
+        return until(lambda: w.resumed(n)) or []
+
+    shows = lambda w, pane: w.tmux("capture-pane", "-p", "-t", pane) or ""
+    # tmux writes a \ in front of a $, and of a ~ at the start, when it names the start command of a tab. 3.4 does that for the setting too, 3.8a does not
+    for place, command in (("plain", "exec /bin/sh -l"), ("variable", "exec $SHELL -l"), ("home", "~/x.sh; exec /bin/sh -l")):
+        conf = f"set -g default-command '{command}'\n"
+        w, _ = saved_and_gone(place, conf)
+        w.start(conf)
+        busy = w.tab("two", "api", "shop", "exec sh")       # opened with a program of its own. It stands where the conversation was, so the search meets it first
+        only = w.tab("two", "api", "shop")                  # what a restore rebuilds
+        until(lambda: shows(w, busy).strip() and shows(w, only).strip())
+        same(f"where tmux starts every tab with the command {command}, a conversation still gets its old tab", [s["pane"] for s in back(w)], [only])
+        record("claude" not in shows(w, busy), "and nothing is typed into a tab with a program of its own that stands at its place", shows(w, busy))
+        w.kill()
+
+    w, _ = saved_and_gone("asks")
+    (w.home / "ask.sh").write_text('echo "Which project?"\nread answer\necho "$answer" > "$HOME/answer-$TMUX_PANE"\nexec /bin/sh -l\n')
+    w.start(f"set -g default-command 'exec /bin/sh {w.home}/ask.sh'\n")
+    asks = w.tab("two", "api", "shop")
+    until(lambda: "Which project?" in shows(w, asks))
+    said = w.comeback("back").stdout
+    until(lambda: list(w.home.glob("answer-*")))            # the new tab asks the same question, and gets the line as its answer: the README names that limit
+    record("reopened: two" in said and "claude" not in shows(w, asks) and not (w.home / f"answer-{asks}").exists(),
+           "where that command first asks you something, nothing is typed into a tab that still waits for your answer", (said, shows(w, asks)))
+    w.kill()
+
+    lines = 'set -g default-command "FOO=1\\nexec /bin/sh -l"\n'
+    w, sid = saved_and_gone("lines", lines)
+    w.start(lines)
+    same("with a line break in that command, a conversation is still remembered and comes back", (w.comeback("count").stdout.strip(), [s["id"] for s in back(w)]), ("1", [sid]))
     w.kill()
 
 
@@ -604,9 +709,13 @@ def installer(folder):
 
 
 if __name__ == "__main__":
-    chosen = sys.argv[1:]
-    for test in (options, basics, crowd, said, edges, guards, places, resurrect, installer):
-        if chosen and test.__name__ not in chosen:
+    groups = {test.__name__: test for test in (options, basics, crowd, said, edges, guards, places, wrapped, resurrect, installer)}
+    chosen = sys.argv[1:] or list(groups)
+    if [name for name in chosen if name not in groups]:         # a name with a typing mistake would check nothing and look like a success
+        print(f"There is no such group. The groups are: {', '.join(groups)}", file=sys.stderr)
+        sys.exit(2)
+    for test in groups.values():
+        if test.__name__ not in chosen:
             continue
         with tempfile.TemporaryDirectory(prefix="comeback-", dir="/tmp") as folder:
             print(f"--- {test.__name__}", flush=True)
@@ -615,7 +724,9 @@ if __name__ == "__main__":
             except Exception as error:          # one group that breaks must not hide the others
                 record(False, f"{test.__name__} ran to its end", repr(error))
             finally:
-                for server, place in (("cb", ""), ("cb-out", ""), ("cb", "one"), ("cb-out", "one")):
-                    subprocess.run([TMUX, "-L", server, "kill-server"], env={**os.environ, "TMUX_TMPDIR": os.path.join(os.path.realpath(folder), place)}, capture_output=True)
+                for place in World.folders:
+                    for server in ("cb", "cb-out"):
+                        subprocess.run([TMUX, "-L", server, "kill-server"], env={**os.environ, "TMUX_TMPDIR": place}, capture_output=True)
+                World.folders.clear()
     print(f"\n{sum(RESULTS)} passed, {len(RESULTS) - sum(RESULTS)} failed")
     sys.exit(0 if all(RESULTS) else 1)

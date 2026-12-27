@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Checks for the Claude menu: what it shows, what each line does, and the installer. They need Python 3.9 and tmux.
+"""Checks for the Claude menu: what it shows, what each line does, and the installer. They need Python 3.9 and tmux,
+and on a Mac also cc, which comes with Apple's developer tools.
 
 Nothing of yours is touched: temporary home folders, two tmux servers of their own (one plays the terminal,
 so that a menu has a screen to be drawn on) and a stand-in for Claude Code.
@@ -12,23 +13,38 @@ MENU = HERE.parent
 ALL = MENU.parent
 TMUX = shutil.which("tmux") or shutil.which("tmux", path="/opt/homebrew/bin:/usr/local/bin:/opt/local/bin")
 RESULTS = []
+LINK = f"{'Cmd' if sys.platform == 'darwin' else 'Ctrl'} + Shift + click"        # opens a link; the keys page names the key of the system it runs on
 
 STUB = r'''#!/usr/bin/python3 -IS
 """Stands in for Claude Code: notes how it was started, shows a prompt, notes what is typed."""
 import json, os, subprocess, sys
-if os.environ.get("STUB_NAMED") != "1":         # tmux names a program by the first word it was started with: be "claude", as the real one is
+if os.environ.get("STUB_NAMED") != "1":         # tmux on Linux names a program by the first word it was started with: be "claude", as the real one is. For a Mac see stand_in()
     os.environ["STUB_NAMED"] = "1"
     os.execv(sys.executable, ["claude", "-IS", os.path.abspath(sys.argv[0]), *sys.argv[1:]])
 home, pane, args = os.environ["HOME"], os.environ.get("TMUX_PANE", ""), sys.argv[1:]
 with open(home + "/starts.log", "a") as f:
     f.write(json.dumps({"pane": pane, "args": args, "cwd": os.getcwd()}) + "\n")
 subprocess.run(["tmux", "set", "-p", "-t", pane, "@claude_pid", str(os.getpid())])
-look = {"--draft": "half a sentence", "--multi": "\n  a second line of mine", "--hint": '\x1b[2mTry "fix the tests"\x1b[0m', "--grey": '\x1b[38;2;108;112;134mTry "fix the tests"\x1b[39m'}
+look = {"--box": "\n" + "\u2500" * 20, "--draft": "half a sentence", "--multi": "\n  a second line of mine", "--hint": '\x1b[2mTry "fix the tests"\x1b[0m', "--grey": '\x1b[38;2;108;112;134mTry "fix the tests"\x1b[39m'}
 print("\n\u276f " + next((v for k, v in look.items() if k in args), ""), flush=True)
 for line in sys.stdin:
     with open(home + "/typed.log", "a") as f:
         f.write(json.dumps({"pane": pane, "line": line.rstrip("\n")}) + "\n")
 '''
+STARTER = """#include <sys/wait.h>
+#include <unistd.h>
+int main(int count, char **words) {
+    int status = 1;
+    pid_t child = fork();
+    if (child == 0) {
+        execv(RUN, words);
+        _exit(127);
+    }
+    if (child > 0)
+        waitpid(child, &status, 0);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+}
+"""
 COMEBACK = '#!/bin/sh\ncase "$1" in count) echo 3;; back) echo "reopened: one"; echo "Welcome back. 3 conversations are open again.";; esac\n'
 # What it answers to "next --say" stands in the file say, which the checks write; without that file nobody waits
 SIDEBAR = """#!/bin/sh
@@ -66,6 +82,19 @@ def new_home(place):
     return place
 
 
+def stand_in(path, run):
+    """Build a small program at this path that runs `run` with the words it was given, and stays in front of it under its own name.
+    By its source, tmux on a Mac names a program by the file it was loaded from, not by its first word. And by public reports,
+    a Mac with Apple's own processor refuses to run a copy of its bash. So the stand-in for Claude is a few lines of C, built with cc.
+    None of this could be tried on a Mac when it was written. False when there is no cc or it fails."""
+    cc = shutil.which("cc")
+    if not cc:
+        return False
+    source = Path(str(path) + ".c")
+    source.write_text(STARTER)
+    return subprocess.run([cc, f'-DRUN="{run}"', "-o", str(path), str(source)], capture_output=True).returncode == 0
+
+
 class World:
     """A temporary home, your tmux with the menu's keys, and a second tmux around it that plays the terminal."""
 
@@ -73,11 +102,15 @@ class World:
         self.folder, self.home, self.shop = Path(folder), new_home(Path(folder, "home")), Path(folder, "shop")
         for path in (self.home / "bin", self.home / ".local/bin", self.shop):
             path.mkdir(parents=True, exist_ok=True)
-        programs = {"bin/claude": STUB, ".local/bin/claude-menu": (MENU / "claude-menu").read_text()}
+        programs = {"stand-in": STUB, ".local/bin/claude-menu": (MENU / "claude-menu").read_text()}
         programs.update({".local/bin/claude-comeback": COMEBACK, ".local/bin/claude-sidebar": SIDEBAR} if extras else {})
         for path, text in programs.items():
             (self.home / path).write_text(text)
             (self.home / path).chmod(0o755)
+        if not stand_in(self.home / "bin/claude", self.home / "stand-in"):          # without cc it is the script itself, whose first word is enough on Linux
+            shutil.copy(self.home / "stand-in", self.home / "bin/claude")
+        # New tabs start a login shell, which may set a PATH of its own: Debian's does, and a Mac's puts its own folders first. The stand-in must stay in front.
+        (self.home / ".profile").write_text(f'PATH="$HOME/bin:{os.path.dirname(TMUX)}:$PATH"\n')
         self.env = {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE", "XDG_CONFIG_HOME", "EDITOR") and not k.startswith("CLAUDE")}
         self.env.update(HOME=str(self.home), TMUX_TMPDIR=str(folder), SHELL="/bin/sh", PATH=f"{self.home}/bin:{os.path.dirname(TMUX)}:{os.environ['PATH']}")
         (self.home / "tmux.conf").write_text("set -g default-shell /bin/sh\nset -g prefix C-a\nset -g base-index 1\nset -g status-keys emacs\n"
@@ -101,6 +134,28 @@ class World:
 
     def colours(self):
         return self.outer("capture-pane", "-p", "-e") or ""
+
+    def look(self, words):
+        """The colour and the weight of these words on the screen, or None when they are not all drawn the same.
+        Every version of tmux draws with other codes, in another order, so what counts is what they add up to."""
+        text, looks, colour, bold = "", [], "", False
+        for code, letters in re.findall(r"\x1b\[([\d;]*)m|([^\x1b]+)", self.colours()):
+            text += letters
+            looks += [(colour, bold)] * len(letters)
+            if letters or code.startswith(("48;", "58;")):  # 48: a colour behind the letters, 58: the colour of a line under them
+                continue
+            if code.startswith("38;"):
+                colour = code[3:]
+                continue
+            for part in code.split(";"):
+                if part in ("", "0"):
+                    colour, bold = "", False
+                elif part == "1":
+                    bold = True
+                elif re.fullmatch("[39][0-79]", part):      # one of the terminal's own colours, or none
+                    colour = "" if part == "39" else part
+        found = set(looks[text.find(words):][:len(words)]) if words in text else set()
+        return found.pop() if len(found) == 1 else None
 
     def says_next(self, script):
         (self.home / "say").write_text(script + "\n")
@@ -206,9 +261,9 @@ def menus(folder):
         w.inner("set", "-p", "-t", pane, "@claude_state", "work")
         w.press("C-a", "v")
         record(w.sees("Type /diff in this Claude to see what it changed.") and not typed(pane), "while Claude works it types nothing either", (w.screen(), typed(pane)))
-        pane = w.tab("asleep", "--empty")
+        pane = w.tab("asleep", "--box")             # with the line of the real prompt's box under it. Ctrl+Z then writes its ^Z below that line, and the prompt itself stays empty
         w.inner("send-keys", "-t", pane, "C-z")
-        until(lambda: w.inner("display", "-p", "-t", pane, "#{pane_current_command}") == "sh")
+        until(lambda: w.inner("display", "-p", "-t", pane, "#{pane_current_command}") in ("sh", "bash"))       # a Mac's sh is said to show as bash, which could not be tried
         w.inner("send-keys", "-t", pane, "-l", "echo half-typed")
         w.press("C-a", "v")
         time.sleep(0.6)
@@ -250,14 +305,13 @@ def menus(folder):
         start = until(lambda: any(s["cwd"] == str(special) for s in w.log("starts.log")))
         record(start and not list(w.folder.glob("**/pwned")), "a Claude opens in a folder named like a tmux command, and nothing is run", (w.tabs()[-2:], w.log("starts.log")[-1]))
         w.press("C-a", "Space", "Up", "Enter")
-        record(w.sees("Keys and tips", "After Ctrl-a", "Inside a Claude", "With the mouse", "Shift+Tab", "Ctrl + Shift + click", "?  this page") and "browser" not in w.screen() and "sidebar" not in w.screen() and "bring back" not in w.screen(),
+        record(w.sees("Keys and tips", "After Ctrl-a", "Inside a Claude", "With the mouse", "Shift+Tab", LINK, "?  this page") and "browser" not in w.screen() and "sidebar" not in w.screen() and "bring back" not in w.screen(),
                "Keys and tips shows the keys worth knowing, with your own prefix, and only for what is installed", w.screen())
         w.press("q")
         record(until(lambda: "Inside a Claude" not in w.screen()), "and any key closes it", w.screen())
         w.press("C-a", "?")
         record(w.sees("Keys and tips (any key closes)", "Inside a Claude"), "prefix, then ? opens the same page, instead of tmux's list of every key", w.screen())
-        record("\x1b[1m\x1b[38;2;205;214;244m Keys and tips " in w.colours() and re.search(r"\x1b\[38;2;166;173;200m[^\x1b]*\(any key closes\)", w.colours()),
-               "its title is in the colour of the text, and bold; how to close it is in grey", repr(w.colours().split("Keys and tips")[0][-80:]))
+        same("its title is in the colour of the text, and bold; how to close it is in grey", (w.look("Keys and tips"), w.look("(any key closes)")), (("2;205;214;244", True), ("2;166;173;200", False)))
         w.press("q")
     finally:
         w.close()
@@ -302,7 +356,7 @@ def extras(folder):
     w = World(Path(folder, "low"), rows=20)
     try:
         w.press("C-a", "Space", "Up", "Enter")
-        record(w.sees("After Ctrl-a", "Inside a Claude", "With the mouse", "Ctrl + Shift + click"), "in a low window the keys page drops its empty lines and its frame, and still fits", w.screen())
+        record(w.sees("After Ctrl-a", "Inside a Claude", "With the mouse", LINK), "in a low window the keys page drops its empty lines and its frame, and still fits", w.screen())
     finally:
         w.close()
 
@@ -380,7 +434,7 @@ def up_next(folder):
 def sessions(folder):
     """A new session from the menu."""
     w = World(folder)
-    here = lambda: w.inner("display", "-p", "-c", w.client(), "#{session_name}|#{pane_current_path}")
+    here = lambda: w.inner("list-clients", "-F", "#{session_name}|#{pane_current_path}")       # what is on the screen; "display -c" can describe another session than that
     count = lambda: len((w.inner("list-sessions") or "").splitlines())
 
     def named(name):
@@ -427,10 +481,49 @@ def sessions(folder):
         named("v2.0: next")
         w.sees("New Claude in shop")
         w.press("q")
-        same("tmux writes a dot and a colon as _", here(), f"v2_0_ next|{w.shop}")
+        dotted = here()
+        record(dotted in (f"v2.0: next|{w.shop}", f"v2_0_ next|{w.shop}"), "a name can have a dot and a colon; tmux 3.4 writes them as _, tmux 3.8a keeps them", dotted)
         n = count()
+        w.inner("switch-client", "-c", w.client(), "-t", "=work:")
         named("v2.0: next")
-        record(w.sees("The session v2.0: next was already there.") and count() == n, "and such a name is found again", w.screen())
+        record(w.sees("The session v2.0: next was already there.") and here() == dotted and count() == n, "and such a name is found again", (here(), w.screen()))
+        named("a_b")
+        w.sees("New Claude in shop")
+        w.press("q")
+        named("a.b")
+        w.sees("New Claude in shop" if dotted.startswith("v2.0") else "The session a.b was already there.")
+        right = f"{'a.b' if dotted.startswith('v2.0') else 'a_b'}|{w.shop}"
+        same("where tmux keeps the dot, a.b is not taken for the session a_b", here(), right)
+        w.press("q")
+        w.inner("switch-client", "-c", w.client(), "-t", "=work:")
+        w.gone("was already there")
+        named("a.b")
+        record(w.sees("The session a.b was already there.") and here() == right, "and a.b leads to the same session when you ask for it again", (here(), w.screen()))
+        w.press("q")
+        w.inner("switch-client", "-c", w.client(), "-t", "=work:")
+        w.gone("was already there")
+        named("100%done")
+        w.sees("New Claude in shop")
+        w.press("q")
+        w.inner("switch-client", "-c", w.client(), "-t", "=work:")
+        named("100%done")
+        record(w.sees("The session 100%done was already there.") and here().startswith("100%done|"), "a % sign in a name is shown as it is, not as part of a date", (here(), w.screen()))
+        w.inner("switch-client", "-c", w.client(), "-t", "=work:")
+        w.gone("was already there")
+        w.inner("new-session", "-d", "-s", "c_d")
+        # A tmux in front of the real one that refuses to make a session, for a reason other than the name
+        (w.home / "bin/tmux").write_text(f'#!/bin/sh\ncase "$*" in *"new-session -d -P"*) echo "create window failed: fork failed" >&2; exit 1;; esac\nexec {TMUX} "$@"\n')
+        (w.home / "bin/tmux").chmod(0o755)
+        named("c.d")
+        record(w.sees("Could not make the session.") and here().startswith("work|"), "when tmux cannot make a session, it says so, and does not take you to one with a name like it", (here(), w.screen()))
+        w.gone("Could not make the session.")
+        # And one that makes the session, but whose answer is lost, as when tmux takes too long to give it
+        (w.home / "bin/tmux").write_text(f'#!/bin/sh\ncase "$*" in *"new-session -d -P"*) {TMUX} "$@" > /dev/null 2>&1; exit 1;; esac\nexec {TMUX} "$@"\n')
+        named("late")
+        record(w.sees("The session late was already there. You are in it now.") and here().startswith("late|"), "when the session was made but tmux's answer was lost, you are taken there all the same", (here(), w.screen()))
+        (w.home / "bin/tmux").unlink()
+        w.inner("switch-client", "-c", w.client(), "-t", "=work:")
+        w.gone("was already there")
         special = w.folder / "a #(touch pwned) folder;"
         special.mkdir()
         w.inner("new-window", "-n", "special", "-c", str(special).replace("#", "##")[:-1] + "\\;")
@@ -498,7 +591,7 @@ def questions(folder):
 def page(folder):
     """The keys page with everything on it, in a window as on a laptop and in a low one."""
     everything = ("After Ctrl-a", "Space  the menu", "in it, New session ... makes a new group of tabs", "u  go to who is up next", "?  this page", "Tabs, as in a browser", "Ctrl+Shift+T  new tab", "Ctrl+Tab  next tab",
-                  "Alt+1 to 9    tab by number", "Inside a Claude", "With the mouse", "Ctrl + Shift + click opens a link.")
+                  "Alt+1 to 9    tab by number", "Inside a Claude", "With the mouse", LINK + " opens a link.")
     for rows, framed in ((47, True), (30, False)):
         w = World(Path(folder, str(rows)), extras=True, rows=rows, cols=150, conf=BROWSER_KEYS)
         try:
@@ -567,8 +660,13 @@ def installer(folder):
 
 
 if __name__ == "__main__":
-    chosen = sys.argv[1:]
-    for test in (menus, extras, up_next, sessions, questions, page, narrow, installer):
+    groups, chosen = (menus, extras, up_next, sessions, questions, page, narrow, installer), sys.argv[1:]
+    names = [test.__name__ for test in groups]
+    unknown = [name for name in chosen if name not in names]
+    if unknown:                                     # a misspelled name would check nothing, and look as if all is well
+        print(f"There is no group called {', '.join(unknown)}. The groups are: {', '.join(names)}")
+        sys.exit(2)
+    for test in groups:
         if chosen and test.__name__ not in chosen:
             continue
         with tempfile.TemporaryDirectory(prefix="menu-", dir="/tmp") as folder:
