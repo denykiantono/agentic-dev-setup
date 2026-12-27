@@ -38,7 +38,7 @@ mkdir -p ~/.local/opt/xclip && dpkg -x xclip_*.deb ~/.local/opt/xclip
 ln -s ~/.local/opt/xclip/usr/bin/xclip ~/.local/bin/xclip
 ```
 
-The installer says when `xclip` is missing. Without it, drag the picture file into the window instead.
+The installer says when `xclip` is missing, except in a Wayland session or when it finds `xsel`. Without `xclip`, drag the picture file into the window instead.
 
 ## Why it is the way it is
 

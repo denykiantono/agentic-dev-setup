@@ -120,7 +120,7 @@ For other programs:
 - **The shortcut remembers who had a turn, not a place in the list:** opening a finished one changes its place.
 - **`u` and not `g`:** tmux 3.8 uses `g` itself.
 - **A notification file instead of another way to notify:** Ghostty sends the notification itself, so a click on it can bring you back to its window.
-- **Ghostty's own tabs and splits have no keys any more:** they open without the sidebar, and nothing in them survives closing the window.
+- **On Linux, Ghostty's own keys for a new tab and for a split are taken over or switched off:** such a tab or split would open without the sidebar, and nothing in it survives closing the window. On a Mac its Cmd keys for them are left as they are.
 - **No Alt and a number on a Mac:** on many keyboards there Option and a number type brackets and other signs.
 - **Only lines that changed are redrawn:** the bars move ten times a second, and that should cost next to nothing.
 - **The end of the screen is read after a permission request:** Claude sends no event when you approve something.
@@ -143,8 +143,8 @@ The checks simulate Claude and Ghostty, so also try both for real once: see step
 | Tested on | Result |
 | --- | --- |
 | Ubuntu 24.04, tmux 3.4, Python 3.12 | All checks pass |
-| The same with real Claude conversations | A real Claude showed the right status in the version before the tab-first cards |
+| The same with real Claude conversations | A real Claude showed the right status in the version before the tab-first cards. With them, a real Claude read as Working and "here" in a running sidebar while it worked in the tab in front; the other statuses were not checked again |
 | Ubuntu with the real Ghostty 1.4 | It accepts the settings file. **Not yet tried by hand:** the browser keys on a real keyboard, and a notification that reaches GNOME with the extra file |
 | Linux set up like a Mac, with tmux 3.8a and Python 3.9: `tests/mac-like.Dockerfile` | All checks passed before the tab-first cards and the browser keys; not run since |
-| A real Mac on GitHub: tmux 3.8, Apple's Python 3.9.6 | All checks passed on 19 Dec 2026, before "Your turn", the cards and the browser keys. They run again whenever a change is pushed: `.github/workflows/check.yml` |
+| A real Mac on GitHub: tmux 3.8, Apple's Python 3.9.6 | All checks passed on 19 Dec 2026, before "Your turn", the cards and the browser keys. The next run, on 23 Dec 2026, was stopped on the Mac at its limit of 15 minutes; why is not known yet. They run again when a change to the programs they check is pushed: `.github/workflows/check.yml` |
 | A Mac with the real Ghostty and Claude Code | **Not yet tried.** Check the automatic opening and the notifications by hand. |

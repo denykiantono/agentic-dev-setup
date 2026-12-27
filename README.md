@@ -1,6 +1,6 @@
 # agentic-dev-setup
 
-Improvements to how I work with AI coding agents in the terminal, kept in one place so I can set them up again on another computer. Works on Linux and macOS.
+Improvements to how I work with AI coding agents in the terminal, kept in one place so I can set them up again on another computer. Made for Linux and macOS, and tried mostly on Linux so far: most improvements say in their README what was tried where.
 
 ## Set up a new computer
 
@@ -17,15 +17,15 @@ Claude follows [CLAUDE.md](CLAUDE.md). To do it yourself:
 ./install uninstall    # take it out again
 ```
 
-The installer only adds its own lines to your settings files, and copies each file to `~/.local/share/agentic-dev-setup/backups` before changing it.
+The installer adds its own lines to your settings files, and copies each file to `~/.local/share/agentic-dev-setup/backups` before changing it. Where yours and ours set the same thing, ours normally wins while it is installed. `./install --dry-run` names most such clashes, but not all: your own colours and bar for tmux, for example, get no note. Uninstalling gives yours back (in tmux after you restart it), and the backups have what it cannot.
 
 ## A day with it
 
-1. Open Ghostty. The list of your Claudes is on the left and your tabs are as you left them. After a restart of the computer, each conversation comes back in its own tab.
-2. Press your tmux prefix and then Space. A short menu shows what you can do, and each line names the key that does it directly. It is the one key to remember; the prefix and ? show all keys on one page.
+1. Open Ghostty. The list of your Claudes is on the left and your tabs are as you left them. After a restart of the computer, each conversation comes back in its own tab. Tabs without a Claude come back only with tmux-resurrect and tmux-continuum, which [terminal-tools](improvements/terminal-tools/README.md) sets up.
+2. Press your tmux prefix and then Space. A short menu shows what you can do, and most lines name the key that does it directly. It is the one key to remember; the prefix and ? show the keys worth knowing on one page.
 3. Start a Claude from the menu. You choose how hard it thinks and you name its tab.
-4. Work on something else. Each Claude has a card in the list with its tab, its status and its last words: Needs you, Finished, Your turn, Working or Idle. In another app, a notification and GNOME's top bar tell you who needs you or finished.
-5. The prefix and u take you to who is up next. Alt and a number go to the tab with that number, and Ctrl+Shift+T opens a new tab.
+4. Work on something else. Each Claude that works or waits has a card in the list with its tab, its status and its last words: Needs you, Finished, Your turn or Working. An idle one is a single grey line. In another app, a notification and GNOME's top bar tell you who needs you or finished.
+5. The prefix and u take you to who is up next. Alt and a number go to the tab with that number (not on a Mac), and Ctrl+Shift+T opens a new tab.
 6. Close the window when you are done. Nothing stops: open Ghostty again and everything is as it was.
 
 ## What is in here
@@ -35,7 +35,7 @@ The installer only adds its own lines to your settings files, and copies each fi
 | [claude-sidebar](improvements/claude-sidebar/README.md) | Losing track of many Claude sessions: an always-visible list of what each one is doing, with notifications | 2026-12-19 | `./install` |
 | [claude-topbar](improvements/claude-topbar/README.md) | Not seeing your Claudes while you are in another app: a dancer for each one in GNOME's top bar, and a list to jump to them. Linux with GNOME only | 2026-12-23 | `./install` |
 | [claude-comeback](improvements/claude-comeback/README.md) | A restart ending every Claude: each conversation is resumed in its own tab when tmux starts again, and the sidebar shows the status it had | 2026-12-23 | `./install` |
-| [claude-menu](improvements/claude-menu/README.md) | Keys nobody remembers: one key opens a short menu of what you can do with your Claudes, and each line names the key that does it directly. A new Claude with the thinking level you choose, in a named tab | 2026-12-23 | `./install` |
+| [claude-menu](improvements/claude-menu/README.md) | Keys nobody remembers: one key opens a short menu of what you can do with your Claudes, and most lines name the key that does it directly. A new Claude with the thinking level you choose, in a named tab | 2026-12-23 | `./install` |
 | [terminal-fixes](improvements/terminal-fixes/README.md) | Small things that grate all day: Esc reaching Claude half a second late, new tabs opening in the home folder, conversations deleted after 30 days | 2026-12-23 | `./install` |
 | [look](improvements/look/README.md) | Parts that do not match and a status line that says little: one palette for Ghostty, tmux, the sidebar and Claude Code, a status line that says how full the context is and what is not committed yet, your usage limits once in the bar at the bottom, and own spinner words | 2026-12-22 | `./install` |
 | [brief](improvements/brief/README.md) | Vague requests: `/brief` asks what is missing and shows a short brief to approve before any work starts | 2026-12-22 | `./install` |

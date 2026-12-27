@@ -430,7 +430,7 @@ def edges(folder):
 
 
 def guards(folder):
-    """What a reviewer tried: names that tmux would run as commands, and tabs that are in use."""
+    """Names that tmux would run as commands, and tabs that are in use."""
     w = World(folder)
     w.start()
     odd = w.tab("odd", "#(touch pwned-tab)", "#(touch pwned-folder)")
@@ -463,7 +463,7 @@ def guards(folder):
 
 
 def places(folder):
-    """More of what a reviewer tried: who gets which tab, and whose events count."""
+    """Who gets which tab, and whose events count."""
     w = World(folder)
     w.start()
     b = w.tab("two", "api", "shop")

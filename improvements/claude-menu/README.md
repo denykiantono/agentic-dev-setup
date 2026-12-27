@@ -2,7 +2,7 @@
 
 **The problem:** the keys exist, but nothing shows them. tmux's own help lists 88 keys in tmux's words. Starting a Claude that thinks harder takes `/model` and then `/effort`, every time. `/diff` shows what a Claude changed, and is easy to forget.
 
-**What it does:** one key opens a short menu of what you can do with your Claudes. Every line names the key that does the same directly, so the menu teaches the keys while you use it.
+**What it does:** one key opens a short menu of what you can do with your Claudes. Most lines name the key that does the same directly, so the menu teaches the keys while you use it.
 
 ## What you see
 
@@ -82,7 +82,7 @@ It takes about a minute and touches nothing of yours: temporary home folders, tw
 | Tested on | Result |
 | --- | --- |
 | Ubuntu 24.04, tmux 3.4, the checks above | 101 pass |
-| From the key to the menu on the screen, with six tabs with a stand-in Claude | About 90 thousandths of a second; 75 before the first line named who is next |
+| From the key to the menu on the screen, with six tabs with a stand-in Claude | About 90 thousandths of a second |
 | `/diff` typed into a real Claude Code 2.1.357 | Opens the list of changed files; tried by hand |
 | Grey suggestion text of a real Claude Code told apart from your own words | Not yet tried |
 | macOS | Not yet tried |

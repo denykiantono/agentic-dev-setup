@@ -9,7 +9,7 @@
   claude-menu tabs-menu CLIENT PANE  tabs and splits, in plain words
   claude-menu keys CLIENT            the keys worth knowing (prefix, then ?)
 
-Every line of the menu names the key that does the same directly after your prefix,
+Most lines of the menu name the key that does the same directly after your prefix,
 so the menu teaches the keys while you use it. The choices for a new Claude are in
 ~/.config/claude-menu/levels once you change them from the menu.
 """
