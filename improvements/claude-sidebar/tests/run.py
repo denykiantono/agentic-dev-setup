@@ -1997,8 +1997,8 @@ def limit_(w):
     w.same("five minutes after the end they hear that it needs you, also without a list that looks", watched()["one"], ("needs", "usage limit: it did not go on by itself"))
 
     # with a list, which reads what Claude shows
-    told = w.home / "announced.txt"
-    screen(two, "Some answer", "", "> ", f"  Continuing automatically at {clock(5400)}", "  esc to cancel")
+    told, shown = w.home / "announced.txt", time.time()         # the time on the screen is counted from now, to the minute: however long the
+    screen(two, "Some answer", "", "> ", f"  Continuing automatically at {clock(5400)}", "  esc to cancel")       # checks below take, they compare with this
     screen(one, "Some answer", "", "> ", f"  Continuing automatically at {clock(-302)}")
     screen(three, "Some answer", "", "> ", "  ? for shortcuts")
     screen(four, "Some answer", "", "> ", "  esc to interrupt")
@@ -2007,13 +2007,13 @@ def limit_(w):
         fire("UserPromptSubmit", pane, prompt="Go")
         fail(f"You've hit your session limit · resets {clock(7200)}", pane)
     known = w.facts()
-    w.same("a wait that Claude shows is Paused, until the time that stands there", (known["two"]["status"], known["two"]["waits"], abs(known["two"]["until"] - time.time() - 5400) <= 61), ("paused", True, True))
+    w.same("a wait that Claude shows is Paused, until the time that stands there", (known["two"]["status"], known["two"]["waits"], abs(known["two"]["until"] - shown - 5400) <= 61), ("paused", True, True))
     w.same("one that shows that it is busy is Working", known["four"]["status"], "work")
     w.same("one that still shows a time that is over needs you", known["one"]["status"], "needs")
     put("since", hour_ago, two)
     put("until", str(int(time.time()) - 302), two)
     known = w.facts()["two"]
-    w.same("one that shows a later time than its error did still waits, for as long as it shows", (known["status"], known["state"], known["why"], known["since"], abs(known["until"] - time.time() - 5400) <= 61),
+    w.same("one that shows a later time than its error did still waits, for as long as it shows", (known["status"], known["state"], known["why"], known["since"], abs(known["until"] - shown - 5400) <= 61),
            ("paused", "work", "usage limit", int(hour_ago), True))
     w.open("alpha", CLAUDE_SIDEBAR_NOTIFY=str(told))
     w.type("\x1b[O")
@@ -2021,7 +2021,7 @@ def limit_(w):
     w.check("on screen a wait still reads Working", lambda: w.word("3 two") == "Working")
     w.check("a wait that Claude does not show needs you, because it will not go on by itself",
             lambda: options("state", "why", "paused", pane=three) == ("needs", "usage limit: it will not go on by itself", ""), 15)
-    w.check("the time that Claude shows is kept, so that other programs do not call you either", lambda: abs(int(options("until", pane=two)[0]) - time.time() - 5400) <= 65 and watched()["two"] == ("work", ""))
+    w.check("the time that Claude shows is kept, so that other programs do not call you either", lambda: abs(int(options("until", pane=two)[0]) - shown - 5400) <= 61 and watched()["two"] == ("work", ""))
     w.check("and you are told", lambda: re.search("^Needs you: .*\tusage limit: it will not go on by itself$", told.read_text(), re.M))
     w.check("the one whose limit ended long ago is stored as well", lambda: options("state", "why", "paused") == ("needs", "usage limit: it did not go on by itself", ""))
     time.sleep(1.5)
