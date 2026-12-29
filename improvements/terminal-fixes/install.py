@@ -25,7 +25,7 @@ KEEP = "cleanupPeriodDays"
 DAYS = 365                  # Claude Code deletes conversations after 30 days unless told otherwise
 OWN = ((r"\s*set(-option)?\s.*\bescape-time\b", "the delay after Esc"), (r"\s*set(-option)?\s.*\bfocus-events\b", "telling programs when you look away"),
        (r"""\s*bind(-key)?\s+(-N\s+("[^"]*"|\S+)\s+)?(c|%|'"'|\\")\s""", "the key for a new tab or a split"),
-       (r"""\s*bind(-key)?\s+(-N\s+("[^"]*"|\S+)\s+)?["'\\]?[x&,]["']?\s""", "the key that closes a split, closes a tab or names one"))
+       (r"""\s*bind(-key)?\s+(-N\s+("[^"]*"|\S+)\s+)?["'\\]?[x&,$]["']?\s""", "the key that closes a split, closes a tab, or names a tab or a session"))
 
 
 def needs():

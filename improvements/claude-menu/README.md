@@ -46,7 +46,7 @@ As Claude is set now        (0)
 Change these choices
 ```
 
-### The box for a name
+### The boxes that ask you something
 
 ```
 ┌─ Name this tab ──────────────────────────────┐
@@ -58,7 +58,28 @@ Change these choices
 └──────────────────────────────────────────────┘
 ```
 
-A new Claude, a new session and "Name this tab" ask for a name in this box, in the middle of the window. So does the key for naming a tab, `Ctrl-a` then `,`, when terminal-fixes is installed too. In a window with fewer than 48 columns or 8 lines, the question is at the bottom instead.
+```
+┌─ Close this tab? ────────────────────────────┐
+│                                              │
+│  login                                       │
+│  A Claude in it is still busy                │
+│                                              │
+│   y  close it    n  keep it                  │
+│                                              │
+└──────────────────────────────────────────────┘
+```
+
+Naming and closing ask in a box like these, in the middle of the window:
+
+| You want to | From the menu | With a key |
+| --- | --- | --- |
+| Name a tab | Tabs and splits, Name this tab | `Ctrl-a` then `,` (terminal-fixes), or `r` in the sidebar |
+| Name a session | | `Ctrl-a` then `$` (terminal-fixes), or `r` in the sidebar |
+| Start a Claude, make a session | New Claude, New session | `Ctrl-a` then `N` for a Claude, `n` in the sidebar for a session |
+| Close a split or a tab | Tabs and splits | `Ctrl-a` then `x` or `&` (terminal-fixes) |
+| Bring back conversations | | `Ctrl-a` then `b` |
+
+Only a clear `y` closes something; any other key keeps it. With tmux's mouse setting on, a click on an answer works too. In a window with fewer than 48 columns or 9 lines, the question is at the bottom instead. Closing from the sidebar asks in the sidebar itself, with the same answers, so that you can close several in a row.
 
 ### Changing the choices
 
@@ -81,8 +102,8 @@ tmux source-file ~/.tmux.conf
 - **`/diff` is typed, not rebuilt:** Claude Code's own view already shows what changed, also for files that its helpers wrote. It only lists files inside Git projects.
 - **Your draft is safe:** grey text at the prompt is Claude's own suggestion; anything else counts as yours, and then nothing is typed.
 - **The name you give goes to the tab and to the conversation,** so the sidebar, the tab bar and Claude's list of old conversations all say the same. Quotes and the signs `` \ # ; $ ` `` are left out of it, because tmux or a shell could take them for a command.
-- **Names are asked in a box, not at the bottom:** tmux's own question stands on the last line of the window. Where the terminal carries the colours of that line on to the edge of the window, as the Ghostty settings of look do, the line and its cursor look almost twice as high.
-- **tmux opens the box, and only then starts the program in it:** so a letter typed right after the key goes into the box, not to Claude.
+- **Questions are asked in a box, not at the bottom:** tmux's own question stands on the last line of the window. Where the terminal carries the colours of that line on to the edge of the window, as the Ghostty settings of look do, the line and its cursor look almost twice as high.
+- **tmux opens the box, and only then starts the program in it:** so a letter typed right after the key goes into the box, not to Claude. That is why the keys of terminal-fixes and the sidebar open the box themselves, with the same size and title, and run `claude-menu name-box` or `close-box` in it. Change those three together; the checks compare them.
 - **Claude is typed into a new tab, not started as the tab:** when Claude ends, the tab stays, and Claude comeback can use it after a restart.
 
 ## Requirements
@@ -99,8 +120,8 @@ It takes about a minute and a half and touches nothing of yours: temporary home 
 
 | Tested on | Result |
 | --- | --- |
-| Ubuntu 24.04, tmux 3.4, the checks above | 126 pass |
-| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `../claude-sidebar/tests/mac-like.Dockerfile` | 126 pass. tmux 3.8a keeps a dot and a colon in the name of a session, where 3.4 writes them as _; a name is found again either way |
+| Ubuntu 24.04, tmux 3.4, the checks above | 144 pass |
+| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `../claude-sidebar/tests/mac-like.Dockerfile` | 144 pass. tmux 3.8a keeps a dot and a colon in the name of a session, where 3.4 writes them as _; a name is found again either way |
 | From the key to the menu on the screen, with six tabs with a stand-in Claude | About 90 thousandths of a second |
 | `/diff` typed into a real Claude Code 2.1.357 | Opens the list of changed files; tried by hand |
 | Grey suggestion text of a real Claude Code told apart from your own words | Not yet tried |

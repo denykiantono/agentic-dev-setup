@@ -12,8 +12,9 @@
 | A new tab or split starts in your home folder. | It starts in the folder you are in. The keys are the same: `Ctrl-a` then `c`, `%` or `"`. |
 | Claude Code shows "tmux focus-events off" and cannot tell whether you are looking. | It is told when you switch tabs or leave the window. Its one-line recap after a break depends on this. |
 | Selecting text with the mouse copies it without a sign. | The same, and the bar at the bottom says "Copied" for a moment. |
-| Closing a split or a tab asks "kill-pane 1? (y/n)", also when a Claude in it is in the middle of something. | It asks "Close this split? (y/n)", and warns first when the Claude in it is still busy. The keys are the same: `Ctrl-a` then `x` for a split, `&` for a tab. |
-| Naming a tab asks "(rename-window)". | It asks "Name for this tab:", or in a box in the middle of the window when Claude menu is installed. The key is the same: `Ctrl-a` then `,`. |
+| Closing a split or a tab asks "kill-pane 1? (y/n)", also when a Claude in it is in the middle of something. | It asks "Close this split?", says what is in it, and warns when the Claude in it is still busy. The keys are the same: `Ctrl-a` then `x` for a split, `&` for a tab. |
+| Naming a tab asks "(rename-window)", naming a session "(rename-session)". | It asks in plain words. The keys are the same: `Ctrl-a` then `,` for a tab, `$` for a session. |
+| These questions are on the last line of the window. | With Claude menu installed they are in a box in the middle of the window. Without it, or in a very small window, they stay on the last line. |
 | tmux's own list of keys names these in tmux's words. | They are listed in plain words. |
 | Conversations older than 30 days are deleted. | They are kept for 365 days. A longer time of your own stays as it is. |
 
@@ -47,7 +48,7 @@ The installer says when `xclip` is missing, except in a Wayland session or when 
 - **`allow-passthrough` stays off:** many guides switch it on so that Claude's own alerts reach the terminal. Through the sidebar's frame they do not arrive anyway, and the sidebar already tells you who needs you.
 - **`set-clipboard` stays as it is:** Claude Code copies without it, and switching it on would let any text printed in a tab change your clipboard.
 - **365 days:** A year is enough to find an old conversation again without filling the disk.
-- **The keys are tmux's own:** nothing new to learn. Only what they do and what they ask is corrected. Claude menu asks the same questions in the same words.
+- **The keys are tmux's own:** nothing new to learn. Only what they do and what they ask is corrected. Claude menu asks the same questions, in the same boxes.
 - **Busy means Working or Needs you.** The sidebar notes that for each Claude; without the sidebar you get the question without the warning. After a Claude was killed from outside, the note can still be there and the warning comes once too often.
 
 ## Requirements
@@ -64,7 +65,7 @@ It takes about ten seconds and touches nothing of yours: tmux servers of its own
 
 | Tested on | Result |
 | --- | --- |
-| Ubuntu 24.04, tmux 3.4, the checks above | 48 pass |
-| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `../claude-sidebar/tests/mac-like.Dockerfile` | 48 pass |
+| Ubuntu 24.04, tmux 3.4, the checks above | 50 pass |
+| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `../claude-sidebar/tests/mac-like.Dockerfile` | 50 pass |
 | macOS | GitHub runs these checks on a Mac as a trial (a step added on 27 Dec 2026): a failure there does not turn the run red; it shows as a warning on the run's page under Actions. By hand, nobody had tried them on a Mac when this was written. |
 | In a real Ghostty window: Esc feels instant, the recap after a break | Not yet tried |

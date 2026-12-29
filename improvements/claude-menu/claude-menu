@@ -30,22 +30,27 @@ Normal: Opus, high = --model opus --effort high
 Quick: Sonnet, high = --model sonnet --effort high
 """
 MAC = sys.platform == "darwin"
-TEXT, SOFT, FAINT, FIELD, DARK = "#cdd6f4", "#a6adc8", "#9399b2", "#313244", "#1e1e2e"
+TEXT, SOFT, FAINT, FIELD, DARK, RED = "#cdd6f4", "#a6adc8", "#9399b2", "#313244", "#1e1e2e", "#f38ba8"
 # A Claude that waits for you: its status as the sidebar calls it, and that status' colour. No colour here ever means anything else.
 WAITS = {"needs": ("Needs you", "#fab387"), "done": ("Finished", "#a6e3a1"), "turn": ("Your turn", "#94e2d5")}
 PATIENCE = 0.3              # how long the menu waits for the sidebar to say who is up next
 SAYS_NOTHING = re.compile(r"-?(claude|main|zsh|bash|fish|sh|dash|ksh|node|python[\d.]*|\d+\.\d+\.\d+)?", re.I)       # as the name of a tab
-# The questions that the keys x, & and , ask as well: the same words are in terminal-fixes/tmux.conf
+# The questions at the bottom of a window that is too small for a box. The keys x, & and , ask them as well: the same words are in terminal-fixes/tmux.conf
 CLOSE_SPLIT = "#{?#{||:#{==:#{@claude_state},work},#{==:#{@claude_state},needs}},The Claude in it is still busy. ,}Close this split? (y/n)"
 CLOSE_TAB = "#{?#{m/r:(work|needs),#{P:#{@claude_state} }},A Claude in it is still busy. ,}Close this tab? (y/n)"
 NAME_TAB = "Name for this tab:"
-# The box that asks for a name: its title, what the empty field says, and what Enter does. Then the question at the bottom of
-# the window, for a window that is too small for the box.
-NAMES = {"tab": ("Name this tab", "leave empty to keep the old name", "save", NAME_TAB),
-         "new": ("Name the new tab", "optional", "start Claude", "Name for the tab (Enter for none):"),
-         "session": ("Name the new session", "a group of tabs", "create", "Name for the session (a group of tabs):")}
+# The boxes that ask for a name: the title, what the empty field says, what Enter does, and the question for a window that is too small.
+KEEP = "leave empty to keep the old name"
+NAMES = {"tab": ("Name this tab", KEEP, "save", NAME_TAB),
+         "session": ("Name this session", KEEP, "save", "Name for this session:"),
+         "new-tab": ("Name the new tab", "optional", "start Claude", "Name for the tab (Enter for none):"),
+         "new-session": ("Name the new session", "a group of tabs", "create", "Name for the session (a group of tabs):")}
+# The boxes that ask before closing: the title, the question for a small window, and what closes it
+CLOSES = {"split": ("Close this split?", CLOSE_SPLIT, "kill-pane"), "tab": ("Close this tab?", CLOSE_TAB, "kill-window")}
 TYPED = "@claude_menu_name"         # the tmux option in which a typed name travels, so no shell ever reads it
-BOX = (48, 7)                       # columns and lines, with the frame
+# Columns and lines of a box, with its frame, and the smallest window for one. terminal-fixes/tmux.conf and the sidebar open the same boxes.
+WIDE, NAME_HIGH, ASK_HIGH = 48, 7, 8
+FITS = "#{&&:#{e|>=:#{client_width},%d},#{e|>=:#{client_height},%d}}" % (WIDE, ASK_HIGH + 1)
 
 
 def prefix():
@@ -167,7 +172,11 @@ def menu(client, pane, title, items):
 
 
 def has_claude(pane):
-    command, pid = get(pane, "#{pane_current_command}"), get(pane, "#{@claude_pid}")
+    return is_claude(get(pane, "#{pane_current_command}"), get(pane, "#{@claude_pid}"))
+
+
+def is_claude(command, pid):
+    """From what a split runs, or from the process that the sidebar noted for it."""
     if command == "claude" or re.fullmatch(r"\d+\.\d+\.\d+", command):
         return True
     try:
@@ -262,7 +271,7 @@ def show(client, pane):
     items = [up_next(asked, client, pane)] if os.path.exists(os.path.join(BIN, "claude-sidebar")) else []
     n = waiting(counted) if counted else 0
     items += [("New Claude ...", "N", call("new-menu", client, pane)),
-              ("New session ...", "", ask_name("session", pane, "new-session", client, pane)),
+              ("New session ...", "", ask_name("new-session", pane, "new-session", client, pane)),
               ("See what this Claude changed", "v", call("changes", pane)),
               ("Continue an old conversation", "h", call("old", pane))]
     if n:
@@ -274,24 +283,37 @@ def show(client, pane):
 def new_menu(client, pane, here=False):
     """here: Claude starts in this tab itself, which is new and empty, instead of in a tab next to it."""
     folder, more = os.path.basename(get(pane, "#{pane_current_path}").rstrip("/")) or "/", ["here"] if here else []
-    items = [(words, str(i + 1), ask_name("new", pane, "new", str(i), pane, *more)) for i, (words, _) in enumerate(levels())]
-    items += [("As Claude is set now", "0", ask_name("new", pane, "new", "-", pane, *more)), None, ("Change these choices", "", call("edit", client))]
+    items = [(words, str(i + 1), ask_name("new-tab", pane, "new", str(i), pane, *more)) for i, (words, _) in enumerate(levels())]
+    items += [("As Claude is set now", "0", ask_name("new-tab", pane, "new", "-", pane, *more)), None, ("Change these choices", "", call("edit", client))]
     menu(client, pane, f"New Claude in {folder}", items)
 
 
-def ask_name(kind, pane, *then):
-    """The tmux command for a menu line that asks for a name, and then runs this program with the words in `then`, which reads the name from TYPED.
-    tmux opens the box itself, and first of all: so it catches what you type from the start, also while the program in it is still starting."""
-    title, _, _, question = NAMES[kind]
-    box = f'display-popup -w {BOX[0]} -h {BOX[1]} -T "#[fg={TEXT},bold] {title} " -E {shlex.quote(shlex.join([ME, "name-box", kind, pane.lstrip("%")]))}'
-    if kind == "tab":                       # the box names the tab by itself. The question is the one of the key: see terminal-fixes/tmux.conf
-        asks = f'command-prompt -I "#W" -p "{question}" "set -g @tab_name \\"%%%\\" ; rename-window -- \\"#{{@tab_name}}\\" ; set -gu @tab_name"'
-    else:
-        box += " ; " + call(*then)
-        asks = f'command-prompt -p "{question}" {{ set -g {TYPED} "%%" ; {call(*then)} }}'
-    fits = "#{&&:#{e|>=:#{client_width},%d},#{e|>=:#{client_height},%d}}" % (BOX[0], BOX[1] + 1)
-    return late(f'if-shell -F "{fits}" {{ {box} }} {{ {asks} }}')
+def box(title, high, *words, client=None):
+    """The tmux command that opens a box in the middle of the window and runs this program in it. tmux opens it itself, and first of all:
+    so it catches what you type from the start, also while the program in it is still starting."""
+    return ["display-popup", *(["-c", client] if client else []), "-w", str(WIDE), "-h", str(high), "-T", f"#[fg={TEXT},bold] {title} ", "-E", shlex.join([ME, *words])]
 
+
+def ask_name(kind, target, *then):
+    """The command for a menu line that asks for a name. For a new tab or session it then runs this program with the words in `then`,
+    which reads the name from TYPED. The name of what is there already is changed by the box itself."""
+    title, _, _, question = NAMES[kind]
+    asks = shlex.join(box(title, NAME_HIGH, "name-box", kind, target))
+    if kind == "tab":                       # the same question as the key, see terminal-fixes/tmux.conf
+        small = f'command-prompt -I "#W" -p "{question}" "set -g @tab_name \\"%%%\\" ; rename-window -- \\"#{{@tab_name}}\\" ; set -gu @tab_name"'
+    else:
+        asks += " ; " + call(*then)
+        small = f'command-prompt -p "{question}" {{ set -g {TYPED} "%%" ; {call(*then)} }}'
+    return late(f'if-shell -F "{FITS}" {{ {asks} }} {{ {small} }}')
+
+
+def ask_close(kind, target):
+    """The command for a menu line that closes something: it asks first."""
+    title, question, does = CLOSES[kind]
+    return late(f'if-shell -F "{FITS}" {{ {shlex.join(box(title, ASK_HIGH, "close-box", kind, target))} }} {{ confirm-before -p "{question}" {does} }}')
+
+
+# ------------------------------------------------------------ what runs in a box
 
 def cells(text):
     """How many columns the text takes on the screen."""
@@ -340,59 +362,126 @@ def edit_line(text, at, key):
     return (before + key + after, at + 1) if len(key) == 1 and key.isprintable() else (text, at)
 
 
-def draw_box(kind, text, at):
-    paint = lambda colour, layer=38: "\x1b[%d;2;%d;%d;%dm" % (layer, *bytes.fromhex(colour[1:]))
-    _, hint, enter, _ = NAMES[kind]
-    cols = os.get_terminal_size(0).columns
-    room = cols - 6                                             # two columns beside the field, and one in it, on both sides
-    first = 0
-    while cells(text[first:at]) > room - 1:                     # a long name moves along, so that the cursor stays in the field
-        first += 1
-    end = len(text)
-    while cells(text[first:end]) > room:
-        end -= 1
-    inside = text[first:end] if text else hint[:room]
-    field = paint(FIELD, 48) + paint(TEXT if text else FAINT) + " " + inside + " " * (room - cells(inside) + 1) + "\x1b[0m"
-    keys, used = "", 2
-    for name, does in (("Enter", enter), ("Esc", "cancel"), *([("Ctrl+U", "clear")] if kind == "tab" else [])):
-        used += len(name) + len(does) + 4
-        if used <= cols + 3:
-            keys += f"{paint(TEXT)}\x1b[1m{name}\x1b[22m {paint(SOFT)}{does}   "
-    # The cursor is hidden while drawing. Its shape stays yours: tmux could not give that back, it always ends with a block that does not blink
-    sys.stdout.write(f"\x1b[?25l\x1b[2;3H{field}\x1b[4;3H{keys.rstrip()}\x1b[0m\x1b[2;{4 + cells(text[first:at])}H\x1b[?25h")
-    sys.stdout.flush()
+def paint(colour, behind=""):
+    code = lambda layer, c: "\x1b[%d;2;%d;%d;%dm" % (layer, *bytes.fromhex(c[1:]))
+    return code(38, colour) + (code(48, behind) if behind else "")
 
 
-def name_box(kind, pane):
-    """What runs in the box: a field to type in. Enter puts the name into TYPED, or names the tab; Esc leaves everything as it was."""
+def answers(line, *choices):
+    """The line with the keys. choices: (key as shown, what it does, what that key sends, its colour, the colour of a label behind it).
+    Gives the text for the screen, and where each choice stands, so that a click on it does the same."""
+    text, spots, at, cols = f"\x1b[{line};3H", [], 3, os.get_terminal_size(0).columns
+    for name, does, sends, colour, label in choices:
+        shown_key = f"{paint(DARK, label)}\x1b[1m {name} \x1b[0m" if label else f"{paint(TEXT)}\x1b[1m{name}\x1b[0m"
+        wide = len(name) + len(does) + (3 if label else 1)
+        if at + wide <= cols + 1:
+            text += f"{shown_key} {paint(colour)}{does}\x1b[0m   "
+            spots.append((line, at, at + wide, sends))
+        at += wide + 3
+    return text.rstrip(), spots
+
+
+def listen(draw):
+    """Draw, and give every key you press, until whoever reads this has had enough. draw() gives the places that can be clicked."""
     import termios, tty
-    text = old_name = get(pane, "#{window_name}") if kind == "tab" else ""
-    at, decoder, old = len(text), codecs.getincrementaldecoder("utf-8")("ignore"), termios.tcgetattr(0)
-    signal.signal(signal.SIGWINCH, lambda *_: draw_box(kind, text, at))
+    decoder, old = codecs.getincrementaldecoder("utf-8")("ignore"), termios.tcgetattr(0)
+    signal.signal(signal.SIGWINCH, lambda *_: draw())
     tty.setraw(0, termios.TCSANOW)      # without TCSANOW, what you typed until here would be thrown away
-    sys.stdout.write("\x1b[2J")         # the terminal has shown it already, in the wrong place
+    sys.stdout.write("\x1b[2J\x1b[?1000h\x1b[?1006h")         # the terminal has shown it already, in the wrong place. And: tell about clicks
     try:
         while True:
-            draw_box(kind, text, at)
+            spots = draw()
             data = os.read(0, 4096)
-            while re.search(rb"\x1b(\[[\d;]*|O)?$", data) and select.select([0], [], [], 0.03)[0]:      # Esc itself, or the start of an arrow key?
+            while re.search(rb"\x1b(\[[<\d;]*|O)?$", data) and select.select([0], [], [], 0.03)[0]:      # Esc itself, or the start of an arrow key?
                 data += os.read(0, 4096)
             if not data:
                 return
             for key in map(plain_key, re.findall(r"\x1b\[[\d;:<=>?]*[@-~]|\x1bO.|\x1b[^\x1b]|.", decoder.decode(data), re.S)):
-                if key in ("\x1b", "\x03"):
-                    return
-                if key in ("\r", "\n"):
-                    text = text.strip()
-                    if kind != "tab":
-                        tmux("set", "-g", TYPED, text[:-1] + "\\;" if text.endswith(";") else text)       # tmux would split at a last semicolon
-                    elif text not in ("", old_name):        # the same name again would get a second backslash from tmux 3.4 where it has one
-                        tmux("rename-window", "-t", pane, "--", literal(text))
-                    return
-                text, at = edit_line(text, at, key)
+                if key.startswith("\x1b[<"):            # the mouse
+                    click = re.fullmatch(r"\x1b\[<0;(\d+);(\d+)M", key)
+                    key = next((sends for line, start, end, sends in spots if start <= int(click[1]) < end and line == int(click[2])), "") if click else ""
+                if key:
+                    yield key
     finally:
         termios.tcsetattr(0, termios.TCSADRAIN, old)
 
+
+def name_box(kind, target):
+    """A field to type a name in. Enter gives the tab or session that name, or puts it into TYPED for a new one; Esc leaves everything as it was."""
+    _, hint, enter, _ = NAMES[kind]
+    there = {"tab": "#{window_name}", "session": "#{session_name}"}.get(kind)          # only what is there already has a name
+    text = old = get(target, there) if there else ""
+    at, note = len(text), ""
+
+    def draw():
+        room = os.get_terminal_size(0).columns - 6                  # two columns beside the field, and one in it, on both sides
+        first, end = 0, len(text)
+        while cells(text[first:at]) > room - 1:                     # a long name moves along, so that the cursor stays in the field
+            first += 1
+        while cells(text[first:end]) > room:
+            end -= 1
+        inside = text[first:end] if text else hint[:room]
+        field = paint(TEXT if text else FAINT, FIELD) + " " + inside + " " * (room - cells(inside) + 1) + "\x1b[0m"
+        keys, spots = answers(4, ("Enter", enter, "\r", SOFT, ""), ("Esc", "cancel", "\x1b", SOFT, ""), *([("Ctrl+U", "clear", "\x15", SOFT, "")] if there else []))
+        # The cursor is hidden while drawing. Its shape stays yours: tmux could not give that back, it always ends with a block that does not blink
+        sys.stdout.write(f"\x1b[?25l\x1b[2;3H{field}{keys}\x1b[5;3H{paint(TEXT)}{note[:room]}\x1b[0m\x1b[K\x1b[2;{4 + cells(text[first:at])}H\x1b[?25h")
+        sys.stdout.flush()
+        return spots
+
+    for key in listen(draw):
+        if key in ("\x1b", "\x03"):
+            return
+        if key not in ("\r", "\n"):
+            text, at = edit_line(text, at, key)
+            note = ""
+            continue
+        name = text.strip()
+        if not there:
+            tmux("set", "-g", TYPED, name[:-1] + "\\;" if name.endswith(";") else name)       # tmux would split at a last semicolon
+        elif name not in ("", old):         # the same name again would get a second backslash from tmux 3.4 where it has one
+            done, reason = ask_tmux("rename-window" if kind == "tab" else "rename-session", "-t", target, "--", literal(name))
+            if done is None and "duplicate" in reason:
+                note = "Another session has that name."
+                continue
+        return
+
+
+def yes_or_no(text, detail, colour, label, yes, no):
+    """A question that only a clear y says yes to, as in the sidebar. Any other key means no."""
+    def draw():
+        room = os.get_terminal_size(0).columns - 4
+        keys, spots = answers(5, ("y", yes, "y", label, label), ("n", no, "n", TEXT, SOFT))
+        sys.stdout.write(f"\x1b[?25l\x1b[2;3H{paint(TEXT)}\x1b[1m{shown(text, room)}\x1b[0m\x1b[3;3H{paint(colour)}{shown(detail, room)}\x1b[0m{keys}")
+        sys.stdout.flush()
+        return spots
+    return next(listen(draw), "") in ("y", "Y")
+
+
+def close_box(kind, target):
+    """Ask before closing a split or a tab. It says what is in it, and warns when a Claude there is busy."""
+    lines = (tmux("list-panes", "-t", target, "-F", "#{pane_id}\t#{pane_current_command}\t#{@claude_pid}\t#{@claude_state}\t#{window_name}") or "").splitlines()
+    panes = [line.split("\t", 4) for line in lines if kind == "tab" or line.startswith(target + "\t")]
+    if not panes:
+        return
+    claudes = [is_claude(command, pid) for _, command, pid, _, _ in panes].count(True)
+    busy = [state in ("work", "needs") for _, _, _, state, _ in panes].count(True)
+    text = tab = panes[0][4]
+    if kind == "split":
+        text = f"{'Claude' if claudes else panes[0][1]}, in the tab {tab}"
+    if busy:
+        detail = f"{'The' if kind == 'split' else 'A'} Claude in it is still busy" if busy == 1 else f"{busy} Claudes in it are still busy"
+    else:
+        detail = "No Claude in it" if not claudes else "Its conversation stays saved" if claudes == 1 else f"Its {claudes} conversations stay saved"
+    if yes_or_no(text, detail, WAITS["needs"][1] if busy else SOFT, RED, "close it", "keep it") and tmux(CLOSES[kind][2], "-t", target) is None:
+        say("Could not close it.")
+
+
+def back_box(client):
+    if yes_or_no("From before the restart", "Each one opens in its own tab again", SOFT, WAITS["done"][1], "bring back", "not now"):
+        tmux("run-shell", "-b", shlex.join([ME, "back-now", client]))
+
+
+# ------------------------------------------------------------ more menus
 
 def tabs_menu(client, pane):
     here = f'-c "{late("#{pane_current_path}")}"'
@@ -403,8 +492,8 @@ def tabs_menu(client, pane):
         ("Make this split full size, or back", "z", "resize-pane -Z"),
         ("Name this tab", ",", ask_name("tab", pane)),
         None,
-        ("Close this split", "x", f'confirm-before -p "{late(CLOSE_SPLIT)}" kill-pane'),
-        ("Close this tab", "&", f'confirm-before -p "{late(CLOSE_TAB)}" kill-window'),
+        ("Close this split", "x", ask_close("split", pane)),
+        ("Close this tab", "&", ask_close("tab", get(pane, "#{window_id}"))),
         ("Leave tmux, everything keeps running", "d", "detach-client")])
 
 
@@ -532,7 +621,10 @@ def back(client, sure=False):
     if not n:
         return say("Nothing to bring back.", client)
     if not sure:
-        words = [*(["-t", client] if client else []), "-p", f"Bring back {n} conversation{'' if n == 1 else 's'} from before the restart? (y/n)",
+        what = f"Bring back {n} conversation{'' if n == 1 else 's'}"
+        if (tmux("display", "-p", *(["-c", client] if client else []), FITS) or "").strip() == "1":
+            return tmux(*box(what + "?", ASK_HIGH, "back-box", client or "", client=client))
+        words = [*(["-t", client] if client else []), "-p", f"{what} from before the restart? (y/n)",
                  call("back-now", client or "", wait=False)]
         if tmux("confirm-before", "-b", *words) is None:
             tmux("confirm-before", *words)
@@ -564,7 +656,11 @@ def main(args):
         elif command == "new-session" and len(rest) == 2:
             new_session(rest[0], pane_of(rest[1]))
         elif command == "name-box" and len(rest) == 2:
-            name_box(rest[0], pane_of(rest[1]))
+            name_box(*rest)
+        elif command == "close-box" and len(rest) == 2:
+            close_box(*rest)
+        elif command == "back-box" and rest:
+            back_box(rest[0])
         elif command == "changes" and rest:
             changes(pane_of(rest[0]))
         elif command == "old" and rest:

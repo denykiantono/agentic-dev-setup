@@ -63,8 +63,8 @@ def tmux_lines(folder):
         record(again.returncode == 0 and not again.stderr.strip(), "loading the lines a second time is fine", again.stderr)
         help_text = tmux("list-keys", "-N", "-T", "prefix").stdout
         record(all(words in help_text for words in ("New tab, in this folder", "Split left and right, in this folder", "Split top and bottom, in this folder",
-                                                    "Close this split (it asks first)", "Close this tab (it asks first)", "Name this tab")),
-               "tmux's own help lists the six keys in plain words", help_text)
+                                                    "Close this split (it asks first)", "Close this tab (it asks first)", "Name this tab", "Name this session")),
+               "tmux's own help lists the seven keys in plain words", help_text)
 
         first = tmux("display", "-p", "-t", "main:", "#{pane_id}").stdout.strip()
         tmux("send-keys", "-t", first, "cd src", "Enter")
@@ -161,6 +161,13 @@ def questions(folder):
         until(lambda: tabs() != ["first", "it's \"mine\"; now"])
         time.sleep(0.5)
         record(tabs() == ["first", odd] and not Path(folder, "pwned").exists(), "a name with # is kept as typed: nothing is filled in, and nothing is run", tabs())
+        press("C-b", "$")
+        record(sees("Name for this session: main"), "naming a session asks in plain words too", screen())
+        press("C-u")
+        terminal("send-keys", "-l", "it's #S")
+        press("Enter")
+        record(until(lambda: tmux("list-sessions", "-F", "#{session_name}") == "it's #S"), "and keeps what you type", tmux("list-sessions"))
+        tmux("rename-session", "main")
         asks("&", "Close this tab? (y/n)", "(closing the tab)")
         press("y")
         record(until(lambda: tabs() == ["first"]), "y closes the tab", tabs())
@@ -235,10 +242,11 @@ def installer(folder):
     run("terminal-fixes", "uninstall")
     same("a time you chose after installing stays when you uninstall", days(place), 100)
 
-    place, run = home("own-lines", dict(mine, **{".tmux.conf": "set -s escape-time 0\nbind c new-window\nbind-key & kill-window\nbind x kill-pane\n" + mine[".tmux.conf"]}))
+    place, run = home("own-lines", dict(mine, **{".tmux.conf": "set -s escape-time 0\nbind c new-window\nbind-key & kill-window\nbind x kill-pane\nbind '$' choose-tree\n" + mine[".tmux.conf"]}))
     said = run("terminal-fixes", "--dry-run").stdout
     record("already has 'set -s escape-time 0'" in said and "already has 'bind c new-window'" in said
-           and "already has 'bind-key & kill-window' for the key that closes" in said and "already has 'bind x kill-pane'" in said, "your own lines for the same things are pointed out", said)
+           and "already has 'bind-key & kill-window' for the key that closes" in said and "already has 'bind x kill-pane'" in said
+           and "already has 'bind '$' choose-tree'" in said, "your own lines for the same things are pointed out", said)
 
     place, run = home("empty", {})
     run("terminal-fixes")

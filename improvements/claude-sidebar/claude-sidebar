@@ -1286,8 +1286,33 @@ class Sidebar:
             tmux("command-prompt", "-b", "-t", self.data["client"], *args, server=SERVER)
         self.due = 0
 
+    def box(self, title, kind, target=None):
+        """Let Claude menu ask in its box in the middle of your window, as its own keys do. False when it is not there, is older than
+        the box, or the window is too small. tmux opens the box itself, so it catches what you type next."""
+        menu, client = os.path.expanduser("~/.local/bin/claude-menu"), self.data["client"]
+        try:
+            with open(menu, encoding="utf-8", errors="replace") as f:
+                if "close-box" not in f.read():
+                    return False
+        except OSError:
+            return False
+        known = (line.split(SEP) for line in (tmux("list-clients", "-F", SEP.join(("#{client_name}", "#{client_width}", "#{client_height}", "#{pane_id}")), server=SERVER) or "").splitlines())
+        cols, rows, pane = next(((int(c[1]), int(c[2]), c[3]) for c in known if c[0] == client), (0, 0, ""))
+        if cols < 48 or rows < 9:
+            return False
+        then = [";", "run-shell", shlex.join([menu, "new-session", client, pane])] if kind == "new-session" else []
+        self.leave()            # the keyboard has to be there before the box is
+        # Not waited for: this command ends when the box is closed
+        subprocess.Popen([TMUX, "-u", *SERVER, "display-popup", "-c", client, "-w", "48", "-h", "7", "-T", f"#[fg=#cdd6f4,bold] {title} ",
+                          "-E", shlex.join([menu, "name-box", kind, target or pane]), *then],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.due = 0
+        return True
+
     def rename(self, target):
         session, window, _ = self.find(target)
+        if session and self.box(*(("Name this tab", "tab", window["target"]) if window else ("Name this session", "session", session["target"]))):
+            return
         if session:             # through an option, because -I itself ends at a comma and reads # and % as signs of its own
             tmux("set", "-g", "@claude_rename", (window or session)["name"], server=SERVER)
         if window:
@@ -1383,7 +1408,7 @@ class Sidebar:
             self.ask(self.cursor)
         elif key == "r":
             self.rename(self.cursor)
-        elif key == "n":
+        elif key == "n" and not self.box("Name the new session", "new-session"):        # as "New session" in the menu, which then offers a Claude for its first tab
             self.prompt("-p", "New session name:", "new-session -c \"#{pane_current_path}\" -s \"%%%\"")     # in the folder of the tab you are in
         return False
 

@@ -66,8 +66,8 @@ With the keyboard in the sidebar:
 | `u` | Up next, the same as the shortcut |
 | `d` | Dismiss a Claude you are done with: it becomes Idle. `d` again brings it back. In Urgent the next one is selected, so you can clear several in a row. |
 | `c` | New Claude in a new tab, in the folder of that session |
-| `n` | New session, in the folder you are in |
-| `r` `x` | Rename, close. Closing always asks first. |
+| `n` | New session, in the folder you are in. With Claude menu installed you then choose a Claude for its first tab, as from the menu. |
+| `r` `x` | Rename, close. Closing always asks first. With Claude menu installed, a name is asked in a box in the middle of the window. |
 | `v` | Switch between Map and Urgent |
 
 With the mouse: click opens, right-click closes.
@@ -107,6 +107,7 @@ For other programs:
 ## Why it is the way it is
 
 - **A fixed sidebar, not a popup:** a popup is easily forgotten.
+- **Closing asks in the sidebar, not in the box of Claude menu:** the question stays next to the list, and the keyboard too, so you can close several in a row.
 - **Words plus colour, never icons alone:** icons were not clear enough.
 - **The tab comes first on a card:** it is the name you chose and the one tmux's bar shows. It used to stand small at the bottom, cut to a few letters.
 - **Blue only means "you are here":** it used to mean Working and the selected view as well, which hid the current tab.
@@ -142,9 +143,9 @@ The checks simulate Claude and Ghostty, so also try both for real once: see step
 
 | Tested on | Result |
 | --- | --- |
-| Ubuntu 24.04, tmux 3.4, Python 3.12 | 361 checks pass (27 Dec 2026) |
+| Ubuntu 24.04, tmux 3.4, Python 3.12 | 367 checks pass (29 Dec 2026) |
 | The same with real Claude conversations | A real Claude showed the right status in the version before the tab-first cards. With them, a real Claude read as Working and "here" in a running sidebar while it worked in the tab in front; the other statuses were not checked again |
 | Ubuntu with the real Ghostty 1.4 | It accepts the settings file. **Not yet tried by hand:** the browser keys on a real keyboard, and a notification that reaches GNOME with the extra file |
-| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `tests/mac-like.Dockerfile` | 360 checks pass (27 Dec 2026). The one that is left out needs a program that is not in it. The same number passes with `-e SETUP_SYSTEM=Darwin` after `docker run`, which makes the installer set things up as on a Mac. Run it after a change to the keys, because tmux 3.8a treats two of them differently from 3.4: it calls Ctrl+Shift+Tab by another name, and it needs `extended-keys` for that key and for Ctrl+Shift+T (see "The browser keys" above). Until both were corrected on 27 Dec 2026, Ctrl+Shift+Tab did not go back there, and Ctrl+Shift+T opened no tab where your tmux settings said nothing about `extended-keys` |
+| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `tests/mac-like.Dockerfile` | 366 checks pass (29 Dec 2026). The one that is left out needs a program that is not in it. The same number passes with `-e SETUP_SYSTEM=Darwin` after `docker run`, which makes the installer set things up as on a Mac. Run it after a change to the keys, because tmux 3.8a treats two of them differently from 3.4: it calls Ctrl+Shift+Tab by another name, and it needs `extended-keys` for that key and for Ctrl+Shift+T (see "The browser keys" above). Until both were corrected on 27 Dec 2026, Ctrl+Shift+Tab did not go back there, and Ctrl+Shift+T opened no tab where your tmux settings said nothing about `extended-keys` |
 | A real Mac on GitHub: the tmux that `brew install tmux` gives, Apple's Python 3.9.6 | The checks run there when a change to the programs they check is pushed (`.github/workflows/check.yml`); the last result is under Actions on GitHub. All passed on 19 Dec 2026, before "Your turn", the cards and the browser keys. On 27 Dec 2026, with tmux 3.8a, 335 passed and 5 failed, and most checks of the browser keys did not run, because their group stopped early. One failure was a real fault: Ctrl+Shift+Tab did not go back. The other four were put down to the checks. One of them, a right-click that asked nothing, could not be looked into on a Mac. On a slowed Linux the same failure came from a click made while the list was being drawn again; such a click can still hit the row next to the one that was meant. What failed was corrected the same day and tried on Linux with tmux 3.8a. No Mac had run the corrections when this was written: only a later run there can say whether they hold. When GitHub has no Mac free, that part is cancelled without having run |
 | A Mac with the real Ghostty and Claude Code | **Not yet tried.** Check the automatic opening and the notifications by hand. |

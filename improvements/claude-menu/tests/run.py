@@ -179,6 +179,13 @@ class World:
         self.outer("send-keys", "-l", text)
         time.sleep(0.15)
 
+    def click(self, words):
+        """A click on these words, as a terminal reports it."""
+        line, text = next(((i, text) for i, text in enumerate(self.screen().splitlines(), 1) if words in text), (0, words))
+        for end in "Mm":
+            self.outer("send-keys", "-H", *(f"{byte:02x}" for byte in f"\x1b[<0;{text.index(words) + 2};{line}{end}".encode()))
+        time.sleep(0.15)
+
     def sees(self, *words, wait=8):
         return until(lambda: all(word in self.screen() for word in words), wait)
 
@@ -335,7 +342,11 @@ def extras(folder):
         same("u goes to who is up next, through the sidebar", until(lambda: (w.home / "sidebar.log").exists() and (w.home / "sidebar.log").read_text().strip()), f"next {client}")
         until(lambda: "Welcome back" not in w.screen(), 6)
         w.press("C-a", "b")
-        record(w.sees("Bring back 3 conversations from before the restart? (y/n)"), "the b key asks first", w.screen())
+        record(w.sees("Bring back 3 conversations?", "From before the restart", " y  bring back", " n  not now"), "the b key asks first, in a box", w.screen())
+        w.press("n")
+        record(w.gone("From before the restart") and not w.sees("Welcome back", wait=0.7), "n brings nothing back", w.screen())
+        w.press("C-a", "b")
+        w.sees("From before the restart")
         w.press("y")
         record(w.sees("Welcome back. 3 conversations are open again."), "and brings them back when you say y", w.screen())
         until(lambda: "Welcome back" not in w.screen(), 6)
@@ -538,19 +549,22 @@ def sessions(folder):
 
 
 def questions(folder):
-    """Closing and naming from the menu ask what the keys themselves ask."""
+    """Closing and naming from the menu ask in a box, the same as the keys themselves and the sidebar."""
     w = World(folder)
     direct = (MENU.parent / "terminal-fixes/tmux.conf").read_text()
     program = (MENU / "claude-menu").read_text()
     texts = [re.search(rf'^{name} = "(.*)"$', program, re.M).group(1) for name in ("CLOSE_SPLIT", "CLOSE_TAB", "NAME_TAB")]
-    record(all(f'-p "{text}"' in direct for text in texts), "the menu and the keys of terminal-fixes use the same three questions", texts)
+    record(all(f'-p "{text}"' in direct for text in texts), "in a small window, the menu and the keys of terminal-fixes use the same three questions", texts)
     sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_loader("menu", importlib.machinery.SourceFileLoader("menu", str(MENU / "claude-menu")))
     menu = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(menu)
-    cols, rows = menu.BOX
-    record(f"-w {cols} -h {rows} -T '#[fg={menu.TEXT},bold] {menu.NAMES['tab'][0]} '" in direct and f"#{{client_width}} -ge {cols} ]" in direct and f"#{{client_height}} -ge {rows + 1} ]" in direct,
-           "and the same box for a name", menu.BOX)
+    boxes = [(menu.NAMES[kind][0], menu.NAME_HIGH, f"name-box {kind}") for kind in ("tab", "session")] + [(menu.CLOSES[kind][0], menu.ASK_HIGH, f"close-box {kind}") for kind in ("split", "tab")]
+    missing = [title for title, high, words in boxes if not re.search(re.escape(f"-w {menu.WIDE} -h {high} -T '#[fg={menu.TEXT},bold] {title} ' -E ") + ".*" + re.escape(f"claude-menu' {words} "), direct)]
+    record(not missing and f"#{{client_width}} -ge {menu.WIDE} ]" in direct and f"#{{client_height}} -ge {menu.ASK_HIGH + 1} ]" in direct, "and otherwise the same boxes", missing)
+    side = (ALL / "claude-sidebar/claude-sidebar").read_text()
+    record(all(f'"{menu.NAMES[kind][0]}", "{kind}"' in side for kind in ("tab", "session", "new-session")) and f'"-w", "{menu.WIDE}", "-h", "{menu.NAME_HIGH}"' in side
+           and f"cols < {menu.WIDE} or rows < {menu.ASK_HIGH + 1}" in side and f"#[fg={menu.TEXT},bold]" in side, "and so does the sidebar for a name")
 
     def choose(key, pane=None):
         w.press("C-a", "Space", "Up", "Up", "Enter")
@@ -561,18 +575,22 @@ def questions(folder):
         pane = w.tab("busy")
         pane_left = w.inner("split-window", "-P", "-F", "#{pane_id}", "-t", pane, "-c", str(w.shop))     # a split without a Claude, which you are in
         choose("x")
-        record(w.sees("Close this split? (y/n)") and "busy." not in w.screen(), "closing a split asks first", w.screen())
+        record(w.sees("Close this split?", "in the tab busy", "No Claude in it", " y  close it", " n  keep it") and "(y/n)" not in w.screen(), "closing a split asks first, in a box that says what is in it", w.screen())
         w.press("n")
+        w.gone("keep it")
         w.inner("set", "-p", "-t", pane, "@claude_state", "work")
         choose("x")
-        record(w.sees("Close this split? (y/n)") and "still busy" not in w.screen(), "a busy Claude in the other split is not the one you close", w.screen())
-        w.press("n")
+        record(w.sees("Close this split?", "keep it") and "still busy" not in w.screen(), "a busy Claude in the other split is not the one you close", w.screen())
+        w.press("Enter")
+        record(w.gone("keep it") and pane_left in w.inner("list-panes", "-a", "-F", "#{pane_id}"), "Enter closes nothing: only a clear y does", w.screen())
         choose("&")
-        record(w.sees("A Claude in it is still busy. Close this tab? (y/n)"), "but closing the tab warns about it", w.screen())
+        record(w.sees("Close this tab?", "A Claude in it is still busy", "keep it"), "but closing the tab warns about it", w.screen())
+        same("in the colour that Needs you has", w.look("A Claude in it is still busy"), ("2;250;179;135", False))
         w.press("n")
+        w.gone("keep it")
         w.inner("select-pane", "-t", pane)
         choose("x")
-        record(w.sees("The Claude in it is still busy. Close this split? (y/n)"), "and so does closing its own split", w.screen())
+        record(w.sees("Close this split?", "The Claude in it is still busy", "keep it"), "and so does closing its own split", w.screen())
         w.press("y")
         record(until(lambda: pane not in (w.inner("list-panes", "-a", "-F", "#{pane_id}") or "")) and "busy" in "".join(w.tabs()), "y closes the split, and only that", w.tabs())
         choose(",")
@@ -590,7 +608,7 @@ def questions(folder):
         record(any(line.startswith(odd + "|") for line in w.tabs()) and not (w.folder / "pwned").exists(), "a name with # typed there is kept as typed, and nothing is run", w.tabs())
         w.inner("rename-window", "-t", pane_left, "busy")
         choose("&")
-        record(w.sees("Close this tab? (y/n)") and "still busy" not in w.screen(), "without a busy Claude it only asks", w.screen())
+        record(w.sees("Close this tab?", "keep it") and "still busy" not in w.screen(), "without a busy Claude it only asks", w.screen())
         w.press("y")
         record(until(lambda: "busy" not in "".join(w.tabs())), "and y closes the tab", w.tabs())
     finally:
@@ -598,9 +616,9 @@ def questions(folder):
 
 
 def box(folder):
-    """The box for a name, opened with the key of terminal-fixes: typing in it, and what it does with a name."""
+    """The boxes, opened with the keys of terminal-fixes: typing a name, clicking, and what they do."""
     keys = (ALL / "terminal-fixes/tmux.conf").read_text()
-    w = World(folder, conf="set -s extended-keys always\n" + keys)            # as terminal-tools sets it: programs then get Shift+Space and the like in a long form
+    w = World(folder, conf="set -g mouse on\nset -s extended-keys always\n" + keys)            # as terminal-tools sets it: programs then get Shift+Space and the like in a long form
     name = lambda: w.inner("display", "-p", "-t", "work:", "#{window_name}")
     field = lambda: next((" ".join(after.replace("\u2502", " ").split()) for line, after in zip(w.screen().splitlines(), w.screen().splitlines()[2:]) if "Name this tab" in line), None)
 
@@ -670,6 +688,41 @@ def box(folder):
         closed()
         time.sleep(0.5)
         record(not w.log("starts.log") and len(w.tabs()) == 1, "Esc at the name of a new Claude starts none", (w.log("starts.log"), w.tabs()))
+        w.inner("new-session", "-d", "-s", "blog")
+        w.press("C-a", "$")
+        record(w.sees("Name this session", " work ", "Enter save"), "the key that names a session opens the same box", w.screen())
+        w.press("C-u")
+        w.type("blog")
+        w.press("Enter")
+        record(w.sees("Another session has that name.") and "Name this session" in w.screen() and w.inner("has-session", "-t", "=work") is not None, "with a name that is taken it says so, and stays open", w.screen())
+        w.type(" #S")
+        record(w.gone("Another session has that name."), "until you type on", w.screen())
+        w.click("Enter save")
+        record(closed() and until(lambda: "blog #S" in w.inner("list-sessions", "-F", "#{session_name}").splitlines()), "a click on Enter does what Enter does, and # is kept as typed", w.inner("list-sessions"))
+        w.inner("rename-session", "-t", "=blog #S", "work")
+        w.press("C-a", ",")
+        w.sees("Esc cancel")
+        w.click("Name this tab")
+        record("Esc cancel" in w.screen(), "a click beside the answers does nothing", w.screen())
+        w.click("Esc cancel")
+        record(closed(), "a click on Esc closes it", w.screen())
+        w.tab("cart", "--empty")
+        w.press("C-a", "&")
+        record(w.sees("Close this tab?", " cart ", "Its conversation stays saved"), "the key that closes a tab says that Claude's conversation stays", w.screen())
+        w.click("keep it")
+        record(w.gone("keep it") and len(w.tabs()) == 2, "a click on keep it keeps it", w.tabs())
+        w.press("C-a", "x")
+        record(w.sees("Close this split?", "Claude, in the tab cart"), "the key that closes a split names what is in it", w.screen())
+        w.click("close it")
+        record(w.gone("keep it") and until(lambda: len(w.tabs()) == 1), "and a click on close it closes it", w.tabs())
+        w.press("C-a", "&")
+        w.sees("keep it")
+        w.press("y")
+        record(until(lambda: w.inner("has-session", "-t", "=work") is None) and w.inner("has-session", "-t", "=blog") is not None, "closing the last tab of a session closes that session and no other", w.inner("list-sessions"))
+        w.close()
+        shutil.rmtree(w.home)
+        w = World(folder, conf=keys)
+        before = name()
         opened()
         w.inner("detach-client", "-t", w.client())
         record(until(lambda: not re.search(re.escape(str(w.home)) + ".*name-box", subprocess.run(["ps", "-Ao", "args"], capture_output=True, text=True).stdout)) and name() == before,
@@ -681,6 +734,24 @@ def box(folder):
     try:
         w.press("C-a", ",")
         record(w.sees("Name for this tab: first"), "in a window too small for the box, the key asks at the bottom", w.screen())
+        w.press("Escape")
+        w.gone("Name for this tab")             # tmux 3.8a gives the question a key that comes 0.15 seconds after Esc
+        w.press("C-a", "&")
+        record(w.sees("Close this tab? (y/n)"), "and so does the key that closes a tab", w.screen())
+        w.press("n")
+        w.gone("(y/n)")
+        w.press("C-a", "$")
+        record(w.sees("Name for this session: work"), "and the one that names a session", w.screen())
+        w.press("Escape")
+        w.gone("Name for this session")
+        w.press("C-a", "Space", "Up", "Up", "Enter")
+        w.sees("Close this split")
+        w.press("x")
+        record(w.sees("Close this split? (y/n)"), "and the menu's own line", w.screen())
+        w.press("n")
+        w.gone("(y/n)")
+        w.press("C-a", ",")
+        w.sees("Name for this tab")
         w.press("C-u")
         w.type("cart")
         w.press("Enter")
