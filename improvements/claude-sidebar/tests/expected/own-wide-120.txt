@@ -15,13 +15,13 @@
   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │        English
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │        signup-form
                         webshop-api                            docs-site    │
-    ▐█▜█▜ ━━█  Working                   ▐█▜█▜ ▄▄▄  Working                 │  note  Try the new retry settings on  1h
-    ▜████▀━━━  1 checkout-  here 9m      ▜████▀███  2 changelog-     31m    │        staging
-    ▜▀▀▀▀▀▀▀▛    tests                   ▜▀▀▀▀▀▀▀▛    script                │        retry-settings
-    2 of 5 done                          4 of 6 done                        │        conversation ended, kept here
-    reading the test files               running tests                      │
-    “add tests for refunds and           “try the script on the last        │  Your notes ────────────────────────── 2
-    partial captures”                    three releases”                    │  Ask Sam about the staging         today
+    ▐█▜█▜ ━━█  Working      here 9m      ▐█▜█▜ ▄▄▄  Working          31m    │  note  Try the new retry settings on  1h
+    ▜████▀━━━  1 checkout-tests          ▜████▀███  2 changelog-script      │        staging
+    ▜▀▀▀▀▀▀▀▛  2 of 5 done               ▜▀▀▀▀▀▀▀▛  4 of 6 done             │        retry-settings
+    reading the test files               running tests                      │        conversation ended, kept here
+    “add tests for refunds and           “try the script on the last        │
+    partial captures”                    three releases”                    │  Your notes ────────────────────────── 2
+                                                                            │  Ask Sam about the staging         today
                                                                             │  database
                                                                             │  Read the pull request on caching
                                                                             │

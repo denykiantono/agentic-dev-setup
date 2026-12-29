@@ -2,13 +2,13 @@
 
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
      █             webshop-api        customer-portal-frontend                     webshop-api
-     █▐▛███▜▌ Needs you           ▗▀▀▀▀▀▖    Finished             ▐█▜█▜ ━━█  Working
-     ▀▜█████▛  2 retry-     2m      ▟▙███▟▙██  2 signup-    4m      ▜████▀━━━  1 check here 9m
-       ▌▌ ▐▐     webhooks           ▝▛▛▀▜▜▘▀▀    form               ▜▀▀▀▀▀▀▀▛    out-tests
-    Allow the edit to               not checked                     2 of 5 done
-    config/retry.yml?               4 files  +120 −31               reading the test files
-    “retry failed webhooks          “check the email before         “add tests for refunds and
-    three times, then give up”      the form is sent”               partial captures”
+     █▐▛███▜▌ Needs you           ▗▀▀▀▀▀▖    Finished     4m      ▐█▜█▜ ━━█  Working here 9m
+     ▀▜█████▛  2 retry-     2m      ▟▙███▟▙██  2 signup-form        ▜████▀━━━  1 checkout-
+       ▌▌ ▐▐     webhooks           ▝▛▛▀▜▜▘▀▀  not checked          ▜▀▀▀▀▀▀▀▛    tests
+    Allow the edit to               4 files  +120 −31               2 of 5 done
+    config/retry.yml?               “check the email before         reading the test files
+    “retry failed webhooks          the form is sent”               “add tests for refunds and
+    three times, then give up”                                      partial captures”
 
 
 
@@ -18,9 +18,9 @@
   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
                      docs-site         docs-site · branch main
-    ▐█▜█▜ ▄▄▄  Working                   z z   Idle
-    ▜████▀███  2 changelog 31m       ▗▀▀▀▀▀▖   1 architectu 3d
-    ▜▀▀▀▀▀▀▀▛    -script            ▝▜▆███▆▛▘    re-overview-…
+    ▐█▜█▜ ▄▄▄  Working     31m           z z   Idle         3d
+    ▜████▀███  2 changelog-          ▗▀▀▀▀▀▖   1 architecture-
+    ▜▀▀▀▀▀▀▀▛    script             ▝▜▆███▆▛▘    overview-page
     4 of 6 done                     “one page that explains
     running tests                   the services”
     “try the script on the

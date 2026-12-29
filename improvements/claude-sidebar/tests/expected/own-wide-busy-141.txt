@@ -18,11 +18,11 @@
   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │   note  Two charts keep their light    9m
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │         colours
              docs-site · branch overview-page                       customer-portal-frontend    │         dark-mode
-    ▗▀▀▀▀▀▖    Finished · not checked              ▐█▜█▜ ███  Working · 5 of 7 done             │
-    ▟▙███▟▙██  1 architecture-overview-    6m      ▜████▀███  3 password-reset           41m    │   Your notes ────────────────────────── 2
-    ▝▛▛▀▜▜▘▀▀    page                              ▜▀▀▀▀▀▀▀▛  writing tests                     │   Ask Sam about the staging         today
-    2 files  +96 −0                                quiet for 12m                                │   database
-    “one page that explains the services”          “add the reset link and its tests”           │   Read the pull request on caching
+    ▗▀▀▀▀▀▖    Finished · not checked      6m      ▐█▜█▜ ███  Working · 5 of 7 done             │
+    ▟▙███▟▙██  1 architecture-overview-page        ▜████▀███  3 password-reset           41m    │   Your notes ────────────────────────── 2
+    ▝▛▛▀▜▜▘▀▀  2 files  +96 −0                     ▜▀▀▀▀▀▀▀▛  writing tests                     │   Ask Sam about the staging         today
+    “one page that explains the services”          quiet for 12m                                │   database
+                                                   “add the reset link and its tests”           │   Read the pull request on caching
   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │   3 done today
                     webshop-api · branch main                      webshop-api · branch main    │

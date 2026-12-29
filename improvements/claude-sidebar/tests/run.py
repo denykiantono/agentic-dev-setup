@@ -3756,6 +3756,77 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
                              ("a desk that writes into the gap beside it", rules(beside, c=wide_, cols=163), ["spill"])):
         w.same(f"the rules notice a spoiled picture: {label}", got, want)
 
+    # a name that is longer than its row
+    marks, rng, wrong = "-_./", random.Random(11), []
+    place = lambda text, at: text[at - 1] in marks and text[at] not in marks          # a name may be broken here: after such a sign
+    for n in range(3000):
+        name = "".join(rng.choice("abcdefgh検é") * rng.randint(1, 12) + rng.choice(marks) for _ in range(rng.randint(1, 6)))[:-1]
+        first, later = rng.randint(2, 30), rng.randint(2, 30)
+        lines, rest = v.split_name(name, first, later), name
+        if "".join(lines).rstrip("…") != name[:len("".join(lines).rstrip("…"))] or (len(lines) < 5 and "".join(lines) != name) or any(v.width(line) > (later if i else first) for i, line in enumerate(lines)):
+            wrong.append(("not whole, or too wide", name, first, later, lines))
+        for i, line in enumerate(lines[:-1]):
+            reach = len(rest) if len(line) >= len(rest) else max(v.fitting(rest, later if i else first), 1)
+            if line[-1] not in marks and any(place(rest, at) for at in range(2, min(reach, len(rest) - 1) + 1)):
+                wrong.append(("broken in a word", name, first, later, lines))
+            rest = rest[len(line):]
+            wrong += [("a line starts with the sign", name, first, later, lines)] * (rest[:1] in tuple(marks) and len(line) > 1)      # one sign cannot be broken a sign earlier
+    w.same("a name is broken only after a hyphen, underscore, dot or slash, at the edge only where none is in reach, and no line starts with such a sign: 3000 made-up names", wrong[:3], [])
+
+    def names_drawn(data, cols, rows):
+        """Per Claude in view: what is known of it, the lines of its name (the bold signs of its rows), and the row above the first with that row."""
+        c = v.picture(data, cols, rows, "overview", "dark", "still", 0)
+        grid, found = grid_of(c.lines()), []
+        for a in v.Facts(data).all:
+            span = next(((y0, y1) for y0, y1, what in c.spans if what == a["id"]), None)
+            x0, x1, desk = next(((x0, x1, True) for _, x0, x1, what in c.spots if what == "desk-" + a["id"]), (0, cols, False))
+            bold = [(y, "".join(sign for sign, _, _, on in grid[y][x0:x1] if "b" in on).strip()) for y in range(*span)] if span else []
+            bold = [(y, text) for y, text in bold if text]
+            if bold:
+                y, text = bold[0][0], lambda y: "".join(cell[0] for cell in grid[y][x0:x1 - (2 if desk else 1)])
+                found.append((a, [line for _, line in bold], text(y - 1) if y > span[0] else "", text(y)))
+        return found
+    wrong, seen = [], 0
+    for which in ("ordinary", "busy"):
+        for cols in range(20, 200):
+            for a, lines, above, beside in names_drawn(kept(which), cols, 200 if cols < 90 else 90):
+                name, rest, word, tail = a["name"], a["name"], v.WORDS[a["state"]], (("here " if a["here"] else "") + a["for"]).strip()
+                seen += 1
+                if "".join(lines) != name and not (lines[-1].endswith("…") and name.startswith("".join(lines)[:-1])):
+                    wrong.append((which, cols, "not the name", lines))
+                for line in lines[:-1]:
+                    if line[-1] not in marks and any(place(rest, at) for at in range(2, len(line) + 1)):
+                        wrong.append((which, cols, "broken in a word", lines))
+                    rest = rest[len(line):]
+                    wrong += [(which, cols, "a line starts with the sign", lines)] * (rest[:1] in tuple(marks))
+                free = len(above) - above.index(word) - len(word) - (a["state"] == "needs") if word in above else 0       # beside the status word, on the row above
+                if lines[0][-1] not in marks and "".join(lines) != lines[0] != name and tail and beside.rstrip().endswith(tail) and v.tail_of(a) <= free:
+                    wrong.append((which, cols, "broken in a word although here and the time fit beside the status word", lines, above, beside))
+    w.record(not wrong and seen > 1000, f"{seen} names on desks and in columns of every width are whole or broken after such a sign, and none is broken in a word while here and the time could stand beside the status word",
+             "\n      ".join(map(str, wrong[:8])))
+    row_of = lambda text, word: next((i for i, line in enumerate(text) if word in line), -9)
+    for cols, top, name_rows in ((100, "Working here 9m", ["1 checkout-", "  tests"]), (101, "Working  here 9m", ["1 checkout-tests"])):
+        text = here(kept("ordinary"), "--view", "wide", "--size", f"{cols}x40", "--text")
+        at, x = row_of(text, top), 2 * ((cols - 8) // 3 + 2) + 15          # the third desk, and where its text starts beside the figure
+        w.same(f"on a desk with {(cols - 8) // 3 - 15} columns for text, here and the time stand beside the status word and the name under it, with its short fact a row lower: {cols} columns",
+               ([line[x:].rstrip() for line in text[at:at + 1 + len(name_rows)]], "2 of 5 done" in text[at + 1 + len(name_rows)][x - 11:]), ([top] + name_rows, True))
+    text = here(kept("ordinary"), "--view", "wide", "--size", "100x40", "--text")
+    w.same("a long name there breaks after its hyphens, and the time stands beside the status word",
+           [line[47:64].rstrip() for line in text[row_of(text, "Idle"):row_of(text, "Idle") + 3]], ["Idle         3d", "1 architecture-", "  overview-page"])
+    text = here(with_("ordinary", "%1", name="checkout-tests-again"), "--size", "34x47", "--text")
+    at = row_of(text, "checkout-tests-again")
+    w.same("in the sidebar too: a name that does not fit beside here and the time stands whole under them, and the short fact gives way to the row below",
+           [line[11:].split() for line in text[at - 1:at + 2]], [["Working", "here", "9m"], ["checkout-tests-again"], ["2", "of", "5", "done"]])
+    text = here(kept("ordinary"), "--size", "34x47", "--text")
+    w.same("a name that is whole on two lines broken after a hyphen keeps the time beside it, as the design draws it",
+           [line[11:].split() for line in text[row_of(text, "architecture-") - 1:row_of(text, "architecture-") + 2]], [["Idle"], ["architecture-", "3d"], ["overview-page"]])
+    text = here(kept("ordinary"), "--size", "24x47", "--text")
+    w.same("where here and the time do not fit beside the status word they keep a row of their own, and the name breaks after its hyphen under it",
+           [line[11:].split() for line in text[row_of(text, "here 9m") - 1:row_of(text, "here 9m") + 3]], [["Working"], ["here", "9m"], ["checkout-"], ["tests"]])
+    text = here(kept("ordinary"), "--size", "22x60", "--text")
+    w.same("and so does the time alone, where the name would be broken in a word beside it and not without it",
+           [line[11:].split() for line in text[row_of(text, "changelog-") - 2:row_of(text, "changelog-") + 2]], [["Working"], ["31m"], ["changelog-"], ["script"]])
+
 
 def pictures(w):
     """The new look. The installed program draws made-up moments once, without tmux; the pictures are compared with the stored ones, which

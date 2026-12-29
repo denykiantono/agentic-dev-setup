@@ -189,12 +189,30 @@ def wrapped(text, room, most, whole, first):
     return tuple(cut(one, room if at else first) for at, one in enumerate(lines))
 
 
+BREAKS = "-_./"              # a name may be broken after one of these signs
+
+
+def name_break(name, room):
+    """Where a name that is wider than this room is broken: (after how many signs, whether that is after a hyphen, underscore, dot or
+    slash). Only where no such sign is in reach is it broken at the edge, and then a sign earlier where the next line would start
+    with one of them. One pass over what fits."""
+    edge = max(fitting(name, room), 1)
+    if edge >= len(name):
+        return edge, False
+    for at in range(edge, 1, -1):
+        if name[at - 1] in BREAKS and name[at] not in BREAKS:
+            return at, True
+    for at in range(edge, 0, -1):
+        if name[at] not in BREAKS and wide(name[at]):
+            return at, False
+    return edge, False
+
+
 def split_name(name, first, later=None):
-    """A long name on as many lines as it needs, broken after a hyphen, or at the edge where no hyphen is in reach: wrapped, not cut."""
+    """A long name on as many lines as it needs, broken as name_break() says: wrapped, not cut."""
     lines, room = [], max(first, 1)
     while width(name) > room and len(lines) < 4:
-        at = name.rfind("-", 0, fitting(name, room))
-        at = at + 1 if at > 0 else max(fitting(name, room), 1)
+        at = name_break(name, room)[0]
         lines.append(name[:at])
         name, room = name[at:], max(later or first, 1)
     return lines + [cut(name, room)]
@@ -930,11 +948,15 @@ def top_bar(c, f, view):
 
 def put_name(c, x, y, a, room, bg=None, most=2, later=None, number=False, bold=True, tail=0):
     """The name in bold. number=True puts the tab number before it: only where the project is in view, because numbers start again in
-    every project. A long name wraps after a hyphen; what still does not fit is cut. tail: the columns that "here" and the time take at
-    the right end of the first line; where they leave the name fewer than 6 columns, it starts on the next line. Returns the rows used."""
-    lead = a["n"] + " " if number and a["n"] else ""
-    down = 1 if tail and room - tail < min(len(lead) + width(a["name"]), 6) else 0
-    first = room - len(lead) - (0 if down else tail)
+    every project. A long name is broken as name_break() says; what still does not fit is cut. tail: the columns that "here" and the time
+    take at the right end of the first line. The name starts on the next line where they leave it fewer than 6 columns, and where it
+    would be broken in a word beside them and not without them. Returns the rows used."""
+    lead, size = a["n"] + " " if number and a["n"] else "", width(a["name"])
+    first, alone = room - len(lead) - tail, room - len(lead)
+    down = 0
+    if tail and size > first:
+        down = 1 if room - tail < min(len(lead) + size, 6) or (most > 1 and not name_break(a["name"], first)[1] and (size <= alone or name_break(a["name"], alone)[1])) else 0
+    first = alone if down else first
     lines = split_name(a["name"], first, later) if most > 1 else [a["name"]]
     if len(lines) > most:
         lines = lines[:most - 1] + ["".join(lines[most - 1:])]
@@ -947,7 +969,7 @@ def put_name(c, x, y, a, room, bg=None, most=2, later=None, number=False, bold=T
 
 
 def time_and_here(c, right, y, a, fg, bg=None):
-    """The time a Claude has been in its status, always at the right end of the name line, and before it the one blue word."""
+    """The time a Claude has been in its status, at the right end of this row, and before it the one blue word."""
     when = a["for"]
     c.right(right, y, when, fg=fg, bg=bg)
     if a["here"]:
@@ -957,6 +979,30 @@ def time_and_here(c, right, y, a, fg, bg=None):
 
 def tail_of(a):
     return (len(a["for"]) + 1 if a["for"] else 0) + (5 if a["here"] else 0)
+
+
+def tail_up(a, room, free, later=None, number=False, most=2):
+    """Whether "here" and the time stand at the right end of the row above the name, the one of the status word, which has `free`
+    columns left. They stay with the name where it stands whole beside them, and where it is whole on two lines, broken after a
+    hyphen, with them there. Else they go up when they fit there, before the name is broken in a word or gives them a row."""
+    tail, lead, name = tail_of(a), len(a["n"]) + 1 if number and a["n"] else 0, a["name"]
+    size, first = width(name), room - lead - tail
+    if not tail or tail > free or size <= first:
+        return False
+    if size <= room - lead or most < 2 or room - tail < 6:
+        return True
+    at, clean = name_break(name, max(first, 1))
+    return not (clean and width(name[at:]) <= max(later or first, 1))
+
+
+def name_and_time(c, x, y, a, room, free, fg, bg=None, later=None, number=False, most=2):
+    """The name on row y, in `room` columns from x, with "here" and the time at the right end of that row, or of the row above where
+    tail_up() says so. Returns the rows the name takes, and the columns that the two take on the row above."""
+    tail = tail_of(a)
+    up = tail_up(a, room, free, later, number, most)
+    used = put_name(c, x, y, a, room, bg=bg, most=most, later=later, number=number, tail=0 if up else tail)
+    time_and_here(c, x + room, y - 1 if up else y, a, fg, bg)
+    return used, tail if up else 0
 
 
 def put_asked(c, x, y, a, room, bg=None, fg="ASKED", most=1):
@@ -1070,10 +1116,9 @@ def tray_card(c, y, a, f, asked=1, pose=None, bg=None, opened=False):
     else:
         figure(c, 1, y, pose or "needs", bg=bg, colour="c_needs")
     end = pill(c, TX - 1, y, WORDS["needs"], "c_needs", bg or "PANEL")
-    if end + 1 + len(a["word"]) < cols:                      # "permission" or "question", where the whole word fits
+    used, taken = name_and_time(c, TX, y + 1, a, room, cols - 1 - end, "ON_WARM", bg, later=room)
+    if end + 1 + len(a["word"]) + taken < cols:              # "permission" or "question", where the whole word fits
         c.put(end + 1, y, a["word"], fg="ON_WARM", bg=bg)
-    used = put_name(c, TX, y + 1, a, room, bg=bg, later=room, tail=tail_of(a))
-    time_and_here(c, cols - 1, y + 1, a, "ON_WARM", bg)
     row = y + 1 + used
     for text, fg, most in ((a["why"], "NAME", None), (a["command"], "BODY", COMMAND)):
         for line in wrap(text, room, most, whole=True):
@@ -1124,12 +1169,11 @@ def rich_row(c, y, a, f, t=0, bg=None, asked=1, event=False):
         figure(c, 1, y, state, t, bg=bg, kind=a["kind"], phase=a["phase"], still=bool(a["quiet"]))
     head, head_fg, main, warn = facts(a)
     x = word_of(c, TX, y, a, bg, room)
-    if head and x - TX + 3 + width(head) <= room:
+    used, taken = name_and_time(c, TX, y + 1, a, room, cols - 1 - x, "QUIET_TEXT", bg, later=room)
+    if head and x - TX + 3 + width(head) + taken <= room:
         c.put(x, y, " · ", fg="QUIET_TEXT", bg=bg)
         c.put(x + 3, y, head, fg=head_fg, bg=bg)
         head = ""
-    used = put_name(c, TX, y + 1, a, room, bg=bg, later=room, tail=tail_of(a))
-    time_and_here(c, cols - 1, y + 1, a, "QUIET_TEXT", bg)
     row = y + 1 + used
     under = []                                               # what found no room beside the figure
     for text in (head, main):
@@ -1300,9 +1344,8 @@ def lone_row(c, y, a, f):
     """The only Claude of a quiet moment. The scene above is its figure, so this is text: status and time, name, folder, and where it
     stands. Returns the row after it."""
     cols = c.cols
-    word_of(c, 1, y, a, room=cols - 2)
-    used = put_name(c, 1, y + 1, a, cols - 2, later=cols - 2, tail=tail_of(a))
-    time_and_here(c, cols - 1, y + 1, a, "QUIET_TEXT")
+    end = word_of(c, 1, y, a, room=cols - 2)
+    used, _ = name_and_time(c, 1, y + 1, a, cols - 2, cols - 1 - end, "QUIET_TEXT", later=cols - 2)
     c.put(1, y + 1 + used, cut(a["folder"], cols - 2), fg="QUIET_TEXT")
     end = stand_lines(c, y + used + 3, a, air=True)
     c.mark(y, end, a["id"])
@@ -1766,20 +1809,18 @@ def tile(c, x, y, w, h, a, f, t=0, big=False):
         floor, tx = y + 5, fx + 11
         span, low = right - tx, needs and y + h - 1 <= floor             # low: no row under the figure
         figure(c, fx, floor - tall, drawn, t, **look)
+        end = pill(c, tx - 1, y + 2, WORDS[state], "c_needs", bg) if needs else word_of(c, tx, y + 2, a, bg, span)
+        name_y = y + 3
+        used, taken = name_and_time(c, tx, name_y, a, span, right - end, quiet, bg, later=span - 2, number=True, most=1 if low else 2)
+        row = name_y + used
         if needs:
-            end = pill(c, tx - 1, y + 2, WORDS[state], "c_needs", bg)
-            if end + 1 + len(a["word"]) <= right:            # "permission" or "question", where the whole word fits on the desk
+            if end + 1 + len(a["word"]) + taken <= right:    # "permission" or "question", where the whole word fits on the desk
                 c.put(end + 1, y + 2, a["word"], fg=quiet, bg=bg)
             head = ""
-        else:
-            end = word_of(c, tx, y + 2, a, bg, span)
-            if head and end - tx + 3 + width(head) <= span:
-                c.put(end, y + 2, " · ", fg=quiet, bg=bg)
-                c.put(end + 3, y + 2, head, fg=head_fg, bg=bg)
-                head = ""
-        name_y = y + 3
-        row = name_y + put_name(c, tx, name_y, a, span, bg=bg, later=span - 2, number=True, tail=tail_of(a), most=1 if low else 2)
-        time_and_here(c, right, name_y, a, quiet, bg)
+        elif head and end - tx + 3 + width(head) + taken <= span:
+            c.put(end, y + 2, " · ", fg=quiet, bg=bg)
+            c.put(end + 3, y + 2, head, fg=head_fg, bg=bg)
+            head = ""
         if low and asks:                                     # the row beside the figure is all there is: the start of the question, and a sign that it goes on
             lines = wrap(a["why"] or a["command"], span, whole=True)
             c.put(tx, row, lines[0] if len(lines) == 1 and len(asks) == 1 else lines[0][:fitting(lines[0], span - 1)].rstrip() + "…", fg="NAME", bg=bg)

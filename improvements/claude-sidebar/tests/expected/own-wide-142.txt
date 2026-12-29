@@ -2,19 +2,19 @@
 
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  To check ──────────────────────────── 3
      █ customer-portal-fronte…       █               docs-site          learning · branch main    │  3 on their desks, at the left
-     █▐▛███▜▌ Needs you            █▐▛███▜▌ Needs you           ▗▀▀▀▀▀▖    Finished           │
-     ▀▜█████▛  2 signup-   14m       ▀▜█████▛  2 changelog- 1m      ▟▙███▟▙██  1 rust-     25m    │  Left for you ──────────────────────── 4
-       ▌▌ ▐▐     form                  ▌▌ ▐▐     script             ▝▛▛▀▜▜▘▀▀    practice         │  ask   Choose: one diagram, or one    6m
-    Should a wrong email block      Allow this command?             not checked                   │        per service
-    the form, or only warn?         git log v2.3.0..v2.4.0          1 file  +140 −0               │        architecture-overview-page
-    “check the email before         “try the script on the          “ten short exercises on       │
-    the form is sent”               last three releases”            lifetimes”                    │  ask   Do the ten exercises          25m
+     █▐▛███▜▌ Needs you  14m       █▐▛███▜▌ Needs you           ▗▀▀▀▀▀▖    Finished    25m    │
+     ▀▜█████▛  2 signup-form         ▀▜█████▛  2 changelog- 1m      ▟▙███▟▙██  1 rust-practice    │  Left for you ──────────────────────── 4
+       ▌▌ ▐▐                           ▌▌ ▐▐     script             ▝▛▛▀▜▜▘▀▀  not checked        │  ask   Choose: one diagram, or one    6m
+    Should a wrong email block      Allow this command?             1 file  +140 −0               │        per service
+    the form, or only warn?         git log v2.3.0..v2.4.0          “ten short exercises on       │        architecture-overview-page
+    “check the email before         “try the script on the          lifetimes”                    │
+    the form is sent”               last three releases”                                          │  ask   Do the ten exercises          25m
   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │        rust-practice
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │
       customer-portal-frontend      docs-site · branch overvi…        customer-portal-frontend    │  note  Try the new retry settings on  1h
-    ▗▀▀▀▀▀▖    Finished             ▗▀▀▀▀▀▖    Finished             ▐█▜█▜ ███  Working            │        staging
-    ▟▙███▟▙██  4 dark-mode  9m      ▟▙███▟▙██  1 architectu 6m      ▜████▀███  3 password- 41m    │        retry-webhooks
-    ▝▛▛▀▜▜▘▀▀  not checked          ▝▛▛▀▜▜▘▀▀    re-overview-…      ▜▀▀▀▀▀▀▀▛    reset            │
+    ▗▀▀▀▀▀▖    Finished             ▗▀▀▀▀▀▖    Finished     6m      ▐█▜█▜ ███  Working            │        staging
+    ▟▙███▟▙██  4 dark-mode  9m      ▟▙███▟▙██  1 architecture-      ▜████▀███  3 password- 41m    │        retry-webhooks
+    ▝▛▛▀▜▜▘▀▀  not checked          ▝▛▛▀▜▜▘▀▀    overview-page      ▜▀▀▀▀▀▀▀▛    reset            │
     11 files  +340 −85              not checked                     5 of 7 done                   │  note  Two charts keep their light    9m
     “add a dark theme that          2 files  +96 −0                 writing tests                 │        colours
     follows the system”             “one page that explains         quiet for 12m                 │        dark-mode
@@ -22,13 +22,13 @@
   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │  Your notes ────────────────────────── 2
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  Ask Sam about the staging         today
      webshop-api · branch main       webshop-api · branch main                     webshop-api    │  database
-    ▐█▜█▜ ▄▄▄  Working              ▐█▜█▜ ━██  Working              ▐█▜█▜ ━━━  Working            │  Read the pull request on caching
-    ▜████▀███  3 rate- here 3m      ▜████▀━━█  4 price-    17m      ▜████▀━━█  1 checkout- 22m    │
-    ▜▀▀▀▀▀▀▀▛    limiter            ▜▀▀▀▀▀▀▀▛    rounding           ▜▀▀▀▀▀▀▀▛    tests            │  3 done today
-    1 of 4 done                     reading files                   3 of 8 done                   │
-    running tests                   same folder as                  editing files                 │
-    same folder as                  rate-limiter                    “add tests for refunds and    │
-    price-rounding                  “find why totals are one…”      partial captures”             │
+    ▐█▜█▜ ▄▄▄  Working here 3m      ▐█▜█▜ ━██  Working              ▐█▜█▜ ━━━  Working            │  Read the pull request on caching
+    ▜████▀███  3 rate-limiter       ▜████▀━━█  4 price-    17m      ▜████▀━━█  1 checkout- 22m    │
+    ▜▀▀▀▀▀▀▀▛  1 of 4 done          ▜▀▀▀▀▀▀▀▛    rounding           ▜▀▀▀▀▀▀▀▛    tests            │  3 done today
+    running tests                   reading files                   3 of 8 done                   │
+    same folder as                  same folder as                  editing files                 │
+    price-rounding                  rate-limiter                    “add tests for refunds and    │
+    “limit each key to 100…”        “find why totals are one…”      partial captures”             │
   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄                                  │
                      docs-site                                                                    │

@@ -2,46 +2,46 @@
 
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  To check ──────────────────────────── 3
      █     customer-portal-frontend       █                    docs-site    │  3 on their desks, at the left
-     █▐▛███▜▌ Needs you question        █▐▛███▜▌ Needs you              │
-     ▀▜█████▛  2 signup-form    14m       ▀▜█████▛  2 changelog-      1m    │  Left for you ──────────────────────── 4
-       ▌▌ ▐▐                                ▌▌ ▐▐     script                │  ask   Choose: one diagram, or one    6m
+     █▐▛███▜▌ Needs you question        █▐▛███▜▌ Needs you        1m    │
+     ▀▜█████▛  2 signup-form    14m       ▀▜█████▛  2 changelog-script      │  Left for you ──────────────────────── 4
+       ▌▌ ▐▐                                ▌▌ ▐▐                           │  ask   Choose: one diagram, or one    6m
     Should a wrong email block the       Allow this command?                │        per service
     form, or only warn?                  git log v2.3.0..v2.4.0             │        architecture-overview-page
-    “check the email before the          “try the script on the last        │
-    form is sent”                        three releases”                    │  ask   Do the ten exercises          25m
-  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │        rust-practice
-  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │
-             learning · branch main             customer-portal-frontend    │  note  Try the new retry settings on  1h
-    ▗▀▀▀▀▀▖    Finished                  ▗▀▀▀▀▀▖    Finished                │        staging
-    ▟▙███▟▙██  1 rust-practice  25m      ▟▙███▟▙██  4 dark-mode       9m    │        retry-webhooks
-    ▝▛▛▀▜▜▘▀▀  not checked               ▝▛▛▀▜▜▘▀▀  not checked             │
-    1 file  +140 −0                      11 files  +340 −85                 │  note  Two charts keep their light    9m
-    “ten short exercises on              “add a dark theme that follows     │        colours
-    lifetimes”                           the system”                        │        dark-mode
-                                                                            │
-  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │  Your notes ────────────────────────── 2
-  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  Ask Sam about the staging         today
-    docs-site · branch overview-pa…             customer-portal-frontend    │  database
-    ▗▀▀▀▀▀▖    Finished                  ▐█▜█▜ ███  Working                 │  Read the pull request on caching
-    ▟▙███▟▙██  1 architecture-   6m      ▜████▀███  3 password-reset 41m    │
-    ▝▛▛▀▜▜▘▀▀    overview-page           ▜▀▀▀▀▀▀▀▛  5 of 7 done             │  3 done today
-    not checked                          writing tests                      │
-    2 files  +96 −0                      quiet for 12m                      │
-    “one page that explains the          “add the reset link and its        │
-    services”                            tests”                             │
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  ask   Do the ten exercises          25m
+             learning · branch main             customer-portal-frontend    │        rust-practice
+    ▗▀▀▀▀▀▖    Finished                  ▗▀▀▀▀▀▖    Finished                │
+    ▟▙███▟▙██  1 rust-practice  25m      ▟▙███▟▙██  4 dark-mode       9m    │  note  Try the new retry settings on  1h
+    ▝▛▛▀▜▜▘▀▀  not checked               ▝▛▛▀▜▜▘▀▀  not checked             │        staging
+    1 file  +140 −0                      11 files  +340 −85                 │        retry-webhooks
+    “ten short exercises on…”            “add a dark theme that…”           │
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │  note  Two charts keep their light    9m
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │        colours
+    docs-site · branch overview-pa…             customer-portal-frontend    │        dark-mode
+    ▗▀▀▀▀▀▖    Finished                  ▐█▜█▜ ███  Working                 │
+    ▟▙███▟▙██  1 architecture-   6m      ▜████▀███  3 password-reset 41m    │  Your notes ────────────────────────── 2
+    ▝▛▛▀▜▜▘▀▀    overview-page           ▜▀▀▀▀▀▀▀▛  5 of 7 done             │  Ask Sam about the staging         today
+    not checked                          writing tests                      │  database
+    2 files  +96 −0                      quiet for 12m                      │  Read the pull request on caching
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  3 done today
+          webshop-api · branch main            webshop-api · branch main    │
+    ▐█▜█▜ ▄▄▄  Working      here 3m      ▐█▜█▜ ━██  Working                 │
+    ▜████▀███  3 rate-limiter            ▜████▀━━█  4 price-rounding 17m    │
+    ▜▀▀▀▀▀▀▀▛  1 of 4 done               ▜▀▀▀▀▀▀▀▛  reading files           │
+    running tests                        same folder as rate-limiter        │
+    same folder as price-rounding        “find why totals are one cent…”    │
   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │
-          webshop-api · branch main            webshop-api · branch main    │
-    ▐█▜█▜ ▄▄▄  Working                   ▐█▜█▜ ━██  Working                 │
-    ▜████▀███  3 rate-      here 3m      ▜████▀━━█  4 price-rounding 17m    │
-    ▜▀▀▀▀▀▀▀▛    limiter                 ▜▀▀▀▀▀▀▀▛  reading files           │
-    1 of 4 done                          same folder as rate-limiter        │
-    running tests                        “find why totals are one cent      │
-    same folder as price-rounding        off”                               │
-    “limit each key to 100…”                                                │
+                        webshop-api                            docs-site    │
+    ▐█▜█▜ ━━━  Working                   ▐█▜█▜ ━━━  Working                 │
+    ▜████▀━━█  1 checkout-tests 22m      ▜████▀━██  3 lint-rules      8m    │
+    ▜▀▀▀▀▀▀▀▛  3 of 8 done               ▜▀▀▀▀▀▀▀▛  1 of 3 done             │
+    editing files                        reading files                      │
+    “add tests for refunds and…”         “make the code examples pass…”     │
   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │  Usage ─────────────────────────────────
                                                                             │  5 hours  ━━━━━━━━━━━━━━━━━━━━━━━━   71%
                                                                             │           starts again at 17:30
-  ↓ 3 desks out of sight                                                    │  week     ━━━━━━━━━━━━━━━━━━━━━━━━   41%
+  ↓ 1 desk out of sight                                                     │  week     ━━━━━━━━━━━━━━━━━━━━━━━━   41%
 
   f back to the sidebar   n next who needs you   t note   v next view
