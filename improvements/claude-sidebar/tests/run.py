@@ -124,7 +124,7 @@ class Window:
 
     def option(self, pane, key):
         """What is kept on this pane, as @claude_KEY."""
-        return self.inner("display", "-p", "-t", pane, "#{@claude_" + key + "}")
+        return (self.inner("display", "-p", "-t", pane, "#{@claude_" + key + "}") or "").replace("\\$", "$")       # tmux writes \$ for a $
 
     def kept(self, pane):
         """What the hook keeps in a file about the Claude in this pane, or None without a file."""
@@ -172,6 +172,11 @@ class Window:
             return run
         out, err = run.communicate(text)
         return subprocess.CompletedProcess(call["command"], run.returncode, out, err)
+
+    def facts(self, ahead=0):
+        """What the list knows about each Claude, by the name of its tab, this many seconds from now."""
+        found = self.ask_program(f"json.dumps((lambda data: (m.facts(data, time.time() + {ahead}), data)[1])(m.load()))")
+        return {**{a["window"]: a for a in json.loads(found)["agents"]}, "": json.loads(found)}
 
     def ask_program(self, what):
         """What a function of the installed program gives, asked in the environment of this window. The program is called m there."""
@@ -1400,8 +1405,11 @@ MIXED = ["needs", "done", "turn", "work", "work", "turn", "done", "work", "needs
 
 
 def moment(states, here=0):
-    """What the sidebar reads from tmux, made up: one Claude for each status given, spread over four sessions."""
+    """What the list knows, made up: one Claude for each status given, spread over four sessions."""
     sessions, agents, now = [], [], int(time.time())
+    # What load() and facts() add to that. Nothing in it draws anything today.
+    more = {"kind": "", "command": "", "sid": "", "asked": 0, "told": True, "paused": False, "until": 0, "checked": 0, "context": None, "work": "edit", "doing": "", "did": [], "step": "",
+            "steps": None, "touched": [0, 0], "folder": "/srv/shop", "top": "/srv/shop", "branch": "main", "shares": "", "quiet": 0, "waits": False}
     for i, state in enumerate(states):
         at, (tab, title) = min(i * 4 // len(states), len(sessions)), WORK[i]
         if at == len(sessions):
@@ -1409,11 +1417,12 @@ def moment(states, here=0):
         number = str(len(sessions[at]["windows"]) + 1)
         a = {"target": f"%{i}", "pid": str(1000 + i), "state": state, "why": ASKED[i % 3] if state == "needs" else "", "task": "",
              "said": ANSWERS[i % 4] if state in ("done", "turn") else "", "since": now - 60 * (3 + 7 * i) if state != "idle" else 0, "title": title,
-             "session": sessions[at]["name"], "window": tab, "tab": number, "here": i == here, "seen": i == here, "named": True, "name": tab}
+             "session": sessions[at]["name"], "window": tab, "tab": number, "here": i == here, "seen": i == here, "named": True, "name": tab,
+             **more, "status": state, "checked": now - 60 * (3 + 7 * i) if state == "turn" else 0}
         sessions[at]["windows"][f"@{i}"] = {"name": tab, "index": number, "here": i == here, "agents": [a], "panes": 1, "target": f"${at}:@{i}", "named": True}
         sessions[at]["here"] = sessions[at]["here"] or i == here
         agents.append(a)
-    return {"now": now, "client": "/dev/pts/1", "prefix": "Ctrl-a", "sessions": sessions, "agents": agents}
+    return {"now": now, "socket": "", "panes": [a["target"] for a in agents], "usage": {}, "client": "/dev/pts/1", "prefix": "Ctrl-a", "sessions": sessions, "agents": agents}
 
 
 def rows_(w):
@@ -1661,6 +1670,8 @@ def facts_(w):
     fire("PostToolBatch", tool_calls=[{"tool_name": "Edit", "tool_input": {"file_path": "/helper"}}], agent_id="helper1")
     w.same("the files it changed and the number of its commands since your request are counted", w.kept(one)["touched"], {"files": ["/a", "/b"], "commands": 2})
 
+    w.same("a made-up moment for the checks has everything that a real one has", (sorted(moment(["work"])["agents"][0]), sorted(moment([]))), (sorted(w.facts()["one"]), sorted(w.facts()[""])))
+
     # what it asks
     command = "echo a; b # c\n  second line \\$HOME " + "x" * 500
     ask = lambda tool, **given: (fire("PermissionRequest", tool_name=tool, tool_input=given), tuple(m.unpacked(w.option(one, "cmd")) if key == "cmd" else w.option(one, key) for key in ("kind", "why", "cmd")))[1]
@@ -1765,6 +1776,163 @@ def facts_(w):
         w.record(False, "a word that never comes stops the checks that wait for it")
     except TimeoutError as error:
         w.record("No such word" in str(error), "a word that never comes stops the checks that wait for it", str(error))
+
+
+def limit_(w):
+    """A Claude that waits for a usage limit, and what else the list works out about each of them."""
+    w.session("alpha", "home", "one", "two", "three", "four", folder=w.home / "work")
+    one, two, three, four = (w.inner("display", "-p", "-t", "alpha:" + tab, "#{pane_id}") for tab in ("one", "two", "three", "four"))
+    about = lambda pane: dict(session_id="session-" + pane[1:], transcript_path=str(w.home / f"talk-{pane[1:]}.jsonl"), cwd=str(w.home / "work"))
+    fire = lambda name, pane=one, **more: w.fire(pane, name, **{**about(pane), **more})
+    fail = lambda text, pane=one, error="rate_limit": fire("StopFailure", pane, error=error, last_assistant_message=text)
+    options = lambda *keys, pane=one: tuple(w.option(pane, key) for key in keys)
+    watched = lambda: {c["window"]: (c["state"], c["say"]) for c in json.loads(subprocess.run([w.program, "watch"], env=w.env, stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout.split("\n")[0])["claudes"]}
+    clock = lambda away, how="%I:%M%p": time.strftime(how, time.localtime(time.time() + away)).lower().lstrip("0")
+    screen = lambda pane, *lines: w.inner("respawn-pane", "-k", "-t", pane, "printf '%s\\n' " + " ".join(map(shlex.quote, lines)) + "; " + SLEEP)
+    notice = lambda kind, **more: fire("Notification", notification_type="quota_auto_resume_" + kind, message=f"The notice {kind}", **more)
+
+    # which errors are a wait
+    fire("SessionStart", source="startup")
+    fire("UserPromptSubmit", prompt="Fix the $HOME page")
+    fail(f"You've hit your session limit · resets {clock(7200)}")
+    until_ = int(options("until")[0] or 0)
+    w.same("a limit of your plan that ends within a day is a wait: nobody has to do anything", options("state", "why", "paused"), ("work", "usage limit", "1"))
+    w.record(abs(until_ - time.time() - 7200) <= 61, "with the time in the error as its end", str(until_ - time.time()))
+    fire("PostToolBatch", tool_calls=[], agent_id="helper1")
+    w.same("a helper that goes on does not end the wait", options("state", "paused"), ("work", "1"))
+    fire("PreToolUse", tool_name="Read", tool_input={})
+    w.same("a tool of its own does", options("state", "why", "paused", "until"), ("work", "", "", ""))
+    fail(f"You've hit your weekly limit · resets {time.strftime('%a', time.localtime(time.time() + 3 * 3600))} {clock(3 * 3600)}")
+    w.same("a time with its day is read too", (options("state", "paused"), abs(int(options("until")[0] or 0) - time.time() - 3 * 3600) <= 61), (("work", "1"), True))
+    fire("PostToolBatch", tool_calls=[])
+    w.same("the end of a batch of tools ends the wait as well", options("state", "why", "paused", "until"), ("work", "", "", ""))
+    away = time.strftime("%a", time.localtime(time.time() + 3 * 86400))
+    for label, text, error in (("a server that refuses for a moment", "API Error: Rate limit reached", "rate_limit"), ("one that says when to try again", f"API Error: Rate limit reached, resets {clock(7200)}", "rate_limit"),
+                               ("a limit that ends in three days", f"You've hit your weekly limit · resets {away} 9:00am", "rate_limit"),
+                               ("a limit without a time", "You've hit your session limit", "rate_limit"), ("any other error", f"You've hit your session limit · resets {clock(7200)}", "server_error")):
+        fail(text, error=error)
+        w.same(f"{label} needs you", options("state", "why", "paused", "until"), ("needs", "stopped: " + error.replace("_", " "), "", ""))
+    times = json.loads(w.ask_program("json.dumps([m.next_time(text, now) - now for now in [int(time.mktime((2026, 3, 3, 15, 0, 0, 0, 0, -1)))] for text in "
+                                     "('3:45pm', '12am', '17:30 (Europe/Oslo)', '2:58pm', 'Wed 1:00am', 'Tue 9am', 'Mon 12:00am', 'soon', '25:00', '7')])"))
+    w.same("times are read as people write them; 0 where there is none, or it is a day or more away",
+           [t if t > -10 ** 6 else 0 for t in times], [2700, 32400, 9000, -120, 36000, 0, 0, 0, 0, 0])
+
+    # how it goes on
+    hit = lambda: fail(f"You've hit your session limit · resets {clock(7200)}")
+    fire("UserPromptSubmit", prompt="Fix the $HOME page")
+    hit()
+    notice("fired")
+    w.same("when it goes on by itself it is Working", options("state", "why", "paused", "until"), ("work", "", "", ""))
+    fire("UserPromptSubmit", prompt="Continue from where you left off.")
+    w.same("and the request that Claude Code makes for that does not take the place of yours", options("task", "state"), ("Fix the $HOME page", "work"))
+    hit()
+    fire("UserPromptSubmit", prompt="Continue from where you left off.")
+    first = options("task")
+    notice("fired")
+    w.same("also when that request comes before the notice", (first, options("task", "task_before", "asked") [:2], options("asked") != ("",)), (("Continue from where you left off.",), ("Fix the $HOME page", ""), True))
+    hit()
+    fire("UserPromptSubmit", prompt="Forget that, tidy the menu")
+    w.same("a request that you type during the wait is yours", options("task", "paused"), ("Forget that, tidy the menu", ""))
+    hit()
+    notice("stale")
+    w.same("a wait that is over but wants you to press a key needs you", options("state", "why", "kind", "paused"), ("needs", "The notice stale", "", ""))
+    notice("fired")
+    w.same("and works when it then goes on", options("state", "why"), ("work", ""))
+    hit()
+    notice("disabled")
+    w.same("one that will not go on by itself needs you", options("state", "why", "paused"), ("needs", "The notice disabled", ""))
+    fire("PermissionRequest", tool_name="AskUserQuestion", tool_input={"questions": [{"question": "Tea or coffee?"}]})
+    notice("fired")
+    notice("stale")
+    w.same("none of these takes the place of a question", options("state", "why", "kind"), ("needs", "Tea or coffee?", "question"))
+
+    # without a list
+    fire("UserPromptSubmit", prompt="Again")
+    hit()
+    w.same("while it waits, other programs hear that it works", watched()["one"], ("work", ""))
+    w.inner("set", "-p", "-t", one, "@claude_until", str(int(time.time()) - 290))
+    w.same("also shortly after its end", watched()["one"][0], "work")
+    w.inner("set", "-p", "-t", one, "@claude_until", str(int(time.time()) - 302))
+    w.same("five minutes after the end they hear that it needs you, also without a list that looks", watched()["one"], ("needs", "usage limit: it did not go on by itself"))
+
+    # with a list, which reads what Claude shows
+    told = w.home / "announced.txt"
+    screen(two, "Some answer", "", "> ", f"  Continuing automatically at {clock(5400)}", "  esc to cancel")
+    screen(three, "Some answer", "", "> ", "  ? for shortcuts")
+    screen(four, "Some answer", "", "> ", "  esc to interrupt")
+    for pane in (two, three, four):
+        fire("SessionStart", pane, source="startup")
+        fire("UserPromptSubmit", pane, prompt="Go")
+        fail(f"You've hit your session limit · resets {clock(7200)}", pane)
+    known = w.facts()
+    w.same("a wait that Claude shows is Paused, until the time that stands there", (known["two"]["status"], known["two"]["waits"], abs(known["two"]["until"] - time.time() - 5400) <= 61), ("paused", True, True))
+    w.same("one that shows that it is busy is Working", known["four"]["status"], "work")
+    w.open("alpha", CLAUDE_SIDEBAR_NOTIFY=str(told))
+    w.type("\x1b[O")
+    until(lambda: not w.focused())
+    w.check("on screen a wait still reads Working", lambda: w.word("3 two") == "Working")
+    w.check("a wait that Claude does not show needs you, because it will not go on by itself",
+            lambda: options("state", "why", "paused", pane=three) == ("needs", "usage limit: it will not go on by itself", ""), 15)
+    w.check("and you are told", lambda: re.search("^Needs you: .*\tusage limit: it will not go on by itself$", told.read_text(), re.M))
+    w.check("the one whose limit ended long ago is stored as well", lambda: options("state", "why", "paused") == ("needs", "usage limit: it did not go on by itself", ""))
+    time.sleep(1.5)
+    w.same("the one that shows its wait still waits", options("state", "paused", pane=two), ("work", "1"))
+
+    # the rest of what the list works out
+    shop = w.home / "work/shop"
+    for path, text in ((shop / ".git/HEAD", "ref: refs/heads/gift-cards\n"), (w.home / "work/other/.git", "gitdir: ../shop/.git/worktrees/other\n"),
+                       (shop / ".git/worktrees/other/HEAD", "ref: refs/heads/orders\n"), (w.home / "work/new/.git/HEAD", "ref: refs/heads/.invalid\n")):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    (shop / "src").mkdir()
+    for pane, folder in ((one, shop), (two, shop / "src"), (three, w.home / "work/other"), (four, w.home / "work/new")):
+        fire("SessionStart", pane, source="startup", cwd=str(folder))
+        fire("UserPromptSubmit", pane, prompt="Go", cwd=str(folder))
+    fire("TaskCreated", task_id="1", task_subject="Read it")
+    fire("TaskCreated", task_id="2", task_subject="Change it")
+    fire("PostToolBatch", cwd=str(shop), tool_calls=[{"tool_name": "TaskUpdate", "tool_input": given} for given in ({"taskId": "1", "status": "completed"}, {"taskId": "2", "status": "in_progress"})]
+         + [{"tool_name": "Edit", "tool_input": {"file_path": "/a"}}])
+    fire("PreToolUse", cwd=str(shop), tool_name="Bash", tool_input={"command": "pytest"})
+    known = w.facts()
+    w.same("the branch is read from Git's own files, also in a worktree, and left out where they do not say it", [known[tab]["branch"] for tab in ("one", "two", "three", "four")], ["gift-cards", "gift-cards", "orders", ""])
+    w.same("two that are busy in one checkout name each other, whatever folder below it they are in", [known[tab]["shares"] for tab in ("one", "two", "three", "four")], ["two", "one", "", ""])
+    w.same("the list knows its steps, what it does and what it touched",
+           {key: known["one"][key] for key in ("steps", "did", "step", "work", "doing", "touched")}, {"steps": [1, 2], "did": ["Read it"], "step": "Change it", "work": "test", "doing": "running tests", "touched": [1, 0]})
+    fire("Stop", two, last_assistant_message="Done", cwd=str(shop))
+    known = w.facts()
+    w.same("one that is finished is not in the way of anybody", [known[tab]["shares"] for tab in ("one", "two")], ["", ""])
+    talk = Path(about(one)["transcript_path"])
+    w.same("without a sign of life for ten minutes it is quiet, and it is still Working", (w.facts(590)["one"]["quiet"], w.facts(700)["one"]["quiet"] // 10, w.facts(700)["one"]["status"]), (0, 70, "work"))
+    talk.write_text("{}")
+    os.utime(talk, (time.time() + 400, time.time() + 400))
+    w.same("a conversation that grows is a sign of life", (w.facts(900)["one"]["quiet"], w.facts(1100)["one"]["quiet"] // 10), (0, 70))
+    screen(one, "> ", "  Continuing shortly")
+    w.same("a quiet one that says it waits is Paused", [w.facts(1100)["one"][key] for key in ("status", "quiet")], ["paused", 0])
+    since = w.option(two, "since")
+    w.inner("set", "-p", "-t", two, "@claude_seen", since)
+    w.same("looking at an answer does not make it less Finished", w.facts()["two"]["status"], "done")
+    w.inner("set", "-p", "-t", two, "@claude_checked", str(int(since) - 1))
+    w.same("nor does a check of the answer before it", w.facts()["two"]["status"], "done")
+    w.inner("set", "-p", "-t", two, "@claude_checked", since)
+    w.same("checked work is Your turn, and Idle twelve hours later, with your request still there", [(k["two"]["status"], k["two"]["task"]) for k in (w.facts(), w.facts(13 * 3600))], [("turn", "Go"), ("idle", "Go")])
+    w.inner("set", "-g", "@claude_usage_5h", "100", ";", "set", "-g", "@claude_usage_5h_until", str(int(time.time()) + 3600), ";", "set", "-g", "@claude_usage_week", "40", ";",
+            "set", "-g", "@claude_usage_week_until", str(int(time.time()) - 5))
+    w.same("usage comes from what the status line stored, but not of a limit that has started again", {name: used for name, (used, _) in w.facts()[""]["usage"].items()}, {"5h": 100})
+    w.record(abs(w.facts(1100)["one"]["until"] - time.time() - 3600) < 10, "a wait without a time goes on when the limit that is used up starts again")
+    (w.home / "as-claude").mkdir()
+    (w.home / "as-claude/claude").symlink_to(shutil.which("sleep"))
+    w.inner("new-window", "-d", "-t", "alpha:", "-n", "five", f"exec {w.home}/as-claude/claude 600")
+    until(lambda: "claude" in w.inner("list-panes", "-a", "-F", "#{pane_current_command}"))
+    w.same("a Claude whose hooks say nothing has no known status", w.facts()["five"]["status"], "unknown")
+    left = next(w.home.glob(f".local/state/claude-sidebar/limit-inner-*/panes/{four}.json"))
+    w.inner("kill-pane", "-t", four)
+    w.facts()
+    w.record(left.exists(), "the notes of a pane stay for a minute after it is gone, because a new pane can be younger than the last look")
+    w.facts(100)
+    w.record(not left.exists(), "and are removed after that")
+    file = w.home / f".local/state/claude-sidebar/{left.parents[1].name}/panes/{one}.json"
+    file.write_text(json.dumps(dict(json.loads(file.read_text()), sid="another")))
+    w.same("notes of another conversation in this pane are not used", [w.facts(100)["one"][key] for key in ("steps", "doing", "quiet")], [None, "", 0])
 
 
 def frame(w):
@@ -2034,7 +2202,7 @@ def install(w):
 
 GROUPS = {"hooks": (hooks, "map"), "map": (map_, "map"), "manage": (manage, "map"), "cards": (cards, "map"), "notify": (notify, "map"),
           "turns": (turns, "map"), "next": (next_, "map"), "outside": (outside, "map"), "size": (size_, "map"), "alive": (alive_, "map"),
-          "names": (names, "map"), "poke": (poke, "map"), "leave": (leave, "map"), "tabs": (tabs, "map"), "rows": (rows_, "map"), "facts": (facts_, "map"),
+          "names": (names, "map"), "poke": (poke, "map"), "leave": (leave, "map"), "tabs": (tabs, "map"), "rows": (rows_, "map"), "facts": (facts_, "map"), "limit": (limit_, "map"),
           "frame": (frame, "urgent"), "ghostty": (ghostty, "urgent"), "install": (install, "map")}
 
 

@@ -284,31 +284,39 @@ def nested(pid):
     return False
 
 
-def last_lines(pane, most):
-    """The end of what is on Claude's screen, in small letters, as one line."""
+def last_lines(pane):
+    """The end of what is on Claude's screen, in small letters: its lines that are not empty."""
     screen = (tmux("capture-pane", "-p", "-t", pane, server=SERVER) or "").lower()
-    return " ".join([line for line in screen.splitlines() if line.strip()][-most:])
+    return [line for line in screen.splitlines() if line.strip()][-8:]
 
 
-def resumed(pane):
+def resumed(lines):
     """True once an approved request is running again; no hook fires at approval.
 
     Reads only the footer, which a narrow pane cuts short ("esc to int…"). Needs
     positive proof, so if Claude's wording ever changes the row just stays under
     NEEDS YOU until the tool finishes.
     """
-    footer = last_lines(pane, 3)
+    footer = " ".join(lines[-3:])
     return "esc to int" in footer and "esc to cancel" not in footer
+
+
+def waits(lines, now):
+    """Whether it waits by itself for a usage limit to end, and until when: it says so near its prompt, as "Continuing automatically at 3:45pm"
+    or "Continuing shortly". The time is 0 when it is not there. Looked for a little higher than the footer, because its place can differ."""
+    found = re.search(r"continuing (?:shortly|autom\w*)(?: at (.{1,20}))?", " ".join(lines))
+    return bool(found), next_time(found[1] or "", now) if found else 0
 
 
 # ---------------------------------------------------------------- hook side
 
 # Every fact about a Claude, and what empties it. Nothing else does. Facts that change with its status are options on its pane, called
 # @claude_…. The others change with every tool it uses, so they are in a file: tmux draws every window again when an option is set.
-# "request" is a request of yours that is kept, "change" any new status, and the other words are those of a record.
+# "request" is a request of yours that is kept, "back" one that is put back, "change" any new status, and the other words are those of a record.
 FACTS = {"state": "end", "pid": "end", "sid": "end", "since": "start end", "why": "start end", "who": "start end", "seen": "start end",
-         "task": "start end", "asked": "start end", "task_before": "start end", "asked_before": "start end", "task_old": "start end request",
-         "said": "start end request", "kind": "start end change", "cmd": "start end change"}
+         "task": "start end", "asked": "start end", "task_before": "start end back", "asked_before": "start end back", "task_old": "start end request",
+         "said": "start end request", "kind": "start end change", "cmd": "start end change",
+         "paused": "start end change", "until": "start end change", "fired": "start end prompt", "checked": "start end", "context": "start end"}
 LIVE = {"log": "start end", "cwd": "start end", "doing": "start end request after_tools stop fail interrupt", "steps": "start end finished",
         "touched": "start end request", "planned": "start end stop"}
 
@@ -374,6 +382,7 @@ def edit_json(path, edit, create=True, wait=1.0):
 def decide(rec, old):
     """Return (state, reason, who) to store, None for no change, or "clear". old is what the pane says now."""
     what, agent, state = rec["what"], rec["agent"], old["state"]
+    asks = state == "needs" and old["kind"]             # a question or a permission, not only something that stopped it
     if what == "end":
         return "clear"
     if what == "start":
@@ -382,14 +391,20 @@ def decide(rec, old):
         return ("work", "", "")
     if what == "ask":           # a permission, a question or a plan
         return ("needs", rec["text"], agent)
+    if what == "notice" and rec["kind"] == "fired":             # the limit is over, and it goes on by itself
+        return ("work", "", "") if old["paused"] or (state == "needs" and not asks) else None
+    if what == "notice" and rec["kind"] in ("stale", "disabled"):       # it is over, and it does not
+        return None if asks else ("needs", rec["text"], "main")
     if what == "notice":
         return None if state == "needs" else ("needs", rec["text"], agent)
     if what == "after_tools":
         if state == "needs":
             return ("work", "", "") if agent == old["who"] else None
-        return ("work", "", "") if agent == "main" and state != "work" else None
+        return ("work", "", "") if agent == "main" and (state != "work" or old["paused"]) else None
     if what == "stop":
         return ("work" if rec["busy"] else "done", rec["reason"], "")
+    if what == "fail" and rec["until"]:         # a limit that it waits for by itself: nobody has to do anything
+        return ("work", LIMIT, "")
     if what == "fail":
         return ("needs", rec["reason"], "main")
     if what == "interrupt":
@@ -420,7 +435,7 @@ def hook():
     ev, pid = json.load(sys.stdin), str(os.getppid())
     rec = event(ev, began)
     what, now = rec["what"], int(began)
-    known = ["state", "who", "pid", "sid", "task", "asked"]
+    known = ["state", "who", "pid", "sid", "kind", "paused", "fired", "task", "asked", "task_before", "asked_before"]
     said = (tmux("display", "-p", "-t", pane, SEP.join("#{@claude_%s}" % key for key in known)) or "").rstrip("\n").replace("\\$", "$").split(SEP)       # tmux writes \$ for a $
     old = dict(zip(known, said + [""] * len(known)))
     # The Claude we know needs no look at the processes. The first event of a Claude is never one of these two, so they need not ask at all.
@@ -428,28 +443,40 @@ def hook():
         return
     live, sid = live_file(inside.split(",")[0], pane), rec["sid"] or old["sid"]
     mine = lambda found: (found.get("pid"), found.get("sid")) == (pid, sid)
-    if what in ("before_tool", "step"):         # these can arrive late, so they change only a file that is still theirs, and no status
+    if what in ("before_tool", "step"):         # these can arrive late, so they change only what is still theirs
         try:
             edit_json(live, lambda found: noted(found, rec, began, {what}) if mine(found) else None, create=False)
         except OSError:
             pass
+        if old["paused"] and rec["agent"] == "main":            # it uses a tool, so it does not wait any more
+            still = f"#{{&&:#{{&&:#{{==:#{{@claude_pid}},{pid}}},#{{==:#{{@claude_sid}},{sid}}}}},#{{@claude_paused}}}}"
+            tmux("if", "-F", "-t", pane, still, f"set -p -t {pane} @claude_state work ; set -p -t {pane} @claude_why '' ; set -p -t {pane} @claude_since {now} ; "
+                 f"set -pu -t {pane} @claude_paused ; set -pu -t {pane} @claude_until")
         return
     new = decide(rec, old)
     if os.environ.get("CLAUDE_SIDEBAR_LOG"):
         with open(os.environ["CLAUDE_SIDEBAR_LOG"], "a") as f:
             f.write(json.dumps([round(began, 2), pane, ev.get("hook_event_name"), ev.get("tool_name"),
                                 ev.get("notification_type"), old["state"], new]) + "\n")
+    near = lambda moment: moment.isdigit() and abs(now - int(moment)) <= 10
     values, happened = {}, set() if what == "start" and new is None else {what}
     if what == "prompt" and rec["text"] is not None:
         if rec["text"] in read_json(live).get("planned", []):       # one it gave itself, as it said it would. It is not yours, and yours is not what it does now
             values["task_old"] = 1
-        else:
+        elif not near(old["fired"]):    # else it is how Claude Code itself goes on after a limit: then yours is still what it does
             happened.add("request")
             values.update(task=rec["text"], asked=now, task_before=old["task"], asked_before=old["asked"])
+    if what == "notice" and rec["kind"] == "fired":
+        if near(old["asked"]) and not old["paused"]:        # the same, but the request came first, and that ended the wait already
+            happened.add("back")
+            values.update(task=old["task_before"], asked=old["asked_before"])
+        else:
+            values["fired"] = now
     if new and new != "clear":
         happened.add("change")
         values.update(state=new[0], why=clean(new[1], 240), who=new[2], since=now, pid=pid, said=rec.get("said"),
-                      kind=rec.get("kind"), cmd=packed(rec["command"]) if rec.get("command") else None)
+                      kind=rec["kind"] if new[0] == "needs" and rec.get("kind") in ("permission", "question") else None,
+                      paused=1 if rec.get("until") else None, until=rec.get("until") or None, cmd=packed(rec["command"]) if rec.get("command") else None)
     values = {**dict.fromkeys(emptied(FACTS, *happened)), **{key: value for key, value in values.items() if value is not None}}
     if what != "end" and sid != old["sid"]:
         values["sid"] = sid
@@ -668,6 +695,17 @@ def goodbye():
             + ".\n  To go back, type \x1b[1mclaude-sidebar\x1b[0m and press Enter.\n\n")
 
 
+def announce(title, body):
+    """Tell you something while you are in another app. The one place that does: today with a code that Ghostty turns into a notification
+    of its own, so that a click on it brings this window back. CLAUDE_SIDEBAR_NOTIFY names a file for it instead, for the checks."""
+    if os.environ.get("CLAUDE_SIDEBAR_NOTIFY"):
+        with open(os.environ["CLAUDE_SIDEBAR_NOTIFY"], "a", encoding="utf-8") as f:
+            f.write(f"{clean(title)}\t{clean(body, 160)}\n")
+        return
+    sys.stdout.write(f"\x1bPtmux;\x1b\x1b]777;notify;{clean(title)};{clean(body, 160)}\x07\x1b\\")
+    sys.stdout.flush()
+
+
 class Frame:
     """The wrapping tmux, seen from the sidebar pane inside it."""
 
@@ -685,11 +723,6 @@ class Frame:
     def looking(self):
         """False while you are in another app, so nothing is marked as read behind your back."""
         return not self.on or "focused" in self.ask(self.right, "#{client_flags}")
-
-    def notify(self, title, body):
-        """A desktop notification sent by Ghostty itself, so clicking it brings this window back."""
-        sys.stdout.write(f"\x1bPtmux;\x1b\x1b]777;notify;{clean(title)};{clean(body, 160)}\x07\x1b\\")
-        sys.stdout.flush()
 
     def set_title(self, title):
         if self.on and title != self.title:
@@ -722,7 +755,8 @@ WAITING = ["needs", "done", "turn"]         # the order in which the shortcut vi
 FIELDS = ["pane_id", "session_id", "window_id", "session_name", "window_index", "window_name", "pane_current_command", "window_active",
           "pane_active", "window_zoomed_flag", "@claude_state", "@claude_since", "@claude_seen", "@claude_pid", "@claude_why", "@claude_task",
           "@claude_said", "host", "pane_title", "automatic-rename", "@claude_sid", "@claude_kind", "@claude_cmd", "@claude_asked", "@claude_task_old",
-          "pane_current_path"]
+          "@claude_paused", "@claude_until", "@claude_checked", "@claude_context", "pane_current_path"]
+SERVER_FIELDS = ["socket_path", "@claude_usage_5h", "@claude_usage_5h_until", "@claude_usage_week", "@claude_usage_week_until"]
 
 BARS = "\ue000\ue001\ue002\ue003"                    # mark the place of the four moving bars; ten frames a second go there
 # What the free rows of the list are spent on, most wanted first: (what, whose cards, how much). Whose: c is the card the
@@ -735,6 +769,9 @@ STEPS = [("spread", "", 1), ("two", "c", 1), ("text", "c", 4), ("two", "n", 1), 
          ("pad", "", 1), ("text", "n", 4), ("text", "a", 1), ("title", "na", 1), ("two", "b", 1), ("title", "b", 1), ("title", "cnab", 2), ("text", "b", 1),
          ("text", "a", 2), ("asked", "c", 3)] + [("text", "cna", most) for most in range(3, 13)] + [("title", "cnab", 4), ("asked", "b", 1)]
 NEWS = 30                   # seconds. What happened longer ago is not announced: after a restart yesterday's answers are no news
+OVERDUE = 300               # seconds after the end of a usage limit in which a Claude goes on by itself, or it needs you
+QUIET = 600                 # seconds without a sign of life after which the list says so
+CHECKED = 12 * 3600         # seconds that work you have checked stays Your turn. After that its Claude is asleep
 SEEN = 0.9                  # seconds that an answer has to be in front of you before it counts as looked at
 LATE = 600                  # seconds after which the time on a card that needs you is drawn in its own colour
 GLOW, SPARKS = 1.2, "·✧✦✧·"                       # seconds that a card lights up when its Claude finishes
@@ -807,17 +844,21 @@ def readable(text):
 
 def load(mine=""):
     out = tmux("list-clients", "-F", SEP.join(["C", "#{client_activity}", "#{client_name}", "#{session_name}", "#{prefix}"]), ";",
+               "list-sessions", "-F", SEP.join(["S"] + ["#{%s}" % f for f in SERVER_FIELDS]), ";",
                "list-panes", "-a", "-F", SEP.join(["P"] + ["#{%s}" % f for f in FIELDS]), server=SERVER)
     if out is None:
         return None
     rows = [[readable(text) for text in line.split(SEP)] for line in out.split("\n")]      # not splitlines(), which also breaks a title in two at rarer signs
     clients = [(int(r[1] or 0), r[2], r[3], key_name(r[4])) for r in rows if r[0] == "C" and len(r) == 5]
+    now, server = time.time(), next((dict(zip(SERVER_FIELDS, r[1:])) for r in rows if r[0] == "S" and len(r) == len(SERVER_FIELDS) + 1), {})
+    number = lambda text: int(text) if text.isdigit() else 0
     client = next((c for c in clients if c[1] == mine), None) or max(clients, default=(0, "", "", ""))
-    sessions = {}
+    sessions, panes = {}, []
     for r in rows:
         if r[0] != "P" or len(r) != len(FIELDS) + 1:
             continue
         p = dict(zip(FIELDS, r[1:]))
+        panes.append(p["pane_id"])
         session = sessions.setdefault(p["session_id"], {"name": p["session_name"], "target": p["session_id"], "windows": {},
                                                           "here": p["session_name"] == client[2]})
         visible = p["session_name"] == client[2] and p["window_active"] == "1"
@@ -829,7 +870,10 @@ def load(mine=""):
         if not runs_claude(p["pane_current_command"]) and not (p["@claude_state"] and alive(p["@claude_pid"])):
             continue
         known = p["@claude_state"] if alive(p["@claude_pid"]) else ""
-        if known == "needs" and resumed(p["pane_id"]):
+        paused, until = known == "work" and bool(p["@claude_paused"]), number(p["@claude_until"])
+        if paused and until and now > until + OVERDUE:          # its limit is over and nothing happened, so somebody has to look
+            known, paused, p["@claude_why"], p["@claude_since"] = "needs", False, OVER, str(until + OVERDUE)
+        if known == "needs" and resumed(last_lines(p["pane_id"])):
             known, p["@claude_why"], p["@claude_since"], p["@claude_kind"], p["@claude_cmd"] = "work", "", "", "", ""
         if known == "done" and (p["@claude_seen"] == p["@claude_since"] or p["@claude_why"] == STOPPED):
             known = "turn"          # "seen" names one finish, so it can never hide a newer one
@@ -838,7 +882,9 @@ def load(mine=""):
         window["agents"].append({
             "target": p["pane_id"], "pid": p["@claude_pid"], "state": known if known in FADE else "idle", "why": p["@claude_why"] if known else "",
             "kind": p["@claude_kind"] if known else "", "command": unpacked(p["@claude_cmd"]) if known else "", "sid": p["@claude_sid"],
-            "asked": int(p["@claude_asked"] or 0), "folder": p["pane_current_path"],
+            "asked": number(p["@claude_asked"]), "folder": p["pane_current_path"], "told": bool(p["@claude_state"]),
+            "paused": paused, "until": until if paused else 0, "checked": number(p["@claude_checked"]),
+            "context": number(p["@claude_context"].rpartition(" ")[2]) if p["@claude_sid"] and p["@claude_context"].rpartition(" ")[0] == p["@claude_sid"] else None,
             "task": short_paths(p["@claude_task"]), "said": short_paths(p["@claude_said"]),
             "since": int(p["@claude_since"] or 0) if known else 0,
             "title": title_of(p),
@@ -849,8 +895,109 @@ def load(mine=""):
             for a in window["agents"]:      # name: what one line calls it, the same in both views
                 a["named"] = window["named"]
                 a["name"] = a["window"] if window["named"] and len(window["agents"]) == 1 else a["title"]
-    return {"now": time.time(), "client": client[1], "prefix": client[3], "sessions": list(sessions.values()),
+    usage = {name: [number(server[f"@claude_usage_{name}"]), number(server[f"@claude_usage_{name}_until"])] for name in ("5h", "week")} if server else {}
+    return {"now": now, "socket": server.get("socket_path", ""), "panes": panes, "usage": usage, "client": client[1], "prefix": client[3], "sessions": list(sessions.values()),
             "agents": [a for x in sessions.values() for w in x["windows"].values() for a in w["agents"]]}
+
+
+KNOWN = {}                  # what was read from a file before, and when that file had last changed
+CHECKOUTS = {}              # folder: when we looked, its top folder, its branch
+
+
+def read_again(path):
+    """What is in this file and when it last changed. It is only read when it changed since the last time."""
+    try:
+        stat = os.stat(path)
+    except OSError:
+        KNOWN.pop(path, None)
+        return {}, 0
+    stamp = stat.st_mtime_ns, stat.st_ino
+    if KNOWN.get(path, (None,))[0] != stamp:
+        KNOWN[path] = stamp, read_json(path)
+    return KNOWN[path][1], stat.st_mtime
+
+
+def checkout(folder, now):
+    """The top folder of the repository that this folder is in, and its branch, read from Git's own files, so that nothing has to
+    be started. Without a repository: the folder itself. Looked up once in five seconds."""
+    when, *found = CHECKOUTS.get(folder, (0, "", ""))
+    if 0 <= now - when < 5:
+        return found
+    here, top, branch = os.path.realpath(folder) if folder else "", "", ""
+    while here and not top:
+        git = os.path.join(here, ".git")
+        if os.path.exists(git):
+            top = here
+            try:
+                if os.path.isfile(git):                         # a worktree or submodule points to the real place
+                    with open(git, encoding="utf-8") as f:
+                        git = os.path.join(here, f.read().split("gitdir:", 1)[1].strip())
+                with open(os.path.join(git, "HEAD"), encoding="utf-8") as f:
+                    head = f.read().strip()
+                branch = head[len("ref: refs/heads/"):] if head.startswith("ref: refs/heads/") else head[:7]
+            except (OSError, IndexError, ValueError):
+                pass
+        here = os.path.dirname(here) if os.path.dirname(here) != here else ""
+    # .invalid is what Git writes there when it keeps the branch in another way, so then it is not known
+    CHECKOUTS[folder] = now, top or (os.path.realpath(folder) if folder else ""), "" if branch == ".invalid" else clean(readable(branch), 120)
+    return CHECKOUTS[folder][1:]
+
+
+def standing(a, now):
+    """The status that the list shows. Unlike @claude_state it knows more than four, and work is Finished until you checked it, not until you saw it."""
+    if not a["told"]:
+        return "unknown"                # a Claude whose hooks say nothing
+    if a["state"] in ("done", "turn"):
+        if a["why"] != STOPPED and a["checked"] != a["since"]:
+            return "done"
+        return "turn" if now - a["since"] < CHECKED else "idle"
+    return "paused" if a["state"] == "work" and a["paused"] else a["state"]
+
+
+def facts(data, now):
+    """Add to what load() read from tmux all that the list needs and other callers do not: what the hooks noted in files, folders, branches,
+    and for each Claude its status. Only the list calls this, once for every look."""
+    folder = store(data["socket"]) + "/panes"
+    data["now"] = now
+    data["usage"] = {name: [used, until] for name, (used, until) in data["usage"].items() if until > now}         # one that has started again is not known
+    for a in data["agents"]:
+        live, beat = read_again(f"{folder}/{a['target']}.json")
+        if (live.get("pid"), live.get("sid")) != (a["pid"], a["sid"]):         # from a Claude that was in this pane before
+            live, beat = {}, 0
+        _, a["work"], a["doing"] = live.get("doing") or (0, "edit", "")
+        steps = live.get("steps") or []
+        a["did"] = [text for _, state, text in steps if state == "completed"]
+        a["step"] = next((text for _, state, text in steps if state == "in_progress"), "")
+        a["steps"] = [len(a["did"]), len(steps)] if steps else None
+        touched = live.get("touched") or {"files": [], "commands": 0}
+        a["touched"] = [len(touched["files"]), touched["commands"]]
+        a["folder"] = live.get("cwd") or a["folder"]
+        a["top"], a["branch"] = checkout(a["folder"], now)
+        a["quiet"], a["waits"] = 0, False
+        if a["state"] == "work" and beat:
+            try:
+                beat = max(beat, os.stat(live.get("log", "")).st_mtime)         # only when it changed: what is in it is not ours to read
+            except OSError:
+                pass
+            a["quiet"] = int(now - beat) if now - beat >= QUIET else 0
+        if a["paused"] or a["quiet"]:
+            lines = last_lines(a["target"])
+            a["waits"], until = waits(lines, now)
+            a["paused"] = a["waits"] or (a["paused"] and not resumed(lines))
+            full = [end for used, end in data["usage"].values() if used >= 100]
+            a["until"] = until or a["until"] or max(full, default=0) if a["paused"] else 0
+        a["quiet"] = 0 if a["paused"] else a["quiet"]
+        a["status"] = standing(a, now)
+    active = [a for a in data["agents"] if a["status"] in ("needs", "work", "paused")]
+    for a in data["agents"]:
+        others = [b["name"] for b in active if b is not a and a in active and (b["top"], b["branch"]) == (a["top"], a["branch"])]
+        a["shares"] = others[0] if others else ""
+    try:
+        for name in os.listdir(folder):
+            if name.split(".json")[0] not in data["panes"] and now - os.stat(f"{folder}/{name}").st_mtime > 60:         # a pane can be newer than what tmux just said
+                os.unlink(f"{folder}/{name}")
+    except OSError:
+        pass
 
 
 def width(text):
@@ -1310,6 +1457,7 @@ class Sidebar:
         self.asking, self.by_mouse = None, False
         self.note, self.note_until = "", 0.0
         self.known, self.told, self.alerts, self.alerted = None, {}, [], 0.0
+        self.unproven = {}                      # who should wait for a limit but does not say so, and since when
         self.unlit = set()                      # finished while you were in another app: their cards light up when you are back
         self.glowing = {}                       # panes whose card lights up, and since when
         self.up_next, self.menu = None, False   # where the shortcut would go now, and whether the menu is installed: for the hints
@@ -1322,6 +1470,12 @@ class Sidebar:
             self.data = load(self.frame.client if self.frame.on else "")
         except (subprocess.TimeoutExpired, OSError, ValueError):
             return
+        try:
+            if self.data:
+                facts(self.data, self.data["now"])
+                self.check_waits()
+        except Exception:
+            pass                    # a damaged note must never end the list: its pane would close, and your tmux take its place
         self.stamp += 1
         # A finished Claude you have had open for a moment counts as looked at. That is stored next to its state together
         # with the time it finished, so it can never hide a newer answer. The moment is measured by the clock, because
@@ -1344,6 +1498,26 @@ class Sidebar:
             self.up_next = self.find(next_waiting(self.data, False))[2] if waits and self.frame.on else None
             self.menu = os.path.exists(os.path.expanduser("~/.local/bin/claude-menu"))
 
+    def check_waits(self):
+        """A Claude that waits for a usage limit says so near its prompt. One that does not, because you cancelled that or switched it off, never
+        goes on by itself, so it needs you. Seen twice, with time between: right after the error the line may not be there yet."""
+        now = self.data["now"]
+
+        def stuck(pane, since, then, why):
+            """tmux itself compares, so that what happens right now is not lost."""
+            same = f"#{{&&:#{{==:#{{@claude_{since[0]}}},{since[1]}}},#{{@claude_paused}}}}"
+            tmux("if", "-F", "-t", pane, same, f"set -p -t {pane} @claude_state needs ; set -p -t {pane} @claude_who main ; set -p -t {pane} @claude_since {then} ; "
+                 f"set -p -t {pane} @claude_why '{why}' ; set -pu -t {pane} @claude_paused ; set -pu -t {pane} @claude_until", server=SERVER)
+        for a in self.data["agents"]:
+            if a["why"] == OVER:            # load() worked that out from the time alone. From here on the pane says it too
+                stuck(a["target"], ("until", a["since"] - OVERDUE), a["since"], OVER)
+        without = {(a["target"], a["since"]) for a in self.data["agents"] if a["status"] == "paused" and not a["waits"] and now - a["since"] >= 5}
+        for pane, since in without:
+            if now - self.unproven.get((pane, since), now) >= SEEN:
+                stuck(pane, ("since", since), int(now), CANCELLED)
+                self.due = 0
+        self.unproven = {one: self.unproven.get(one, now) for one in without}
+
     def alert(self):
         """Light up the card of a Claude that finishes, and notify you while you are in another app."""
         agents = self.data["agents"]
@@ -1365,7 +1539,7 @@ class Sidebar:
             self.glowing.update(dict.fromkeys(self.unlit & {a["target"] for a in agents if a["state"] == "done"}, self.data["now"]))
             self.unlit, self.alerts = set(), []
         elif self.alerts and time.monotonic() - self.alerted > 1.1:     # Ghostty shows at most one a second
-            self.frame.notify(*self.alerts.pop(0))
+            announce(*self.alerts.pop(0))
             self.alerted = time.monotonic()
 
     def window_title(self):
@@ -1518,12 +1692,12 @@ class Sidebar:
         same = f"#{{==:#{{@claude_since}},{claude['since']}}}"
         if claude["state"] == "idle" and claude["since"] and (claude["said"] or claude["why"]):
             # d again takes it back: it is what it was before, and an answer you had seen is Your turn
-            was = "needs" if claude["why"].startswith("stopped: ") else "done"
+            was = "needs" if claude["why"].startswith(("stopped: ", LIMIT)) else "done"
             tmux("if", "-F", "-t", target, f"#{{&&:{same},#{{==:#{{@claude_state}},idle}}}}",
                  f"set -p -t {target} @claude_seen {claude['since']} ; set -p -t {target} @claude_state {was}", server=SERVER)
             self.due = 0
             return
-        if claude["state"] not in ("done", "turn") and not claude["why"].startswith("stopped: "):
+        if claude["state"] not in ("done", "turn") and not claude["why"].startswith(("stopped: ", LIMIT)):
             return self.say({"work": "It is still working", "needs": "It still needs an answer"}.get(claude["state"], "It is already idle"))
         tmux("if", "-F", "-t", target, same, f"set -p -t {target} @claude_state idle", server=SERVER)
         if self.view == "urgent":       # it moves to the bottom there; the keyboard stays, on the next one to deal with
