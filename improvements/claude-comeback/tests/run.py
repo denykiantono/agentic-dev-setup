@@ -107,10 +107,10 @@ def new_home(place):
     return place
 
 
-def program():
+def program(which="claude-comeback"):
     """The program as a module, for the parts that need no tmux."""
-    loader = importlib.machinery.SourceFileLoader("comeback", str(COMEBACK / "claude-comeback"))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("comeback", loader))
+    loader = importlib.machinery.SourceFileLoader(which.replace("-", "_"), str(ALL / which / which))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     sys.dont_write_bytecode = True
     loader.exec_module(module)
     return module
@@ -263,6 +263,32 @@ def options(folder):
     c.bring([{"id": f"12345678-{i}", "resume_as": f"12345678-{i}", "cwd": folder} for i in range(5)], [], False)
     same("five conversations at three seconds each: it says so before the first one, and again while you wait",
          heard, [(at, "Bringing back 5 conversations. Give it a moment before you type.") for at in (0, 6, 12)])
+
+
+def answers(folder):
+    """The words that are kept of an answer: the sidebar's rule for its lines "For you:" is written a second time here. Needs no tmux."""
+    ours, theirs = program().without_for_you, program("claude-sidebar").left_for_you
+    asks = "For you:\n- ask: Say when\n- note: Read it"
+    table = [("no such lines", "All done.\nThis is for you: a cake.", None),
+             ("only those lines", asks, ""),
+             ("at the start", asks + "\nThat is all.", "That is all."),
+             ("in the middle, with empty lines", "Done.\n\nFor you:\n\n- ask: Say when\n\nThat is all.", "Done.\n\n\nThat is all."),
+             ("twice: only the last counts", "One.\n" + asks + "\nTwo.\n" + asks, "One.\n" + asks + "\nTwo."),
+             ("the last one without an ask", "One.\n" + asks + "\nTwo.\nFor you:\nnothing", None),
+             ("in a block of code", "Write this:\n```\n" + asks + "\n```\nDone.", None),
+             ("in a block with ~~~", "Write this:\n~~~ text\n" + asks + "\n~~~\nDone.", None),
+             ("in a block with a shorter fence in it", "````\n```\n" + asks + "\n````\nDone.", None),
+             ("before a block of code", asks + "\n```\n" + asks + "\n```", "```\n" + asks + "\n```"),
+             ("after code on one line", "```make```\n" + asks, "```make```"),
+             ("after a block that never ends", "```\nmake\n" + asks, None),
+             ("bold", "Done.\n**For you:**\n- **ask:** Say when", "Done."),
+             ("bold before the colon", "Done.\n**For you**:\n- *note*: Read it", "Done."),
+             ("a heading", "Done.\n## For you:\n* ask: Say when", "Done."),
+             ("a heading without a colon", "Done.\n## For you\n- ask: Say when", None),
+             ("other words", "Done.\nFor you:\n- Say when", None)]
+    for label, answer, want in table:
+        want = answer if want is None else want
+        same(f"an answer loses the same lines here and in the sidebar: {label}", (ours(answer), theirs(answer)[0]), (want, want))
 
 
 def basics(folder):
@@ -637,7 +663,11 @@ def resurrect(folder):
         w.do(pane, event="UserPromptSubmit", prompt=f"work on {name}")
     w.do(api, event="Stop", last_assistant_message="All tests pass.")
     w.do(api, event="UserPromptSubmit", prompt='<pasted_content name="log">\nTotal: 12\n</pasted_content>\nand now the rest')
+    marks = lambda pane: tuple(w.state()["records"][pane].get(key) for key in ("seen", "stopped"))       # read at once: the next event of any tab looks again who was seen
+    w.do(api, event="StopFailure", error="server_error")
+    failed = marks(api)
     w.do(api, event="Interrupt", source="system")           # stopped by a hook or the system, not by you
+    same("a turn that failed and one that something else stopped are both kept as not seen, and not as stopped by you", (failed, marks(api)), ((False, False), (False, False)))
     (w.home / f"kept-{claudes['api']['id']}").write_text("All tests pass.")                    # the sidebar gives back the last answer it knows
     w.do(solo, event="Stop", last_assistant_message="Set $HOME first.\n\nFor you:\n- ask: Say when\n\nThat is all.")
     (w.home / f"kept-{claudes['solo']['id']}").write_text("Set $HOME first. That is all.")       # what the sidebar kept of it, and gives back itself: without the lines it lists apart
@@ -647,6 +677,7 @@ def resurrect(folder):
     (w.home / f"kept-{claudes['extra']['id']}").write_text("A first answer.")
     w.do(extra, event="UserPromptSubmit", prompt="and now more")
     w.do(extra, event="Interrupt", source="user")
+    same("one that you stopped is kept as stopped by you, so you have seen it", marks(extra), (True, True))
     w.do(short, event="Stop", last_assistant_message="Done. The report is ready.")
     (w.home / f"kept-{claudes['short']['id']}").write_text("Done.")                            # of an earlier finish, and the start of the last one
     w.do(block, event="Stop", last_assistant_message="For you:\n- ask: Say when")
@@ -734,7 +765,7 @@ def installer(folder):
 
 
 if __name__ == "__main__":
-    groups = {test.__name__: test for test in (options, basics, crowd, said, edges, guards, places, wrapped, resurrect, installer)}
+    groups = {test.__name__: test for test in (options, answers, basics, crowd, said, edges, guards, places, wrapped, resurrect, installer)}
     chosen = sys.argv[1:] or list(groups)
     if [name for name in chosen if name not in groups]:         # a name with a typing mistake would check nothing and look like a success
         print(f"There is no such group. The groups are: {', '.join(groups)}", file=sys.stderr)

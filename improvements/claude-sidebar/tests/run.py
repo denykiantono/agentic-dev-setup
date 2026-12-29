@@ -3927,6 +3927,15 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
             heads = [i for i, line in enumerate(right[:-1]) if re.search(r"(To check|Left for you|Your notes) ─", line)]
             lone, headings = lone + [(which, rows, right[i].strip("│ ")) for i in heads if not right[i + 1].strip("│ ") or "↓" in right[i + 1]], headings + len(heads)
     w.record(not lone and headings > 300, f"and none of its {headings} headings stands there without a thing under it, in windows of 11 to 59 rows", "\n".join(map(str, lone[:8])))
+    off, cut_short = [], 0
+    for which in ("ordinary", "busy"):
+        things = lambda rows: (lambda c: ([what for _, _, what in c.spans if not what.startswith("%")], re.findall(r"↓ (\d+) more, in For you", " ".join(c.text()))))(v.picture(kept(which), 163, rows, "overview", "dark", "still", 0))
+        everything = things(200)[0]
+        for rows in range(11, 60):
+            shown_, said = things(rows)
+            cut_short += bool(said)
+            off += [(which, rows, len(shown_), said, len(everything))] * (len(shown_) + sum(map(int, said)) != len(everything) or len(said) > 1)
+    w.record(not off and cut_short > 30, f"in windows of 11 to 59 rows the things that its list shows and the number in its last row are together all of the list, which was too long in {cut_short} of them", "\n".join(map(str, off[:8])))
     data = kept("busy")
     data["store"]["work"] += [dict(data["store"]["work"][0], id=f"sid-closed-{n}", sid=f"sid-closed-{n}", pane="", where="closed", name=f"old-tab-{n}", title=f"Old work number {n}") for n in range(12)]
     w.same("with 12 more closed tabs to check than the list has rows for, its last row counts the ones it does not show", [line[120:].strip("│ ") for line in here(data, "--view", "wide", "--size", "163x47", "--text") if "↓" in line[120:]], ["↓ 9 more, in For you"])
