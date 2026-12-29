@@ -1088,7 +1088,7 @@ def changed_since(one, socket):
     entry = kept.get(one) or kept.get(live.get("sid") or f"{one}:{live.get('pid')}") or {}
     base = live.get("base") or entry.get("base")
     if not isinstance(base, dict) or not base.get("at"):
-        return "No changes to show: nothing is noted since a request.", None, None, None
+        return "No changes to show: they are counted from your request until you check the work.", None, None, None
     folder = str(live.get("cwd") or base.get("top") or "")
     try:
         git = Git(folder, 60)

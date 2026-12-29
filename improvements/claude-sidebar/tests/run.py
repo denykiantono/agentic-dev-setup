@@ -9,7 +9,7 @@ Nothing of yours is touched: everything happens in a temporary home folder, on t
 servers of its own. The sidebar is put there by the real installer, so that is tested too.
 Claude and Ghostty are simulated: events are sent by hand and another tmux plays the terminal.
 """
-import base64, fcntl, importlib.machinery, importlib.util, json, os, platform, random, re, shlex, shutil, statistics, subprocess, sys, tempfile, threading, time
+import base64, fcntl, importlib.machinery, importlib.util, json, os, platform, random, re, shlex, shutil, signal, statistics, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
 from pathlib import Path
@@ -218,17 +218,15 @@ class Window:
         return any(text in "".join(sign for sign, codes in row if f"48;2;{colour}" in codes) for row in self.rows())
 
     def rows(self):
-        """The sidebar as signs with the codes that hold for each."""
-        rows = []
-        for line in self.screen(True).splitlines():
-            row, codes = [], ""
-            for more, sign in re.findall(r"\x1b\[([0-9;:]*)m|(.)", line.split("│")[0]):
-                if sign:
-                    row.append((sign, codes))
-                else:
-                    codes = more if more[:1] in ("", "0") else codes + ";" + more
-            rows.append(row)
-        return rows
+        """The sidebar as signs with the two colours of each, as the codes for them."""
+        code = lambda which, colour: f"{which};2;" + ";".join(str(int(colour[i:i + 2], 16)) for i in (1, 3, 5)) if colour[:1] == "#" else ""
+        rows = [[]]
+        for sign, fg, bg, _ in cells(self.screen(True)):       # all rows together: tmux sends a colour only where it changes, also from one row to the next
+            if sign == "\n":
+                rows.append([])
+            else:
+                rows[-1].append((sign, code(38, fg) + " " + code(48, bg)))
+        return [row[:next((i for i, (sign, _) in enumerate(row) if sign == "│"), None)] for row in rows]
 
     def view(self):
         """The name of the open view: the one on a label, in the first row."""
@@ -3149,6 +3147,12 @@ def cells(line):
             code = parts.pop(0)
             if code == 0:
                 fg, bg, on = "", "", ""
+            elif code == 39:                    # the four that tmux sends, and the program never
+                fg = ""
+            elif code == 49:
+                bg = ""
+            elif code in (22, 23, 24, 27):
+                on = "".join(set(on) - set({22: "bd", 23: "i", 24: "u", 27: "r"}[code]))
             elif code in (38, 48) and parts[:1] == [2] and len(parts) >= 4:
                 colour = "#%02x%02x%02x" % tuple(parts[1:4])
                 fg, bg, parts = (colour, bg, parts[4:]) if code == 38 else (fg, colour, parts[4:])
@@ -4576,15 +4580,16 @@ def pictures(w):
     w.same("and leaves no file in that home", [name for name in made if not name.startswith("Library/Caches/")], [])
 
 
-def play(w, name, home, **more):
-    """Play a made-up moment on a tmux of its own, with a home folder of its own, and attach a terminal to it that nobody sees. From then on w is
-    about that one. The hooks are fired as Claude Code would fire them, so everything that a list shows there came through the program."""
+def play(w, name, home, seen=True):
+    """Play a made-up moment on a tmux of its own, with a home folder of its own. From then on w is about that one. seen: attach a terminal to it. The hooks are fired as Claude Code would fire them, so everything that a list shows there came through the program."""
     from demo import Stage
-    w.names["inner"], w.names["other"] = "live-" + name, w.names["inner"]
-    w.env = dict(make_home(str(home)), TMUX_TMPDIR=ENV["TMUX_TMPDIR"], CLAUDE_SIDEBAR_SERVER=w.names["inner"], CLAUDE_SIDEBAR_OUTER=w.names["frame"], **more)
+    w.names["inner"], w.names["other"] = f"{w.group}-{name}", w.names["inner"]
+    w.env = dict(make_home(str(home)), TMUX_TMPDIR=ENV["TMUX_TMPDIR"], CLAUDE_SIDEBAR_SERVER=w.names["inner"], CLAUDE_SIDEBAR_OUTER=w.names["frame"], CLAUDE_SIDEBAR_VIEW="")
     w.home, w.program = home, str(home / ".local/bin/claude-sidebar")
     stage = Stage(name, w.env, lambda *args: w.inner(*args), home / ".tmux.conf")
     here = stage.play()
+    if not seen:
+        return stage
     if w.term("list-sessions") is None:
         w.start("sleep 600")
     w.term("new-session", "-d", "-s", name, "-x", 128, "-y", 47, f"env -u TMUX -u TMUX_PANE TERM=xterm-256color {shlex.quote(TMUX)} -L {w.names['inner']} attach -t {here[0]}")
@@ -4649,10 +4654,194 @@ def live(w):
         w.inner("kill-server")
 
 
+
+def used(w):
+    """The live list in use: its keys, notes, the box with the changes, two lists, the settings, a broken update, and how it leaves the terminal."""
+    stage = play(w, "ordinary", w.home / "used", seen=False)
+    pane = {a["name"]: stage.panes[a["sid"]][0] for x in stage.moment["sessions"] for one in x["windows"].values() for a in one["agents"]}
+    sid = {name: next(sid for sid, (there, _) in stage.panes.items() if there == where) for name, where in pane.items()}
+    kept = stage.stored
+    page = w.home / "page.txt"
+    subprocess.run(["git", "config", "--file", str(w.home / ".gitconfig"), "core.pager", f"tee {page} | cat"])
+    w.open("webshop-api", **theirs(w))
+    w.inner("select-window", "-t", "webshop-api:checkout-tests")
+
+    # d, on a change of one line and a new file whose name holds signs that a terminal acts on
+    changed = stage.where[sid["changelog-script"]]
+    text = (changed / "part-0.txt").read_text()
+    (changed / "part-0.txt").write_text(text.replace("line 7 of part 0\n", "line seven\n"))
+    (changed / "a \x1b[31mred;$(touch oops).txt").write_text("the new file\n")
+    w.keyboard()
+    w.go_to("changelog-script")
+    looked = w.inner("capture-pane", "-p", "-t", pane["changelog-script"])
+    w.type("d")
+    w.check("d shows the changes since the request through your own pager: the changed line and the new file", lambda: "+line seven" in plain(page.read_text()) and "+the new file" in plain(page.read_text()))
+    w.check("the box is over your tmux, and says whose changes they are", lambda: "Changes of changelog-script" in w.screen() and not w.in_sidebar())
+    w.record("\x1b[31mred" not in page.read_text() and "a [31mred;$(touch oops).txt" in plain(page.read_text()) and not list(w.home.rglob("oops")), "a file name reaches the terminal without its control signs, and never a shell", page.read_text()[:300])
+    w.type(" ")
+    w.check("any key closes the box when your pager ended at once", lambda: "Changes of" not in w.screen())
+    w.same("nothing was typed into the Claude", w.inner("capture-pane", "-p", "-t", pane["changelog-script"]), looked)
+    stage.fire(sid["changelog-script"], "Stop", last_assistant_message="Done.")
+    w.check("the box counts the same files as the row does when it finishes", lambda: "2 files +2 −1" in w.flat() and plain(page.read_text()).count("diff --git") == 2)
+    if shutil.which("less"):
+        (w.home / ".gitconfig").write_text("[core]\n\tpager = less\n")
+        w.keyboard()
+        w.go_to("changelog-script")
+        w.type("d")
+        until(lambda: "+line seven" in w.screen())
+        time.sleep(1.2)
+        w.record("+line seven" in w.screen() and "+the new file" in w.screen(), "the real less stays open, also with a change of one screen", w.screen())
+        w.type("q")
+        w.check("and q in it closes the box", lambda: "Changes of" not in w.screen())
+    w.keyboard()
+    for name, says in (("checkout-tests", "Nothing is different since its request."), ("architecture-", "they are counted from your request until you check the work.")):
+        if not w.in_sidebar():
+            w.keyboard()
+        w.go_to(name)
+        w.type("d")
+        w.check(f"where there is nothing to show the box says why: {says}", lambda: says in w.screen())
+        w.type(" ")
+        until(lambda: "Changes of" not in w.screen())
+
+    # n, u and x
+    stage.fire(sid["checkout-tests"], "Interrupt", source="user", reason="stop")
+    w.inner("select-window", "-t", "docs-site:architecture-overview-page")
+    w.inner("switch-client", "-c", w.client(), "-t", "docs-site")
+    until(lambda: w.at().startswith("docs-site:"))
+    w.keyboard()
+    w.type("n")
+    w.check("n goes to who needs you", lambda: w.at().startswith("webshop-api:retry-webhooks"))
+    w.keyboard()
+    w.type("n")
+    w.check("and says so when it is the only one", lambda: "Only this Claude needs you." in w.left())
+    stage.fire(sid["retry-webhooks"], "PostToolBatch", tool_calls=[])
+    stage.fire(sid["retry-webhooks"], "Stop", last_assistant_message="Done.")
+    until(lambda: w.state(pane["retry-webhooks"]) == "done" and "Needs you" not in w.left())
+    w.go_to("signup-form")
+    w.type("x")
+    w.check("x on Finished says that you checked it", lambda: w.option(pane["signup-form"], "checked") == w.option(pane["signup-form"], "since"))
+    w.check("and it is no longer among what is to check", lambda: sid["signup-form"] not in kept()["work"])
+    for name in ("retry-webhooks", "changelog-script"):
+        w.go_to(name)
+        w.type("x")
+        until(lambda: w.option(pane[name], "checked"))
+    w.go_to("architecture-")
+    w.type("x")
+    w.check("x on an Idle one puts it away", lambda: w.option(pane["architecture-overview-page"], "away"))
+    w.type("n")
+    w.check("with one Your turn and one put away, n says that nothing needs you", lambda: "Nothing needs you." in w.left().split("\n", 9)[-1])
+    w.back()
+    w.check("and the foot counts the one that is put away", lambda: "1 put away" in w.left(), 8)
+    w.keyboard()
+    w.type("u")
+    w.check("and u goes to that one, because what you checked and what you put away does not wait for you", lambda: w.at().startswith("webshop-api:checkout-tests") and not w.in_sidebar())
+    w.click("1 put away")
+    w.check("a click on that count opens the List, where it still has its row", lambda: w.view() == "List" and "Idle · put away" in w.left())
+    w.keyboard()
+    w.go_to("architecture-overview-page")
+    w.type("x")
+    w.check("and x there brings it back", lambda: not w.option(pane["architecture-overview-page"], "away") and "put away" not in w.left())
+
+    # a note
+    w.type("t")
+    w.check("t opens a line for a note", lambda: "Your note:" in w.left())
+    w.type("x n d")
+    w.check("in it the letters of the keys are letters", lambda: "x n d" in w.left() and w.has("docs-site"))
+    subprocess.run([w.program, "poke"], env=w.env)
+    w.type("\x1b[O")
+    until(lambda: not w.focused())
+    w.type("\x1b[I")
+    until(w.focused)
+    w.record("x n d" in w.left(), "it survives another tab and another app", w.left())
+    if not w.in_sidebar():
+        w.keyboard()
+    w.type("!?")
+    w.type("\x7f")
+    w.type("\x1b[200~ call Kim\nabout q\x1b[201~")
+    w.type("\r")
+    w.check("Enter keeps it, and what you paste in it is one line", lambda: "x n d! call Kim about q" in [one["text"] for one in kept()["notes"]])
+    w.click("For you")
+    w.check("it stands under Your notes", lambda: "x n d! call Kim about q" in w.flat())
+    w.keyboard()
+    w.type("t")
+    until(lambda: "Your note:" in w.left())
+    w.type("gone\x1b")
+    w.check("Esc drops a note", lambda: "Your note:" not in w.left())
+    w.same("and keeps nothing of it", [one["text"] for one in kept()["notes"] if "gone" in one["text"]], [])
+    if not w.in_sidebar():
+        w.keyboard()
+    w.type("\x1b[200~xXqs\r\x1b[201~")
+    time.sleep(0.5)
+    w.record(w.in_sidebar() and "Close " not in w.left() and "New session" not in w.screen(), "a text that is pasted on the list presses no keys", w.left())
+    w.back()
+
+    # another list, in a terminal of its own
+    names = w.names["term"]
+    here = w.view()
+    w.names["term"] = w.names["second"] = names + "-2"
+    w.start(w.program + " list", cols=34, rows=47, **theirs(w))
+    w.check("a new list starts with the view that was open last", lambda: w.view() == here == "For you")
+    w.type("v")
+    w.check("each list has its own view", lambda: w.view() == "Overview")
+    time.sleep(1.5)
+    w.names["term"] = names
+    w.same("and a change in one leaves the other", w.view(), "For you")
+    w.names["term"] = names + "-2"
+
+    # how a list leaves the terminal
+    state = lambda: w.term("display", "-p", "-t", "term", "#{alternate_on} #{cursor_flag} #{mouse_any_flag} #{mouse_sgr_flag}")
+    for how, stop in (("ended with q", lambda: w.type("q")), ("stopped from outside", lambda: os.kill(int((w.home / "pid").read_text()), signal.SIGTERM))):
+        (w.home / "around.sh").write_text(f"echo BEFORE\nsh -c 'echo $$ > {w.home}/pid; exec {w.program} list'\necho AFTER\nexec sleep 600\n")
+        w.start(f"sh {w.home}/around.sh", **theirs(w))
+        until(lambda: w.view() and state() == "1 0 1 1")
+        during = state()
+        stop()
+        w.check(f"a list that is {how} leaves the terminal as it was: no other screen, a cursor, no mouse", lambda: (during, state()) == ("1 0 1 1", "0 1 0 0") and re.match(r"BEFORE\s+AFTER", w.screen()))
+
+    # settings, while it runs
+    stage.fire(sid["checkout-tests"], "UserPromptSubmit", prompt="go on")
+    w.start(w.program + " list", **theirs(w))
+    until(lambda: w.view() == "Overview" and "Working" in w.left())
+    moving = lambda: len({(time.sleep(0.25), w.screen())[1] for _ in range(9)})
+    before = moving()
+    choose = lambda *what: subprocess.run([w.program, "set", *what], env=w.env, capture_output=True)
+    choose("motion", "still")
+    time.sleep(1.3)
+    w.same("a running list hears of a setting: with motion still, nothing moves", (before > 1, moving()), (True, 1))
+    choose("theme", "light")
+    w.check("and another theme is there within a moment", lambda: w.coloured("Overview", "188;192;204") or "38;2;205;214;244" not in w.screen(True), 3)
+    (w.home / ".config/claude-sidebar/settings").write_text("motion = still\n")          # a theme that you chose would count for more
+    w.start(w.program + " list", NO_COLOR="1", **theirs(w))
+    w.check("NO_COLOR gives a list without colours", lambda: "Overview" in w.left() and not re.search(r"\x1b\[[0-9;]*(38|48|3[0-7]|4[0-7]|9[0-7])[;m]", w.screen(True)))
+    w.names["term"] = names
+    w.start(w.program + " open", NO_COLOR="1", **theirs(w))
+    w.check("also in the full view, whose tmux hears of it", lambda: "Overview" in w.left() and not [codes for row in w.rows() for _, codes in row if codes.strip()])
+
+    # half an update
+    w.open(**theirs(w))
+    until(lambda: w.view() == "Overview")
+    views_ = Path(w.program).parent / "claude-sidebar-views.py"
+    whole = views_.read_text()
+    views_.unlink()
+    views_.write_text("VIEWS = 1\nFRAME, ONCE, WIDE = {'once': 0.16, 'calm': 0.5, 'lively': 0.35}, {}, 90\ndef picture(*_, **__): raise ValueError('half')\n")
+    subprocess.run([w.program, "reload"], env=w.env)
+    w.check("when the file that draws fails, the list still says every Claude with its status, and what to do", lambda: "Update not complete." in w.left() and re.search("Working +checkout-tests", w.left()))
+    w.type(LEAD + "a")
+    until(w.in_sidebar)
+    for key in "jxXdr\r":
+        w.type(key)
+    time.sleep(0.6)
+    w.record("Update not complete." in w.left() and w.has("docs-site") and w.width() == 34, "and no key ends that list or closes anything", w.left())
+    views_.write_text(whole)
+    subprocess.run([w.program, "reload"], env=w.env)
+    w.check("after the whole update it is itself again", lambda: w.view() == "Overview" and "Update" not in w.left())
+
+
+
 GROUPS = {"hooks": (hooks, "list"), "map": (map_, "list"), "manage": (manage, "list"), "cards": (cards, "list"), "notify": (notify, "list"),
           "turns": (turns, "list"), "next": (next_, "list"), "outside": (outside, "list"), "size": (size_, "list"), "alive": (alive_, "list"),
           "names": (names, "list"), "poke": (poke, "list"), "leave": (leave, "list"), "tabs": (tabs, "list"), "rows": (rows_, "list"), "facts": (facts_, "list"), "limit": (limit_, "list"), "store": (store_, "list"), "change": (change, "list"),
-          "frame": (frame, "list"), "ghostty": (ghostty, "list"), "install": (install, "list"), "pictures": (pictures, "list"), "live": (live, "")}
+          "frame": (frame, "list"), "ghostty": (ghostty, "list"), "install": (install, "list"), "pictures": (pictures, "list"), "live": (live, ""), "used": (used, "")}
 
 
 def run_group(name):
