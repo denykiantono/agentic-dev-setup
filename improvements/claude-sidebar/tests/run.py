@@ -1467,7 +1467,7 @@ def moment(states, here=0):
     # What load() and facts() add to that. Nothing in it draws anything today.
     more = {"kind": "", "command": "", "sid": "", "asked": 0, "told": True, "paused": False, "until": 0, "checked": 0, "context": None, "work": "edit", "doing": "", "did": [], "step": "",
             "steps": None, "touched": [0, 0], "folder": "/srv/shop", "top": "/srv/shop", "branch": "main", "shares": "", "quiet": 0, "waits": False, "overdue": None, "moved": 0, "was": "",
-            "away": False, "approved": 0, "unanswered": 0, "changed": [], "asks": [], "entry": ""}
+            "away": False, "approved": 0, "unanswered": 0, "unseen": False, "changed": [], "asks": [], "entry": ""}
     for i, state in enumerate(states):
         at, (tab, title) = min(i * 4 // len(states), len(sessions)), WORK[i]
         if at == len(sessions):
@@ -2218,6 +2218,9 @@ def store_(w):
     chosen.mkdir()
     w.same("a folder in place of that file stops nothing, and nothing is left beside it", (shown(), set_("theme", "light").returncode, os.listdir(chosen.parent)), (usual, 1, ["settings"]))
     chosen.rmdir()
+    import resource
+    full = subprocess.run([w.program, "set", "theme", "light"], env=w.env, capture_output=True, text=True, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0)))
+    w.same("when the file cannot be written, as on a full disk, it says so and leaves no half file", (full.returncode, "Could not write" in full.stderr, os.listdir(chosen.parent)), (1, True, []))
 
     # many writers
     for tab in list(panes)[1:]:
@@ -2415,6 +2418,15 @@ def store_(w):
     w.same("a look just before the question was on the screen does not count as your answer", (early != "", options("answered", tab="t5")), (True, ("",)))
     screen("t5", "> ", "  esc to interrupt")
     until(lambda: "esc to int" in w.inner("capture-pane", "-p", "-t", panes["t5"]))
+    do("m.note_answers(data, now)")
+    marked = options("answered", tab="t5")[0]
+    for label, lines in (("that shows something else than Claude's last line", ("Building the site", "step 3 of 9")), ("that is empty", ())):
+        screen("t5", *lines)
+        until(lambda: ("step 3" in w.inner("capture-pane", "-p", "-t", panes["t5"])) == bool(lines) and "esc to" not in w.inner("capture-pane", "-p", "-t", panes["t5"]))
+        do("m.note_answers(data, now)")
+        w.same(f"a screen {label} does not take your answer back: only a question on it does", (marked != "", options("answered", tab="t5")[0]), (True, marked))
+    screen("t5", "> ", "  esc to interrupt")
+    until(lambda: "esc to int" in w.inner("capture-pane", "-p", "-t", panes["t5"]))
     old_ones = home / ".local/state/claude-sidebar"
     long_ago = time.time() - 15 * 86400
     for name, notes, when in (("demo-0123abcd", [], long_ago), ("noted-0123abcd", [{"id": "1", "text": "Mine"}], long_ago), ("young-0123abcd", [], time.time()), ("no-store-0123abcd", None, long_ago), ("something-else", [], long_ago)):
@@ -2423,17 +2435,30 @@ def store_(w):
             if text is not None:
                 (old_ones / name / path).write_text(text)
                 os.utime(old_ones / name / path, (when, when))
+    mine = file().parent / "panes"
+    for path in (mine / f"{panes['t1']}.json", mine / f"{panes['t1']}.lock", mine / f"{panes['t5']}.lock"):
+        os.utime(path, (long_ago, long_ago))
+    fire("PostToolBatch", "t5", tool_calls=[])
+    w.record(time.time() - (mine / f"{panes['t5']}.lock").stat().st_mtime < 60, "a lock says when it was last used, so the one of a Claude that is at work is never an old one")
+    ask()
     w.open("alpha")
     there = lambda name: sorted(str(path.relative_to(old_ones / name)) for path in (old_ones / name).rglob("*"))
     all_ = ["for-you.json", "panes", "panes/%0.json", "panes/%0.lock"]
     w.check("when a list starts, what Claudes left 14 days ago in another tmux goes, and your notes there stay",
             lambda: [there(name) for name in ("demo-0123abcd", "noted-0123abcd", "young-0123abcd", "no-store-0123abcd", "something-else")] == [[], ["for-you.json"], all_, [], all_]
             and not (old_ones / "demo-0123abcd").exists() and "Old request" not in (old_ones / "noted-0123abcd/for-you.json").read_text() and "Mine" in (old_ones / "noted-0123abcd/for-you.json").read_text())
+    w.same("but nothing goes of the tmux that the list is in: a Claude that has been open for weeks keeps its file and its lock", [(mine / f"{panes['t1']}.{end}").exists() for end in ("json", "lock")], [True, True])
     ask()
     w.check("a list that is open does all this by itself", lambda: options("answered", tab="t5")[0])
     w.term("respawn-pane", "-k", "-t", "term", SLEEP)
     screen("t5", "> ")
     fire("Stop", "t5", last_assistant_message="Made")
+    since = options("since", tab="t5")[0]
+    do(f"m.check_work(data, '{panes['t5']}', now)")
+    w.inner("set", "-pu", "-t", panes["t5"], "@claude_seen")          # as after a restart: another program puts the finish back, and not that you have seen it
+    lost_ = options("seen", tab="t5")[0]
+    do("m.note_answers(data, now)")
+    w.same("work that you checked is marked as seen again where that mark was lost: the bar at the bottom reads nothing else", (lost_, options("seen", "state", tab="t5")), ("", (since, "done")))
 
     # your own notes, and what was left for you
     ids = [do(f"m.add_note(data, {text!r}, now)") for text in ("Call the printer today", "Water the plants  Tomorrow", "today", "  ", "x" * 300, "Look at #4; then `b`")]
@@ -2736,6 +2761,8 @@ def change(w):
     later = int(time.time()) + 50
     stale = check(before=f"m.tmux('set', '-p', '-t', '{panes['one']}', '@claude_since', '{later}', server=m.SERVER), m.edit_store(data['socket'], lambda kept: kept['work']['talk-one'].update(since={later}), time.time())")
     w.same("a check that comes too late, because it finished again, leaves the count as it is", (stale, base() is not None, bool(entry())), ("False", True, True))
+    stale = check(before=f"m.tmux('set', '-p', '-t', '{panes['one']}', '@claude_since', '{later + 50}', server=m.SERVER)")
+    w.same("also in the moment when only the tab tells of the new finish, and the work to check is still the old one", (stale, base() is not None, bool(entry())), ("False", True, True))
     ask()
     write(4)
     w.same("so nothing is missing from the next one", finish(), [4, 4, 0])
@@ -2798,6 +2825,50 @@ def change(w):
         said = "stopped"
     m.git_program = before
     w.same("a Git that takes too long is stopped", (said, time.monotonic() - began < 3, m.PATIENCE), ("stopped", True, 10))
+
+    # a base that was asked for and never came, and who may write one
+    check()
+    began = time.monotonic()
+    start("size", str(os.getpid()), "talk-one", "1")
+    w.record(time.monotonic() - began < 2, f"where no files as they were are noted and none are coming, counting ends at once ({time.monotonic() - began:.1f} seconds)")
+    note = lambda base_: live.write_text(json.dumps(dict(json.loads(live.read_text()), base=base_)))
+    note({"asked": 5})
+    start("base", str(os.getpid()), "talk-one", "7")
+    other = (w.kept(panes["one"]) or {}).get("base")
+    start("base", str(os.getpid()), "talk-one", "5")
+    w.same("the files as they were are only noted by the one that was asked for them, not by one that was started for another moment", (other, "tree" in (base() or {})), ({"asked": 5}, True))
+    check()
+    note({"asked": int((time.time() - 60) * 1000)})                 # its program was stopped, or could not start
+    fire("UserPromptSubmit", prompt="Go")
+    (shop / "one.txt").write_text("after a base that never came\n")
+    began = time.monotonic()
+    size = finish()
+    w.record(size == [] and time.monotonic() - began < 6 and base() and "tree" not in base(), f"a base that was asked for a minute ago and never came is given up: no size, and nobody waits for it ({time.monotonic() - began:.1f} seconds)", f"{size} {base()}")
+    check()
+    ask()
+    (shop / "one.txt").write_text("and after the next check\n")
+    w.same("and after your next check there is a size again", finish(), [1, 1, 1])
+    check()
+    fire("UserPromptSubmit", prompt="Which one?")
+    fire("PermissionRequest", tool_name="AskUserQuestion", tool_input={"questions": [{"question": "Tea or coffee?"}]})
+    w.wait_for("the files as they were at the request", base)
+    first = base()["at"]
+    (shop / "one.txt").write_text("while it asks\n")
+    finish()
+    fire("UserPromptSubmit", prompt="And?")
+    fire("PermissionRequest", tool_name="AskUserQuestion", tool_input={"questions": [{"question": "Milk?"}]})
+    w.same("work can be checked while its Claude waits for your answer", check(one="talk-one"), "True")
+    w.wait_for("the files as they were at the check", lambda: base() and base()["at"] > first)
+    (shop / "after-the-answer.txt").write_text("x\n")
+    w.same("and what it does after your answer is counted from that check on", finish(), [1, 1, 0])
+    check()
+    ask()
+    (shop / "one.txt").write_text("slow and gone\n")
+    fire("Stop", env=held, last_assistant_message="Done")
+    fire("SessionEnd", reason="exit")
+    w.record("tree" in entry().get("base", {}), "a Claude that leaves right after it finished takes the files as they were along to its work to check", str(entry()))
+    w.check("so the size still comes, although the tab knows nothing of it any more", lambda: entry()["size"][:1] == [1], 25)
+    fire("SessionStart", source="resume")
 
     # a Mac, where Git can be a stand-in that asks to install it
     m.shutil = type("Which", (), {"which": staticmethod(lambda name, path=None: "/usr/bin/git")})
@@ -3015,6 +3086,18 @@ def install(w):
         said = run("uninstall").stdout
         locked.chmod(0o700)
         w.record("could not remove ~/.local/state/claude-sidebar" in said and "Removed: ~/.local/state" not in said, "what cannot be removed is not called removed", said)
+        folder, run = home("notes-elsewhere-stay", SETUP_SYSTEM="Linux")
+        other = w.home / "other-disk-locked"
+        (other / "default-0123abcd").mkdir(parents=True)
+        (other / "default-0123abcd/for-you.json").write_text("text")
+        run()
+        (folder / ".local/state").mkdir(parents=True)
+        (folder / ".local/state/claude-sidebar").symlink_to(other)
+        (other / "default-0123abcd").chmod(0o500)
+        done = run("uninstall")
+        (other / "default-0123abcd").chmod(0o700)
+        w.record(not done.returncode and "Traceback" not in done.stderr and "could not remove ~/.local/state/claude-sidebar" in done.stdout and not (folder / ".local/bin/claude-sidebar").exists(),
+                 "nor does a file behind that link that cannot be removed stop uninstalling", done.stdout[-600:] + done.stderr[-600:])
 
     mine = {".tmux.conf": "set -g mouse on\n\n# Plugins\nset -g @plugin 'tmux-plugins/tpm'\nrun '~/.tmux/plugins/tpm/tpm'\n",
             ".config/ghostty/config.ghostty": "font-size = 14\ninitial-command = fish\n",

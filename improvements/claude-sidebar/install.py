@@ -180,7 +180,10 @@ def forget():
     there = [path for path in (STATE, CHOSEN) if os.path.lexists(path)]
     if linked:
         for path in ours():
-            shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink()
+            try:
+                shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink()
+            except OSError:
+                pass                        # it stays, and the last lines say so
             try:
                 path.parent.rmdir()         # stays when something of yours is in it
             except OSError:
