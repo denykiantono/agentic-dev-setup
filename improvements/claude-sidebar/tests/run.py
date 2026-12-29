@@ -1023,33 +1023,41 @@ def alive_(w):
     changes = (frames() - old) / 4
     w.record(0.6 <= changes <= 3, f"with one Claude at work the picture changes {changes:.1f} times a second: 1 to 3 are meant", text()[-800:])
     w.record(max(map(len, text().split("\x1b[?2026h")[old + 1:]), default=0) < 200 and "\x1b[2J" not in text(), "and only the few cells of its screen that differ are sent, never the whole pane", text()[-1500:])
-    stop, seen = threading.Event(), []
-
-    def watch():
-        while not stop.is_set():
-            seen.append((time.monotonic(), w.left()))
-            time.sleep(0.03)
-    colours = lambda: "38;2;166;227;161" in text()          # the green of Finished
-    w.record(not colours(), "so far no figure got up")
-    watcher = threading.Thread(target=watch)
-    watcher.start()
-    w.claude("alpha:two.1", "done", "Task two", 0, said="It works")
-    until(colours)
-    time.sleep(3)
-    stop.set()
-    watcher.join()
     v = load_views(w)
-    names = ["desk", "stand", "cheer", "done"]
-    shown = [pose_of(v, picture, "two", names) for _, picture in seen]
-    first, last = next((t for (t, _), pose in zip(seen, shown) if pose in names[:3]), 0), next((t for (t, _), pose in list(zip(seen, shown))[::-1] if pose in names[:3]), 0)
-    order = [pose for pose, before in zip(shown, [None] + shown) if pose and pose != before]
-    w.record(order in (names, names[1:]) and 0.4 < last - first < 2.5, f"a Claude that finishes gets up from its desk, cheers and rests, in {last - first:.1f} s", str(order))
+
+    def movement(tab, state, colour, poses, moving):
+        """What its figure does when this Claude gets this status: the poses in their order, and how long it is in one of those that only the movement has."""
+        stop, seen = threading.Event(), []
+
+        def watch():
+            while not stop.is_set():
+                seen.append((time.monotonic(), w.left()))
+                time.sleep(0.03)
+        there = lambda: "38;2;" + colour in text()
+        w.record(not there(), f"so far no figure got up in the colour of {state}")
+        watcher = threading.Thread(target=watch)
+        watcher.start()
+        w.claude(f"alpha:{tab}.1", state, f"Task {tab}", 0, "Tea or coffee?" if state == "needs" else "", said="It works", kind="question" if state == "needs" else "")
+        until(there)
+        time.sleep(3)
+        stop.set()
+        watcher.join()
+        shown = [pose_of(v, picture, tab, poses) for _, picture in seen]
+        times = [when for (when, _), pose in zip(seen, shown) if pose in moving]
+        return [pose for pose, before in zip(shown, [None] + shown) if pose and pose != before], times[-1] - times[0] if times else 0
+    order, took = movement("two", "done", GREEN, ["desk", "stand", "cheer", "done"], ["desk", "stand", "cheer"])
+    w.record(order in (["desk", "stand", "cheer", "done"], ["stand", "cheer", "done"]) and 0.4 < took < 1.5, f"a Claude that finishes gets up from its desk, cheers and rests, in {took:.1f} s", str(order))
     old = len(text())
     w.inner("select-window", "-t", "alpha:two")
     until(lambda: w.here("two"))
     w.inner("select-window", "-t", "alpha:home")
     time.sleep(2)
     w.same("it does that only once: nothing moves when you look at it later", re.findall("38;2;" + GREEN, text()[old:]), [])
+    order, took = movement("three", "needs", PEACH, ["desk", "rise", "needs", "wave"], ["desk", "rise", "wave"])
+    want = [pose for pose, before in zip(v.ONCE["stand"], [None] + v.ONCE["stand"]) if pose != before]
+    rest = iter(want)                       # a slow computer can miss one of them, but none comes in another place
+    w.record(all(pose in rest for pose in order) and "rise" in order and order.count("wave") > 1 and order[-1:] == ["needs"] and 0.8 < took < 2.5,
+             f"one that starts to need you stands up and waves, in {took:.1f} s", f"{order}, {want} is meant")
     w.claude("alpha:one.1", "idle")
     until(lambda: "Working" not in w.left())
     time.sleep(1.2)
@@ -1474,6 +1482,13 @@ def rows_(w):
     m.put_away = lambda _, one: away.append(one) or ""
     s.key("x")
     w.same("x on finished work that began again in that moment does nothing, instead of putting a working Claude away", (away, s.note), ([], "It changed just now. Try it again."))
+    s = sidebar(moment(["work", "idle"]), "overview", "%0")
+    s.data["agents"][0].update(state="needs", status="needs", stored="needs", why="stopped: server error")
+    s.key("x")
+    w.same("nor is one put away that stopped with an error in that moment", (away, s.note), ([], "It changed just now. Try it again."))
+    s.picture(34, 47)
+    s.key("x")
+    w.same("once the picture says so, x does put it away", away, ["%0"])
     s = sidebar(moment(MIXED[:5]), "list", "%2")
     del s.data["sessions"][-1], s.data["agents"][-1]
     x = next(x for x in s.data["sessions"] for w_ in x["windows"].values() for a in w_["agents"] if a["target"] == "%2")
@@ -1500,6 +1515,64 @@ def rows_(w):
     for _ in range(9):
         s.key("\x1b[<64;8;4M")
     w.record(s.screen.shown == 0 or "%8" in [what for _, _, what in s.screen.spans], "scrolling back with the keyboard on a row ends, and never takes that row out of sight")
+
+    s, desks = sidebar(moment(["idle"] * 18), "overview", cols=100, rows=14), []
+    there = lambda: [what for _, _, _, what in s.screen.spots if what.startswith("desk-")]
+    while not desks or there() != desks[-1] and len(desks) < 20:
+        desks.append(there())
+        s.key("\x1b[<65;8;4M")
+    w.same("in a wide and low window every desk comes in sight, one row of desks for each step of the wheel", ([one for row in desks for one in row], len(desks)), ([f"desk-%{n}" for n in range(18)], 6))
+    up = []
+    for _ in desks[1:]:
+        s.key("\x1b[<64;8;4M")
+        up.append(there())
+    w.same("and the same steps lead back", up, desks[-2::-1])
+    s = sidebar(moment(["idle"] * 3), "overview", cols=100, rows=14)
+    s.key("\x1b[<65;8;4M")
+    w.same("but never on to a place without a desk", len(there()), 3)
+
+    # who needs you, one after the other
+    data = moment(["work", "needs", "needs", "needs", "needs", "done"])
+    for n, (since, more) in enumerate(((100, {"kind": "question"}), (900, {"kind": "", "why": "stopped: server error", "away": True, "state": "idle"}), (300, {"kind": "question"}), (200, {"kind": "permission"})), 1):
+        data["agents"][n].update(since=data["now"] - since, **more)
+    s, went = sidebar(data, "overview"), []
+    s.refresh = lambda: None
+    s.go = lambda one: went.append(one) or [a.update(here=a["target"] == one) for a in s.data["agents"]]
+    for _ in range(4):
+        s.key("n")
+    w.same("n goes to the one that has waited longest, then to the one after it, and after the last to the first again; it passes over one that you put away", went, ["%3", "%4", "%1", "%3"])
+    data = moment(["work", "needs", "done"])
+    data["agents"][1].update(kind="", why="stopped: server error", away=True, state="idle", since=data["now"] - 900)
+    s, went = sidebar(data, "overview"), []
+    s.refresh, s.go = lambda: None, went.append
+    s.key("n")
+    w.same("with only one that stopped with an error and that you put away, n says that nothing needs you", (went, s.note), ([], "Nothing needs you."))
+    s.note = ""
+    s.start_keyboard()
+    w.same("and the keyboard starts on finished work", s.cursor, "%2")
+    s.leave()
+    for view in ("overview", "list", "foryou"):
+        s.view = view
+        s.picture(60, 47)
+        text = " ".join(words(s))
+        w.record("needs you" not in text.replace("next who needs you", "").replace("Nothing needs you", "") and "waiting above" not in text and "next who needs you" not in text and "For you 0" not in text,
+                 f"nor does the view {view} count it", "\n".join(words(s)))
+
+    # a note that cannot be kept
+    for label, fails in (("cannot be written", lambda *_: ""), ("fails", lambda *_: 1 / 0)):
+        s, keep = sidebar(moment(["work"]), "overview", "%0"), m.add_note
+        m.add_note = fails
+        for key in ["t", *"milk", "\r"]:
+            s.key(key)
+        s.data["now"] = time.time()
+        s.picture(34, 47)
+        text = " ".join(words(s))
+        w.record(s.typing == "milk" and "milk▏" in text and "Could not keep the note." in text, f"when the store {label}, the note stays on its line and the list says so", text)
+        m.add_note = keep
+    m.add_note = lambda *_: "id"
+    s.key("\r")
+    w.same("and once it can be kept, nothing says otherwise", (s.typing, s.note), (None, ""))
+    m.add_note = keep
 
     # what the list knows beside the Claudes
     s = sidebar(moment(["work", "idle"]), "overview", "%0")
@@ -1531,6 +1604,9 @@ def rows_(w):
         s.notice_a_break(used)
         seen.append(s.away)
     w.same("fifteen minutes without a key count as a break, and what happened meanwhile is shown for ten minutes", seen, [None, None, None, [now - 4100, now], [now - 4100, now], None])
+    s.away = [now - 4100, now]
+    s.key("\x1b")
+    w.same("Esc takes it away", (s.away, "While you were away" in " ".join(words((s.picture(34, 47), s)[1]))), (None, False))
     s.away = [now - 4100, now]
     text = " ".join(" ".join(s.drawing.picture(s.moment(), 34, 47).text()).split())
     w.record("While you were away" in text, "it stands over the Overview then", text)
@@ -1582,13 +1658,15 @@ def rows_(w):
         busy.output(34, 47)
         took.append(time.perf_counter() - started)
     w.record(statistics.median(took) < 0.05, f"a picture of 12 Claudes in 47 rows is laid out, drawn and compared in {statistics.median(took) * 1000:.1f} ms", str(took))
+    long = sidebar(moment(["needs", "work"], here=1), cursor="%0")          # made once: loading the file that draws is no part of drawing
     for label, sign in (("without a space", "x"), ("of short words", "ab ")):
         took = []
         for n in range(5):                      # another text each time, because one that was drawn before is remembered
             asks = moment(["needs", "work"], here=1)
             asks["agents"][0].update(why="Allow this command?", command=(str(n) + sign * 1500)[:1500])
+            long.data = asks
             started = time.perf_counter()
-            sidebar(asks, cursor="%0")
+            long.picture(34, 47)
             took.append(time.perf_counter() - started)
         w.record(statistics.median(took) < 0.05, f"a command of 1500 letters {label} is drawn in {statistics.median(took) * 1000:.1f} ms", str(took))
 
@@ -1916,14 +1994,20 @@ def limit_(w):
         w.same(f"{label} needs you", options("state", "why", "paused", "until"), ("needs", "stopped: " + error.replace("_", " "), "", ""))
     times = json.loads(w.ask_program("json.dumps([m.next_time(text, now) - now for now in [int(time.mktime((2026, 3, 3, 15, 0, 0, 0, 0, -1)))] for text in "
                                      "('3:45pm', '12am', '17:30 (Europe/Oslo)', '2:58pm', 'Wed 1:00am', 'Tue 9am', 'Mon 12:00am', 'soon', '25:00', '7', '3:45\u2026', '3:45 \u2026', '3:45p\u2026')])"))
+    w.same("just after midnight, a time of a few minutes ago is still that one, not the one of the coming evening",
+           json.loads(w.ask_program("json.dumps([m.next_time(text, now) - now for now in [int(time.mktime((2026, 3, 3, 0, 1, 0, 0, 0, -1)))] for text in ('11:58pm', '23:58', 'Mon 11:58pm', '11:50pm', '12:03am')])")), [-180, -180, -180, 85740, 120])
     w.same("times are read as people write them; 0 where there is none, where it is cut off, or when it is a day or more away",
            [t if t > -10 ** 6 else 0 for t in times], [2700, 32400, 9000, -120, 36000] + [0] * 8)
 
     found = json.loads(w.ask_program("json.dumps([m.waits(['some answer', '  continuing automatically ' + text, '> '], now - 600, now, known)[1] - now for now in [int(time.mktime((2026, 3, 3, 15, 0, 0, 0, 0, -1)))] for text, known in "
                                      "(('at 3:40pm', 0), ('at 15:40', 0), ('in 5 minutes', 0), ('in 2h 10m', 0), ('in 1 hour and 5 minutes · esc to cancel', 0), ('in 5 minutes', now + 280), ('in 5 minutes', now - 300), ('in 5 minutes', now + 9000), "
-                                     "('in 5 min…', 0), ('in a while', 0), ('in 3 days', 0), ('when the limit is over', 0), ('at noon', 0), ('at 25:00', 0), ('', 0))])"))
+                                     "('in 5 min…', 0), ('in a while', 0), ('in 3 days', 0), ('when the limit is over', 0), ('at noon', 0), ('at 25:00', 0), ('', 0), "
+                                     "('in 2h 10…', 0), ('in 2h 1', 0), ('in 2h …', 0), ('in 1 hour, 5…', 0), ('in 1 hour and 5 min…', 0), ('in 1 hour 5 mi…', 0), ('in 2h 10…', now + 9120))])"))
     w.same("a wait says its end as a time or as how long it takes, and that does not move with every look", found[:8], [2400, 2400, 300, 7800, 3900, 280, -300, 300])
-    w.same("said in any other way, or cut off, it is a wait whose end is not known", [t if t > -10 ** 6 else 0 for t in found[8:]], [0] * 7)
+    w.same("said in any other way, or cut off, it is a wait whose end is not known", [t if t > -10 ** 6 else 0 for t in found[8:]], [0] * 14)
+    rough = json.loads(w.ask_program("json.dumps([m.waits(['continuing automatically in ' + text], now, now, now + known)[1] - now for now in [1772546400] for text, known in "
+                                     "(('2 hours', 9120), ('2h', 7300), ('2h 32m', 9120), ('2h 30m', 9120), ('2 hours', 18000))])"))
+    w.same("a time that says less than what is known leaves that as it is, and one that really differs is taken", rough, [9120, 7300, 9120, 9000, 7200])
 
     # how it goes on
     hit = lambda: fail(f"You've hit your session limit · resets {clock(7200)}")
@@ -2355,7 +2439,13 @@ def store_(w):
     w.same("finished work is checked, not put away", (away("t4"), options("away", tab="t4")), ("Its work is not checked yet", ("1",)))
     fire("UserPromptSubmit", "t4", prompt="Work on")
     fire("StopFailure", "t4", error="server_error")
+    race = do(f"m.put_away(data, '{panes['t4']}')", before="data['agents'][[a['window'] for a in data['agents']].index('t4')].update(status='work', stored='work', why='')")
+    w.same("but not when it stopped just after the list looked, because then you have not seen that", (race, options("away", tab="t4")), ("It changed just now. Try it again", ("",)))
     w.same("one that something stopped can be put away: it asks nothing", (away("t4"), w.facts()["t4"]["away"], watched()["t4"]), ("", True, "idle"))
+    old = do(f"m.put_away(data, '{panes['t4']}')", before=f"data['agents'][[a['window'] for a in data['agents']].index('t4')].update(pid='99999999', status='idle', stored='idle', since=0), "
+             f"m.tmux('set', '-p', '-t', '{panes['t4']}', '@claude_pid', '99999999', server=m.SERVER)")
+    w.same("also one of which only an earlier Claude in its tab left something", (old, options("away", tab="t4")), ("", ("99999999",)))
+    put("pid", str(os.getpid()), tab="t4")
     fire("SessionStart", "t4", source="clear", session_id="talk-t4")
     w.same("a new conversation starts in sight", options("away", tab="t4"), ("",))
     limit = f"You've hit your session limit · resets {time.strftime('%H:%M', time.localtime(time.time() + 7200))}"
@@ -2876,6 +2966,25 @@ def change(w):
     w.record("tree" in entry().get("base", {}), "a Claude that leaves right after it finished takes the files as they were along to its work to check", str(entry()))
     w.check("so the size still comes, although the tab knows nothing of it any more", lambda: entry()["size"][:1] == [1], 25)
     fire("SessionStart", source="resume")
+
+    # what d shows of it
+    socket = w.inner("display", "-p", "#{socket_path}")
+    why_not = lambda tab: w.ask_program(f"m.changed_since('{panes[tab]}', '{socket}')[0]").strip()
+    check()
+    ask()
+    git("switch", "-qc", "third")
+    w.same("d says so when another branch is open since the request", why_not("one"), "No changes to show: another branch is open there now.")
+    git("switch", "-q", "main")
+    simple = home / "repositories/simple"
+    simple.mkdir()
+    fire("SessionStart", "four", source="startup", cwd=simple)
+    ask("four", cwd=simple)
+    w.same("and when the folder is not under Git", why_not("four"), "No changes to show: this folder is not under git.")
+    for name, text in (("-", "in the file called minus"), ("p", "in p"), ("q", "in q")):
+        (shop / name).write_text(text + "\n")
+    w.start(f"{w.program} changes {panes['one']}", TMUX=w.hook_env(panes["one"])["TMUX"], PATH=held["PATH"], SLOW="0.4", GIT_PAGER="sed -n p")
+    w.check("a pager that ends by itself leaves the changes in sight until a key, however long Git takes", lambda: "+in q" in w.screen() and "Press a key to close this." in w.screen(), 25)
+    w.record("+in the file called minus" in w.screen(), "and a new file with the name - is shown as every other", w.screen())
 
     # a Mac, where Git can be a stand-in that asks to install it
     m.shutil = type("Which", (), {"which": staticmethod(lambda name, path=None: "/usr/bin/git")})
@@ -4811,6 +4920,21 @@ def used(w):
         w.type(" ")
         until(lambda: "Changes of" not in w.screen())
 
+    (w.home / ".gitconfig").write_text(f"[core]\n\tpager = tee {page} | cat\n")
+    page.write_text("")
+    w.keyboard()
+    w.type("vv")
+    until(lambda: w.view() == "For you")
+    w.go_to("Dark mode")
+    w.type("d")
+    w.check("d works for work whose tab is closed", lambda: "+new line" in plain(page.read_text()) and "Changes of dark-mode" in w.screen())
+    w.type(" ")
+    until(lambda: "Changes of" not in w.screen())
+    w.keyboard()
+    w.type("v")
+    until(lambda: w.view() == "Overview")
+    w.back()
+
     # n, u and x
     stage.fire(sid["checkout-tests"], "Interrupt", source="user", reason="stop")
     w.inner("select-window", "-t", "docs-site:architecture-overview-page")
@@ -4942,9 +5066,101 @@ def used(w):
         w.type(key)
     time.sleep(0.6)
     w.record("Update not complete." in w.left() and w.has("docs-site") and w.width() == 34, "and no key ends that list or closes anything", w.left())
+    views_.unlink()
+    subprocess.run([w.program, "reload"], env=w.env)
+    w.check("also when that file is not there at all", lambda: "Update not complete." in w.left() and re.search("Working +checkout-tests", w.left()))
+    w.type("\x1b[I")
+    until(w.focused)
+    stage.fire(sid["checkout-tests"], "Stop", last_assistant_message="Done.")
+    w.check("then one that finishes is shown there", lambda: re.search("Finished +checkout-tests", w.left()))
+    stage.fire(sid["changelog-script"], "PermissionRequest", tool_name="AskUserQuestion", tool_input={"questions": [{"question": "Tea or coffee?"}]})
+    w.check("and one that starts to need you", lambda: re.search("Needs you +changelog-script", w.left()))
+    time.sleep(1.5)
+    w.record("Update not complete." in w.left() and w.width() == 34, "and neither of them ends the list", w.screen())
     views_.write_text(whole)
     subprocess.run([w.program, "reload"], env=w.env)
     w.check("after the whole update it is itself again", lambda: w.view() == "Overview" and "Update" not in w.left())
+
+
+def steady(w):
+    """What must never end the list or make its keys useless, and what it keeps when it does end. It runs in a terminal of its own here."""
+    folder, about = w.home / "steady", dict(cols=34, rows=47, CLAUDE_SIDEBAR_VIEW="overview")
+    folder.mkdir()
+    file = lambda: next(w.home.glob(f".local/state/claude-sidebar/{w.names['inner']}-*/for-you.json"), None)
+    kept = lambda: json.loads(file().read_text())
+    (folder / "list.sh").write_text(f"echo $$ > {folder}/pid\nexec {w.program} list\n")
+    listed = lambda **env: w.start(f"sh {folder}/list.sh", **about, **env)
+
+    own = w.names["term"]
+
+    def yours(do):
+        """Do this in a second terminal, the one that you work in. The list is in the first one."""
+        w.names["term"] = w.names["second"] = own + "-2"
+        do()
+        w.names["term"] = own
+
+    def work():
+        w.session("alpha", "home", "one", "two")
+        w.claude("alpha:one.1", "work", "Task one", 60)
+        w.claude("alpha:two.1", "idle", "Task two", 60)
+        yours(lambda: w.start(f"{shlex.quote(TMUX)} -L {w.names['inner']} attach -t alpha", cols=100, rows=30))
+
+    # tmux goes away and comes back
+    listed()
+    w.check("without a tmux the list says so", lambda: "tmux is not running." in w.left())
+    work()
+    w.check("and shows the Claudes once there is one", lambda: w.word("one") == "Working")
+    w.type("tbuy milk")
+    until(lambda: "buy milk" in w.left())
+    w.inner("kill-server")
+    w.check("when tmux ends, with a Claude at work, the list stays and says so", lambda: "tmux is not running." in w.left())
+    w.type("\r")
+    time.sleep(0.5)
+    work()
+    w.check("it goes on when tmux is there again, and the note that was typed is still there", lambda: w.word("one") == "Working" and "buy milk▏" in w.left())
+    w.type("\r")
+    w.check("and can be kept then", lambda: [one["text"] for one in kept()["notes"]] == ["buy milk"])
+
+    # keys that arrive together, or in parts
+    w.type("tabc\x1bv")
+    w.check("Esc drops a note also when another key follows at once", lambda: "Your note:" not in w.left())
+    w.same("and that key does nothing, because Alt with a letter looks the same", w.view(), "Overview")
+    for extra in (1016, 1017, 1018):
+        w.type("t")
+        until(lambda: "Your note:" in w.left())
+        w.type(f"\x1b[200~{'a' * extra}\x1b[201~")
+        until(lambda: "aaaa" in w.left())
+        time.sleep(0.3)
+        w.type("\x1b")
+        w.check(f"after a paste of {extra} letters the keys are keys again", lambda: "Your note:" not in w.left(), 3)
+
+    # a tmux that does not answer in time
+    (folder / "bin").mkdir()
+    (folder / "bin/tmux").write_text(f"#!/bin/sh\ncase \"$*\" in *' set -p -t '*' @claude_seen '*) [ -e {folder}/late ] || {{ touch {folder}/late; exec sleep 7; }};; esac\nexec {shlex.quote(TMUX)} \"$@\"\n")
+    (folder / "bin/tmux").chmod(0o755)
+    listed(PATH=str(folder / "bin") + os.pathsep + w.env["PATH"])
+    until(lambda: w.word("one") == "Working")
+    w.claude("alpha:home.1", "done", "Task home", 5, said="It works")
+    w.wait_for("the moment in which tmux does not answer", (folder / "late").exists)
+    w.check("a tmux that does not answer for five seconds does not end the list, which does what it wanted a look later", lambda: w.option("alpha:home.1", "seen") and w.word("home") == "Finished" and w.word("one") == "Working", 12)
+
+    # when you last used the terminal
+    used = lambda: int(w.inner("list-clients", "-F", "#{client_activity}") or 0)
+    for how, stop in (("you press q", lambda: w.type("q")), ("it is stopped", lambda: os.kill(int((folder / "pid").read_text()), signal.SIGTERM)), ("its window is closed", lambda: w.term("kill-server"))):
+        listed()
+        until(lambda: w.word("one") == "Working" and kept().get("seen"))
+        time.sleep(1.2)
+        yours(lambda: w.type(" "))
+        until(lambda: used() > kept()["seen"])
+        last, before = used(), kept()["seen"]
+        time.sleep(1.3)                     # it looks once a second
+        stop()
+        w.record(before < last and until(lambda: kept()["seen"] == last, 5), f"when {how}, the list still stores when you last used the terminal", str((before, last, kept()["seen"])))
+    file().write_text(json.dumps(dict(kept(), seen=kept()["seen"] - 1200)))
+    listed()
+    w.check("a list that starts twenty minutes after that shows what happened meanwhile", lambda: "While you were away · 20m" in w.left())
+    w.type("\x1b")
+    w.check("until you press Esc", lambda: "While you were away" not in w.left() and w.word("one") == "Working", 5)
 
 
 def demo(w):
@@ -5016,7 +5232,7 @@ def demo(w):
 GROUPS = {"hooks": (hooks, "list"), "map": (map_, "list"), "manage": (manage, "list"), "cards": (cards, "list"), "notify": (notify, "list"),
           "turns": (turns, "list"), "next": (next_, "list"), "outside": (outside, "list"), "size": (size_, "list"), "alive": (alive_, "list"),
           "names": (names, "list"), "poke": (poke, "list"), "leave": (leave, "list"), "tabs": (tabs, "list"), "rows": (rows_, "list"), "facts": (facts_, "list"), "limit": (limit_, "list"), "store": (store_, "list"), "change": (change, "list"),
-          "frame": (frame, "list"), "ghostty": (ghostty, "list"), "install": (install, "list"), "pictures": (pictures, "list"), "live": (live, ""), "used": (used, ""), "demo": (demo, "")}
+          "frame": (frame, "list"), "ghostty": (ghostty, "list"), "install": (install, "list"), "pictures": (pictures, "list"), "live": (live, ""), "used": (used, ""), "steady": (steady, "overview"), "demo": (demo, "")}
 
 
 def run_group(name):

@@ -379,7 +379,7 @@ def next_time(text, now):
     day, hour, minute = (found[1] or "").lower(), int(found[2]), int(found[3] or 0)
     hour = hour % 12 + 12 * (found[4].lower() == "pm") if found[4] else hour
     today = time.localtime(now)
-    for ahead in range(8 if hour < 24 and minute < 60 else 0):
+    for ahead in range(-1, 8 if hour < 24 and minute < 60 else -1):            # from yesterday on: just after midnight, a few minutes ago was then
         at = time.mktime((today.tm_year, today.tm_mon, today.tm_mday + ahead, hour, minute, 0, 0, 0, -1))
         if at > now - 300 and (not day or time.strftime("%w", time.localtime(at)) == str(("sun", "mon", "tue", "wed", "thu", "fri", "sat").index(day))):
             return int(at) if at - now < 86400 else 0           # a few minutes ago is not tomorrow: it is ending right now
@@ -459,10 +459,12 @@ def asking(lines):
 
 
 def duration(text):
-    """The seconds that a text starts with, such as "5 minutes" or "2h 10m". 0 when it says it in another way, is cut off, or is a day or more."""
-    found = re.match(r"(?:\d+ ?(?:h|hours?|hrs?|m|minutes?|mins?|s|seconds?|secs?)\b(?:, | and | )?)+(?![\w…])", text, re.I)
-    seconds = sum(int(n) * {"h": 3600, "m": 60, "s": 1}[unit.lower()] for n, unit in re.findall(r"(\d+) ?([hms])", found[0], re.I)) if found else 0
-    return seconds if seconds < 86400 else 0
+    """The seconds that a text starts with, such as "5 minutes" or "2h 10m", and those of the smallest unit in it, which is how exact it is.
+    0 when it says it in another way, is a day or more, or is cut off: also where a number or "…" follows the last whole part ("2h 10…")."""
+    found = re.match(r"(?:\d+ ?(?:h|hours?|hrs?|m|minutes?|mins?|s|seconds?|secs?)\b(?:, | and | )?)+(?![\w…])(?!(?:,| and)?\s*(?:\d|\w*…))", text, re.I)
+    parts = [(int(n), {"h": 3600, "m": 60, "s": 1}[unit.lower()]) for n, unit in re.findall(r"(\d+) ?([hms])", found[0], re.I)] if found else []
+    seconds = sum(n * unit for n, unit in parts)
+    return (seconds, min(unit for _, unit in parts)) if 0 < seconds < 86400 else (0, 0)
 
 
 def waits(lines, began, now, known=0):
@@ -473,8 +475,8 @@ def waits(lines, began, now, known=0):
     found = re.search(r"continuing (?:shortly|autom\w*)(?: (at|in) (.{1,40}))?", " ".join(lines), re.I)
     if not found or found[1] != "in":
         return bool(found), next_time(found[2] or "", began) if found else 0
-    length = duration(found[2])
-    same = known and length and min(abs(began + length - known), abs(now + length - known)) <= 90
+    length, exact = duration(found[2])
+    same = known and length and min(abs(began + length - known), abs(now + length - known)) <= max(90, exact)          # "2 hours" can be anything up to three
     return True, known if same else int(now) + length if length else 0
 
 
@@ -1131,7 +1133,7 @@ def change_parts(git, base, found, colours):
             large = os.lstat(os.path.join(git.folder, name)).st_size > LARGE
         except OSError:
             continue                    # it is gone since it was counted
-        yield f"\n{tidy(readable(name), 400)} is new, and too large to show here.\n".encode() if large else git.ask(*how, "--no-index", "--", "/dev/null", name, differs=True)
+        yield f"\n{tidy(readable(name), 400)} is new, and too large to show here.\n".encode() if large else git.ask(*how, "--no-index", "--", "/dev/null", "./-" if name == "-" else name, differs=True)       # to Git a "-" alone is what comes in
 
 
 def pager(folder):
@@ -1147,17 +1149,21 @@ def show_changes(one):
     socket = os.environ.get("TMUX", "").split(",")[0] or (tmux("display", "-p", "#{socket_path}", server=SERVER) or "").strip()
     signal.signal(signal.SIGINT, lambda *_: None)           # Ctrl+C is for the pager. Ignored here, it would be ignored there too
     why_not, git, base, found = changed_since(one, socket)
-    program, started = "" if why_not else pager(git.folder), time.monotonic()
+    program, started = "" if why_not else pager(git.folder), 0
     if program:
         reader = subprocess.Popen(program, shell=True, stdin=subprocess.PIPE, env={"LESS": "RX", "LV": "-c", **os.environ})
         try:
             with reader.stdin:
                 for part in change_parts(git, base, found, settings()["theme"] != "none"):
                     reader.stdin.write(part)
-        except (NoSize, OSError, subprocess.TimeoutExpired):
+                    started = started or time.monotonic()
+            started = time.monotonic()  # it has everything now. The time that Git took for that is not time in which you read
+        except BrokenPipeError:
             pass                        # you closed it before it had everything
+        except (NoSize, OSError, subprocess.TimeoutExpired):
+            started = time.monotonic()
         reader.wait()
-        if time.monotonic() - started > 1:
+        if started and time.monotonic() - started > 1:
             return
     elif why_not:
         print(why_not)
@@ -1801,8 +1807,10 @@ def put_away(data, pane):
         return "It still needs an answer"
     if a["status"] == "done":
         return "Its work is not checked yet"
-    # The question that you have answered is still there until the tool is done, because no hook tells that you did.
-    open_ = f"#{{&&:#{{==:#{{@claude_pid}},{a['pid']}}},#{{||:#{{@claude_answered}},#{{?#{{@claude_kind}},0,1}}}}}}"
+    # The question that you have answered is still there until the tool is done, because no hook tells that you did. In every other case
+    # tmux compares the whole status with the one that the list knew, because one that just stopped with an error has to stay in sight.
+    known = f"#{{&&:#{{==:#{{@claude_state}},{a['stored'] if a['told'] else ''}}},#{{==:#{{@claude_since}},{a['since'] or ''}}}}}" if alive(a["pid"]) else "1"         # what a Claude that is gone left on the pane is not read
+    open_ = f"#{{&&:#{{==:#{{@claude_pid}},{a['pid']}}},#{{||:#{{@claude_answered}},#{{&&:#{{?#{{@claude_kind}},0,1}},{known}}}}}}}"
     return "" if change_if(pane, open_, f"set -p -t {pane} @claude_away {a['pid']}") else "It changed just now. Try it again"
 
 
@@ -2097,14 +2105,21 @@ class Sidebar:
         """Seconds that a frame of the figures lasts: on a wide pane they are at a desk and do more."""
         return self.drawing.FRAME["lively" if self.size[0] >= self.drawing.WIDE and self.chosen["motion"] == "lively" else "calm"]
 
+    def beat(self):
+        """Which frame each figure is in now: when it is another one, a new picture is due. Without the file that draws, or while it fails, nothing moves."""
+        now = time.time()
+        return [int(now / self.frame_length()), *(int((now - start) / self.drawing.FRAME["once"]) for _, start in self.once.values())] if self.screen else []
+
     def pause(self):
         """How long the list may sleep: until the next look, or until a figure moves."""
         until, now = self.due - time.monotonic(), time.time()
-        if self.screen and self.once:
+        if not self.screen or not self.data:        # nothing is drawn that moves
+            return max(0, until)
+        if self.once:
             until = min(until, *(self.drawing.FRAME["once"] - (now - start) % self.drawing.FRAME["once"] for _, start in self.once.values()))
         # Only the Overview has figures, and only as long as a Working one is not a line of text there. A quiet one never moves.
-        if self.screen and self.chosen["motion"] != "still" and self.view == "overview" and self.screen.level < 4 \
-                and any(a.get("status") == "work" and not a.get("quiet") and not a["away"] for a in self.data["agents"] if self.data):
+        if self.chosen["motion"] != "still" and self.view == "overview" and self.screen.level < 4 \
+                and any(a.get("status") == "work" and not a.get("quiet") and not a["away"] for a in self.data["agents"]):
             until = min(until, self.frame_length() - now % self.frame_length())
         return max(0, until)
 
@@ -2145,16 +2160,21 @@ class Sidebar:
             self.lay_out()
             return self.screen.lines()
         except Exception:
-            self.screen, self.targets, self.cursor = None, [], None
-            return fallback(self.data, cols, rows)
+            return self.plain_list(cols, rows)
+
+    def plain_list(self, cols, rows):
+        self.screen, self.targets, self.cursor = None, [], None
+        return fallback(self.data, cols, rows)
 
     def output(self, cols, rows):
         """What to send to the terminal: only what differs from what it shows."""
-        lines = self.picture(cols, rows)
+        lines, fresh = self.picture(cols, rows), ""
         if self.screen:
-            fresh = self.screen.changes(self.sent if isinstance(self.sent, type(self.screen)) else None)
-            self.sent = self.screen
-        else:
+            try:
+                fresh, self.sent = self.screen.changes(self.sent if isinstance(self.sent, type(self.screen)) else None), self.screen
+            except Exception:
+                lines = self.plain_list(cols, rows)
+        if not self.screen:
             known = self.sent if isinstance(self.sent, list) and len(self.sent) == rows else [None] * rows
             fresh = "".join(f"\x1b[{i + 1};1H\x1b[0m\x1b[2K{line}" for i, line in enumerate(lines) if line != known[i])
             self.sent = lines
@@ -2200,7 +2220,7 @@ class Sidebar:
         self.keyboard = True
         if self.cursor or not self.data:
             return
-        oldest = lambda status: sorted((a for a in self.data["agents"] if a.get("status") == status), key=lambda a: a["since"])
+        oldest = lambda status: sorted((a for a in self.data["agents"] if a.get("status") == status and not a["away"]), key=lambda a: a["since"])
         first = [a["target"] for a in oldest("needs") or oldest("done")] + [self.is_here()]
         names = [name for one in first if one for name in [one, *self.same_as(one)]]
         self.cursor = next((name for name in names if name in self.targets), next(iter(self.targets), None))
@@ -2242,7 +2262,7 @@ class Sidebar:
         self.refresh()
         if not self.data:
             return
-        needs = sorted((a for a in self.data["agents"] if a.get("status", a["state"]) == "needs"), key=lambda a: a["since"])
+        needs = sorted((a for a in self.data["agents"] if a.get("status", a["state"]) == "needs" and not a["away"]), key=lambda a: a["since"])
         at = next((i for i, a in enumerate(needs) if a["here"]), -1)
         others = needs[at + 1:] + needs[:max(at, 0)]
         if others:
@@ -2265,6 +2285,8 @@ class Sidebar:
                 waiting = [t for t in self.targets if t == one or self.shown_as.get(t) in ("needs", "done")]
                 at = waiting.index(one) if one in waiting else 0
                 self.cursor = (waiting[at + 1:] or waiting[:at][::-1] or [one])[0]
+        elif claude and claude.get("status", claude["state"]) != self.shown_as.get(one):
+            self.say("It changed just now. Try it again.")
         elif claude:
             words = put_away(self.data, place)
             self.say(words + "." if words else "Put away. x on it in the List brings it back.")
@@ -2372,16 +2394,20 @@ class Sidebar:
         self.show(VIEW_NAMES[(VIEW_NAMES.index(self.view or VIEW_NAMES[0]) + 1) % len(VIEW_NAMES)])
 
     def type_note(self):
-        self.typing = ""
+        self.typing, self.note = "", ""
 
     def typed(self, key):
         """A key while you type a note: a letter is a letter there, whatever it does in the list."""
         if key in ("\x1b", "\x03"):
             self.typing = None
         elif key in ("\r", "\n"):
-            text, self.typing = self.typing, None
-            if text.strip() and not add_note(self.data, text, time.time()):
-                self.typing = text                      # so that it is not lost
+            try:
+                kept = not self.typing.strip() or self.data and add_note(self.data, self.typing, time.time())
+            except Exception:
+                kept = False
+            if kept:
+                self.typing, self.note = None, ""
+            else:                                       # it stays on the line, so that it is not lost
                 self.say("Could not keep the note.")
             self.due = 0
         elif key in ("\x7f", "\b"):
@@ -2405,10 +2431,10 @@ class Sidebar:
             self.cursor, self.at, self.trail = self.targets[near[0]], near[0], []
 
     def scroll(self, down):
-        """Three rows for one step of the wheel, counted from what is in sight. Back it goes by the same places, and every step moves the picture while there is more."""
+        """Three rows for one step of the wheel, or one row of desks, counted from what is in sight. Back it goes by the same places, and every step moves the picture while there is more."""
         if not self.screen or not self.screen.most:
             return
-        was, step = self.screen.shown, 3
+        was, step = self.screen.shown, self.screen.step
         if down:
             if was < self.screen.most:
                 trail = self.trail + [self.top]
@@ -2465,7 +2491,7 @@ class Sidebar:
         elif key == POKE:                       # you went to another tab: look now. It is not a key, so a question and a note stay open
             self.due = 0
         elif key == FOCUS_IN:
-            self.before = self.sent, time.monotonic()
+            self.before, self.pasting = (self.sent, time.monotonic()), False       # the end of a paste can have gone to another pane
             self.start_keyboard()
         elif key == FOCUS_OUT:                  # what you type as a note stays
             self.cursor = self.asking = self.meant = None
@@ -2538,14 +2564,17 @@ class Sidebar:
             write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b]2;Claude sidebar\x07" + ("\x1b[?1004h" if self.frame.on else ""))
             while True:
                 if time.monotonic() >= self.due:
-                    self.refresh()
+                    try:
+                        self.refresh()
+                    except Exception:           # for example a tmux that does not answer in time. The next look is a second later
+                        pass
                     changed = True
                 # A key that was pressed meanwhile was pressed for the picture that is still there, so it comes before a new one. When the
                 # keyboard comes with a click, that click follows at once.
                 ready = select.select([fd, wake_r], [], [], 0.03 if time.monotonic() - self.before[1] < 0.03 else 0)[0]
                 if fd not in ready:
                     size, now = tuple(os.get_terminal_size(fd)), time.time()
-                    step = [int(now / self.frame_length()) if self.drawing else 0, *(int((now - start) / self.drawing.FRAME["once"]) for _, start in self.once.values())]
+                    step = self.beat()
                     if changed or size != self.size or step != frame:
                         if self.data:
                             self.data["now"] = now
@@ -2563,9 +2592,14 @@ class Sidebar:
                     return
                 # Several keys can arrive in one read, so handle them one at a time. One that is not whole yet waits for its end.
                 keys = re.findall(r"\x1b\[[0-9;<?]*[@-~]|\x1b\[[0-9;<?]*$|\x1bO.|\x1b[!-~]|\x1b|.", rest + reader.decode(text), re.S)
-                rest = keys.pop() if keys and re.fullmatch(r"\x1b\[[0-9;<?]*", keys[-1]) else ""
+                rest, full = keys.pop() if keys and re.fullmatch(r"\x1b\[[0-9;<?]*", keys[-1]) else "", len(text) == 1024
                 for at, key in enumerate(keys):
-                    try:
+                    if key == "\x1b" and at == len(keys) - 1 and not rest and (self.pasting or full):
+                        rest = key              # not the key Esc: what it begins, such as the mark after a paste, comes with the next read
+                        break
+                    if re.fullmatch(r"\x1b[!-~]", key) and not self.pasting and (self.asking or self.typing is not None):
+                        key = "\x1b"            # Esc and a letter right after it, or Alt with that letter, which look the same. The letter
+                    try:                        # does nothing: with Alt, nobody meant that key of the list
                         if at and key != POKE:
                             self.picture(*self.size)            # the key before it can have changed what this one is about
                         if self.key(key):
@@ -2574,12 +2608,15 @@ class Sidebar:
                         self.asking = None
                         self.say("That did not work. Try it again.")
         finally:
-            write("\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[0m\x1b[?25h\x1b[?1049l")
-            termios.tcsetattr(fd, termios.TCSADRAIN, saved)
-            try:
-                self.keep_used()
-            except Exception:
-                pass
+            for s in (signal.SIGTERM, signal.SIGHUP):           # a second one must not stop this halfway
+                signal.signal(s, signal.SIG_IGN)
+            # Each by itself: when its window was closed the terminal is gone, and the time of the last use has to be kept all the same.
+            for last in (lambda: write("\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[0m\x1b[?25h\x1b[?1049l"),
+                         lambda: termios.tcsetattr(fd, termios.TCSADRAIN, saved), self.keep_used):
+                try:
+                    last()
+                except Exception:
+                    pass
 
     # What a key does. The help text above names each of them, and the checks compare the two.
     ALWAYS = {"\x1b": back, "q": quit, "\x03": quit, "a": leave,           # "a", so the shortcut that brought you here also takes you back

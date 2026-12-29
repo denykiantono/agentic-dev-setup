@@ -321,6 +321,7 @@ class Screen:
         self.order = []                                  # every thing of the list from top to bottom, also what is out of sight
         self.follow = None                               # the thing that has to be in sight although the keyboard is not on it
         self.level = self.end = self.top = self.shown = self.most = 0
+        self.step = 3                                    # how many rows one step of the wheel moves
 
     def blank(self):
         return [(" ", "NAME", self.bg, "")] * self.cols
@@ -811,7 +812,7 @@ class Facts:
         self.done_today = count(store.get("today"), "checked") + count(store.get("today"), "closed")
         past = store.get("yesterday")
         self.yesterday = (count(past, "finished"), count(past, "checked"), count(past, "waited") // 60) if isinstance(past, dict) and any(count(past, key) for key in ("finished", "checked", "waited")) else None
-        self.waiting = sum(a["state"] == "needs" for a in self.all)
+        self.waiting = sum(a["state"] == "needs" for a in self.shown)            # one that stopped with an error can be put away: it asks nothing
         self.count = len(self.work) + len(self.left) + len(self.own) + self.waiting         # the number on the tab
 
     def local(self, when):
@@ -836,7 +837,7 @@ class Facts:
         """The one-line answer to 'does anything need me', as (words, role, bold) pieces. "to check" is plain bright text: green there
         would read as "correct"."""
         count = lambda state: sum(a["state"] == state for a in self.all)
-        n = count("needs")
+        n = self.waiting
         parts = [("%d need%s you" % (n, "s" if n == 1 else ""), "w_needs", True)] if n else [(self.nothing().rstrip("."), "BODY", False)]
         parts += [("%d %s" % (count(state), word), "w_" + state, False) for state, word in (("work", "working"), ("paused", "paused")) if count(state)]
         return parts + [("%d to check" % len(self.work), "NAME", False)] * bool(self.work)
@@ -956,7 +957,8 @@ def instead_lines(f, cols):
                 + [("y close it", "NAME", False, "yes"), ("n keep it", "NAME", False, "no")])
     if f.typing is not None:
         text = wrap(f.typing + "▏", cols - 2, whole=True)[-6:] or ["▏"]
-        return [("Your note:", "QUIET_TEXT", False, "")] + [(line, "NAME", False, "") for line in text] + [(cut("Enter keep   Esc drop", cols - 2), "QUIET_TEXT", False, "")]
+        said = [(line, "NAME", True, "") for line in wrap(f.note, cols - 2, 4, whole=True)]          # that it could not be kept
+        return [("Your note:", "QUIET_TEXT", False, "")] + [(line, "NAME", False, "") for line in text] + said + [(cut("Enter keep   Esc drop", cols - 2), "QUIET_TEXT", False, "")]
     return [(line, "NAME", False, "") for line in wrap(f.note, cols - 2, 4, whole=True)]
 
 
@@ -1639,7 +1641,7 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0):
             y += step
         if gap and high <= y < low and band_gap(c, gap):     # the band goes on: the gap is its half row now
             c.cells[y - step] = [(half, cell[2], c.bg, "") if cell[2] != c.bg else cell for cell in gap]
-    claudes = {a["id"]: a["state"] for a in f.all}
+    claudes = {a["id"]: "" if a["state"] == "needs" and a["away"] else a["state"] for a in f.all}
     for edge, arrow, where, out in ([(first, "↑", "above", above)] * (at > 0) + [(limit - 1, "↓", "below", below)] * (at < most)) * said:
         states = [claudes[what] for what in dict.fromkeys(out) if what in claudes]
         word = next((state for state in ("needs", "done") if state in states), None)
@@ -1775,7 +1777,7 @@ def list_view(c, f, cursor=None, top=0):
     if instead(c, f, said):
         return
     under = next((a for a in f.all if a["id"] == cursor), None)
-    needs = any(a["state"] == "needs" for a in f.all)
+    needs = bool(f.waiting)
     if under:
         foot(c, f, *((["n"], ["v", "f"]) if under["state"] == "needs" and not under["away"] else (["n", "d"], [BACK if under["away"] else CHECKED if under["state"] == "done" else "x", "v"])))
     else:
@@ -1790,7 +1792,7 @@ def for_you_sections(c, x, y, w, f, gap=1, waiting=True, desks=False, cursor=Non
     desks: beside the desks of the whole window only work without a Finished desk is written out; the rest is on its desk and is
     counted. cursor: the thing under the cursor, on a raised band. today=False: without the last line, which says how many were done
     today. Returns the row after it."""
-    needs = sorted((a for a in f.all if a["state"] == "needs"), key=f.need) if waiting else []
+    needs = [a for a in f.shown if a["state"] == "needs"] if waiting else []         # in the order of need already
     lead = "%d need%s you" % (len(needs), "s" if len(needs) == 1 else "")
     apart = any(width(a["name"]) > w - len(lead) - 4 - len(a["for"]) for a in needs)        # a name does not fit after the count: the count
     if apart:                                                # gets a row of its own, and every name the whole width under it
@@ -2060,8 +2062,9 @@ def whole_window(c, f, t=0, top=0):
     h = max(6, min(h, rows - 5))
     fit = max(1, room // h)                                  # rows of desks that fit
     h = h if big else max(h, min(21, room // fit))
-    top = max(0, min(top, n_rows - fit))
-    c.top, c.most = top, max(0, n_rows - fit)
+    most = max(0, -(-cells // per_row) - fit)                # never on to a row without a desk
+    top = max(0, min(top, most))
+    c.top, c.shown, c.most, c.step = top, top, most, 1
     place = lambda i: (x0 + (i % per_row) * (tile_w + gap), y + (i // per_row - top) * h)
     seen = lambda i: top <= i // per_row < top + fit
     for i, a in enumerate(f.shown):
