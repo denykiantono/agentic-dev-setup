@@ -185,6 +185,18 @@ class Window:
         done = subprocess.run([sys.executable, "-c", script, self.program], env=self.env, capture_output=True, text=True, timeout=30)
         return done.stdout if not done.returncode else done.stderr
 
+    def pace(self):
+        """How fast this computer is: seconds for starting Python once, as the program does, and asking tmux twice, the least that most things need.
+        The program under test has no part in it, so being slow does not excuse it."""
+        def least():
+            started = time.monotonic()
+            for _ in range(5):          # five in a row, because a computer that is given only part of a processor is fast for a moment and then waits
+                subprocess.run(["/usr/bin/python3", "-IS", "-c", "pass"])
+                self.inner("list-panes", "-a")
+                self.inner("list-panes", "-a")
+            return (time.monotonic() - started) / 5
+        return statistics.median(least() for _ in range(3))
+
     # ---- look
 
     def screen(self, colours=False):
@@ -1167,16 +1179,7 @@ def poke(w):
            [event for event in ("session-window-changed", "client-session-changed", "window-pane-changed") if re.search(rf"^{event}\[90\] .*poke", hooked, re.M)],
            ["session-window-changed", "client-session-changed", "window-pane-changed"])
 
-    def least():
-        """Seconds for the least that a poke needs: starting Python once, as the program does, and asking tmux twice."""
-        started = time.monotonic()
-        for _ in range(5):          # five in a row, because a computer that is given only part of a processor is fast for a moment and then waits
-            subprocess.run(["/usr/bin/python3", "-IS", "-c", "pass"])
-            w.inner("list-panes", "-a")
-            w.inner("list-panes", "-a")
-        return (time.monotonic() - started) / 5
-
-    unit = statistics.median(least() for _ in range(3))         # how fast this computer is. The program under test has no part in it, so being slow does not excuse it
+    unit = w.pace()
 
     def follow(tab):
         """Seconds from going to a tab until the sidebar says "here" on it."""
@@ -1753,21 +1756,22 @@ def facts_(w):
     w.inner("set", "-pu", "-t", three, "@claude_test")
     w.inner("detach-client")
 
-    took = []
+    took, unit = [], w.pace()               # measured on 29 Dec 2026: 3 times on a fast Linux computer, 5 in the container while the other groups ran
     for n in range(15):
         started = time.perf_counter()
         fire("PostToolBatch", three, tool_calls=[])
         took.append((time.perf_counter() - started) * 1000)
-    w.record(statistics.median(took) < 150, f"an event that changes nothing takes {statistics.median(took):.0f} ms, the middle of 15")
+    w.record(statistics.median(took) < max(150, 8000 * unit), f"an event that changes nothing takes {statistics.median(took):.0f} ms, the middle of 15. 150 is the most, or on a slow computer 8 times "
+             f"what it needs to start Python once and ask tmux twice, which took {unit * 1000:.0f} ms", str(took))
     w.claude(two, "done", "Second", 60)
-    folder = w.home / ".local/state/claude-sidebar"
+    folder = file.parents[1]                # of this group's own tmux: the others are using theirs
     folder.chmod(0)
     started = time.perf_counter()
     answer = subprocess.run([w.program, "next", "--say"], env=w.env, capture_output=True, text=True).stdout
     wait = time.perf_counter() - started
     fire("UserPromptSubmit", three, prompt="Without the folder")
     folder.chmod(0o700)
-    w.record(answer.startswith("done\talpha") and wait < 0.3, f"who is up next is known in {wait * 1000:.0f} ms, also when the folder with the notes cannot be read", answer)
+    w.record(answer.startswith("done\talpha") and wait < max(0.3, 8 * unit), f"who is up next is known in {wait * 1000:.0f} ms, also when the folder with the notes cannot be read", answer)
     w.same("and the status is still kept then", (w.option(three, "task"), w.option(three, "state")), ("Without the folder", "work"))
 
     # the helpers of these checks themselves
@@ -1931,7 +1935,11 @@ def limit_(w):
     w.facts(100)
     w.record(not left.exists(), "and are removed after that")
     file = w.home / f".local/state/claude-sidebar/{left.parents[1].name}/panes/{one}.json"
-    file.write_text(json.dumps(dict(json.loads(file.read_text()), sid="another")))
+    whole = json.loads(file.read_text())
+    file.write_text(json.dumps(dict(whole, doing=5, steps="x")))
+    fire("UserPromptSubmit", prompt="After the damage")
+    w.same("a damaged file costs only what was in it", (w.option(one, "task"), w.facts()["one"]["status"], w.facts()["one"]["doing"]), ("After the damage", "work", ""))
+    file.write_text(json.dumps(dict(whole, sid="another")))
     w.same("notes of another conversation in this pane are not used", [w.facts(100)["one"][key] for key in ("steps", "doing", "quiet")], [None, "", 0])
 
 
