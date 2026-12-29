@@ -9,7 +9,7 @@ Nothing of yours is touched: everything happens in a temporary home folder, on t
 servers of its own. The sidebar is put there by the real installer, so that is tested too.
 Claude and Ghostty are simulated: events are sent by hand and another tmux plays the terminal.
 """
-import base64, fcntl, importlib.machinery, importlib.util, json, os, platform, re, shlex, shutil, statistics, subprocess, sys, tempfile, threading, time
+import base64, fcntl, importlib.machinery, importlib.util, json, os, platform, random, re, shlex, shutil, statistics, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -2126,7 +2126,9 @@ def limit_(w):
     w.same("checked work is Your turn, and Idle twelve hours later, with your request still there", [(k["two"]["status"], k["two"]["task"]) for k in (w.facts(), w.facts(13 * 3600))], [("turn", "Go"), ("idle", "Go")])
     w.inner("set", "-g", "@claude_usage_5h", "100", ";", "set", "-g", "@claude_usage_5h_until", str(int(time.time()) + 3600), ";", "set", "-g", "@claude_usage_week", "40", ";",
             "set", "-g", "@claude_usage_week_until", str(int(time.time()) - 5))
-    w.same("usage comes from what the status line stored, but not of a limit that has started again", {name: used for name, (used, _) in w.facts()[""]["usage"].items()}, {"5h": 100})
+    w.same("usage comes from what the status line stored, and a limit that has started again counts from nothing, without a time", w.facts()[""]["usage"], {"5h": [100, w.facts()[""]["usage"]["5h"][1]], "week": [0, 0]})
+    w.inner("set", "-gu", "@claude_usage_week", ";", "set", "-gu", "@claude_usage_week_until")
+    w.same("one that was never stored is not known", list(w.facts()[""]["usage"]), ["5h"])
     w.record(abs(w.facts(1100)["one"]["until"] - time.time() - 3600) < 10, "a wait without a time goes on when the limit that is used up starts again")
     if sys.platform.startswith("linux"):        # a Mac names a program by the file it was loaded from, so there this link would be called sleep
         (w.home / "as-claude").mkdir()
@@ -3300,6 +3302,25 @@ def draw_once(program, data, *options):
     return done.stdout.split("\n")[:-1] if not done.returncode else ["draw failed: " + done.stderr]
 
 
+def draw_here(v, data, *options):
+    """The same picture without starting the program: its file that draws, called as `draw` calls it. For the many checks that are about
+    what is drawn and not about the program, which takes a tenth of a second to start."""
+    given, flags, options = {"--view": "overview", "--size": "34x47", "--theme": "dark", "--motion": "lively", "--frame": "0", "--cursor": None}, set(), list(options)
+    while options:
+        one = options.pop(0)
+        if one in given:
+            given[one] = options.pop(0)
+        else:
+            flags.add(one)
+    cols, rows = map(int, given["--size"].split("x"))
+    if "--bar" in flags:
+        screen = v.bar(data, cols, given["--view"], given["--theme"], "--square-labels" not in flags)
+    else:
+        screen = v.picture(data, cols, rows, "overview" if given["--view"] == "wide" else given["--view"], given["--theme"], given["--motion"], int(given["--frame"]), given["--cursor"],
+                           "--no-header" not in flags, "--square-labels" not in flags, data.get("top", 0) if data else 0)
+    return screen.text() if "--text" in flags else screen.lines()
+
+
 def write_expected():
     """Write every stored picture again, from the program in this repo. Do this only on purpose: git diff then shows what changed on screen."""
     EXPECTED.mkdir(exist_ok=True)
@@ -3386,6 +3407,53 @@ def faults(v, theme, grid, cols, rows, spans=(), cursor=None):
     return sorted(set(out))
 
 
+WORDS_PLAIN = {"needs": "Needs you", "done": "Finished", "paused": "Paused", "work": "Working", "turn": "Your turn", "idle": "Idle"}
+HEADER = re.compile(r" ?(Overview)? *(List)? *(For you( \d+)?)? *((\d+ needs? you|Nothing needs you|\d+ with status not known)( {3}\d+ working)?( {3}\d+ paused)?( {3}\d+ to check)?)? *"
+                    r"((Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d+ [A-Z][a-z][a-z])? *(\d\d:\d\d)?")
+FOOT = re.compile(r"[ndxvft] (next who needs you|needs you|changes|done with it|done|checked|bring it back|back|next view|view|whole window|window|note|back to the sidebar)"
+                  r"|\d+ put away|\S+ (a|Space)|keys to this list|menu|.*…")
+
+
+def lost(v, data, view, text, spans, spots, cols, rows):
+    """Which of the rules about words this picture breaks. Nothing found is an empty list.
+      header    every part of the first row is whole or not there: nothing is written over something else, nothing is cut
+      foot      the same for the rows of keys, where a cut ends in "…"
+      status    every Claude that is in view whole has its whole status word
+      question  one that needs you and is in view shows the start of its question; on a desk all of it, or a sign that it goes on
+      unsaid    one that needs you and is not in view is told of by a row that says what is out of sight
+      spill     nothing of a desk stands in its margin or beside it
+    text: the rows as words. spans, spots: what the picture says about its rows and its places to click."""
+    out, desks = [], cols >= v.WIDE and rows >= v.LOW
+    bare = [re.sub("[\ue0b6\ue0b4▌▎]", " ", line) for line in text]
+    if not HEADER.fullmatch(bare[0].rstrip()):
+        out.append("header")
+    for line in bare[-1:] if desks else bare[-3:]:
+        out += ["foot"] * any(part and not FOOT.fullmatch(part) for part in re.split(r" {2,}", line.strip()))
+    said = any(re.match(r" *[↑↓]", line) for line in text)
+    high = next((y1 - y0 for y0, y1, what in spans if any(spot[3] == "desk-" + what for spot in spots)), 0)
+    for a in data["agents"] if data and not (view == "foryou" and not desks) else ():
+        if a["away"] and (desks or view == "overview"):
+            continue
+        span, state = next(((y0, y1) for y0, y1, what in spans if what == a["target"]), None), a["status"]
+        if not span:
+            out += ["unsaid"] * (state == "needs" and rows >= 8 and not said)
+            continue
+        across = next(((x0, x1) for _, x0, x1, what in spots if what == "desk-" + a["target"]), (0, cols))
+        lines = [line[across[0]:across[1]].rstrip() for line in text[max(span[0], 0):span[1]]]
+        words, whole = " ".join(" ".join(lines).split()), desks or (span[0] >= 1 and span[1] <= rows - 3 and not any(re.match(r" *[↑↓]", line) for line in lines))
+        if whole and not (v.WORDS[state] in words if state in v.WORDS else "not known" in words):
+            out.append("status")
+        if state == "needs" and a["why"] and (whole or (rows >= 8 and not said)):
+            asked = (a["why"] + " " + a["command"]).split()
+            if asked[0] not in words or (desks and not all(word in words for word in asked) and not any(line.endswith("…") for line in lines)):
+                out.append("question")
+    for y, x0, x1, what in spots if desks and high else ():
+        if what.startswith("desk-") or what == "put-away":
+            for line in (line.ljust(cols + 2) for line in text[y + 1:y + high - 1]):
+                out += ["spill"] * bool(line[x1 - 2:x1 + 2].strip() or line[x0 + 1].strip() or line[x0] not in " ▎")
+    return sorted(set(out))
+
+
 def sweep(v, part):
     """Draw very many pictures and say which break a rule: [(what was drawn, the rules)] and how many were drawn. part: "columns" for the
     three views in a column of 20 to 89 cells, "wide" for the whole window of 90 to 240."""
@@ -3395,7 +3463,7 @@ def sweep(v, part):
         things, shown = [a["target"] for a in data["agents"]], [a["target"] for a in data["agents"] if not a["away"]]       # one that is put away has a row only in the List
         mine = [one["id"] for kind in ("work", "left", "notes") for one in data["store"][kind]]
         if part == "wide":
-            cases = [("overview", cols, 12 + (cols * 7 + n) % 49, None, ("dark", "light", "plain", "none")[cols % 4]) for cols in range(90, 241)]
+            cases = [("overview", cols, 6 + (cols * 7 + n) % 55, None, ("dark", "light", "plain", "none")[cols % 4]) for cols in range(90, 241)]
         else:
             cases = [(view, cols, rows, ids[(cols + k) % len(ids)] if ids and k else None, ("dark", "dark", "light", "plain", "none")[(cols + k) % 5])
                      for view, ids in (("overview", shown), ("list", things), ("foryou", mine))
@@ -3405,12 +3473,288 @@ def sweep(v, part):
             drawn += 1
             try:
                 c = v.picture(data, cols, rows, view, theme, "lively", cols % 8, cursor)
-                broken = faults(v, theme, [cells(line) for line in c.lines()], cols, rows, c.spans, cursor)
+                broken = faults(v, theme, [cells(line) for line in c.lines()], cols, rows, c.spans, cursor) + lost(v, data, view, c.text(), c.spans, c.spots, cols, rows)
             except Exception as error:
                 broken = ["error: %s: %s" % (type(error).__name__, error)]
             if broken:
                 found.append(("%d Claudes, %s, %dx%d, %s, on %s" % (n, view, cols, rows, theme, cursor), broken))
     return found, drawn
+
+
+def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
+    """What the pictures say in moments that the stored ones do not cover: every check here draws without starting the program."""
+    here = lambda data, *options: draw_here(v, data, *options)
+    words = lambda data, *options: " ".join(" ".join(here(data, *options, "--text")).split())
+    lines_with = lambda text, word: [i for i, line in enumerate(text) if word in line]
+
+    # nobody, and nobody that needs you
+    nobody = {"now": 1800000000, "zone": 0, "sessions": [], "store": {}, "usage": {}}
+    w.same("without a Claude, the Overview, the List and the whole window say that none is running",
+           ["No Claude is running." in words(nobody, "--size", size, "--view", view) for view, size in (("overview", "34x20"), ("list", "34x20"), ("wide", "120x20"), ("wide", "95x14"))], [True] * 4)
+    two = moment(["work", "work"])
+    w.record("Nothing needs you." in words(two, "--size", "34x30") and "Nothing needs you" in here(two, "--size", "60x30", "--text")[0], "with two at work it says that nothing needs you, in the block and on the first row", words(two, "--size", "60x30")[:300])
+    strangers = moment(["idle"] * 5)
+    for a in strangers["agents"]:
+        a.update(told=False, since=0, status="unknown")
+    text = here(strangers, "--size", "34x47", "--text")
+    w.record("5 with status not known." in " ".join(text) and "Nothing needs you." not in " ".join(text) and not ("▀" * 34 in text and "z" in text[2] + text[3]) and sum("not known" in line for line in text) >= 5,
+             "Claudes whose status is not known are not drawn as everyone asleep, and nothing says that nothing needs you", "\n".join(text[:24]))
+    one = moment(["idle"])
+    one["agents"][0].update(told=False, since=0, status="unknown")
+    text = words(one, "--size", "34x30")
+    w.record("status not known" in text and "Idle" not in text and "Working" not in text, "one alone whose status is not known says so beside its figure", text[:300])
+    hidden = with_("one", "%1", away=True)
+    text = words(hidden, "--size", "34x30")
+    w.record("1 put away, still working." in text and "No Claude is running." not in text, "when the only Claude is put away, the Overview says that, and not that none is running", text[:300])
+    for name, facts, said in (("three put away", {"%2": "needs", "%4": "done", "%1": "work"}, "3 put away: 1 needs you, 1 working, 1 finished."),):
+        data = kept("ordinary")
+        for x in data["sessions"]:
+            for tab in x["windows"].values():
+                for a in tab["agents"]:
+                    a["away"] = True
+        text = words(data, "--size", "34x47")
+        w.record("Needs you" in text and "4 put away" in text, "one that needs you is never out of sight, whatever the moment says about it", text[:400])
+        claude(data, "%2").update(status="work", state="work", stored="work")
+        text = words(data, "--size", "34x47")
+        w.record("5 put away: 3 working, 1 finished." in text and "No Claude is running." not in text, "with all of them put away it says how many, and what they are doing", text[:400])
+
+    # the facts under a row
+    data = with_("ordinary", "%1", did=[], touched=[3, 2], step="")
+    w.record("edited 3 files, ran 2 commands" in words(data, "--size", "34x47", "--cursor", "%1"), "without steps, an opened row says how many files it edited and how many commands it ran", words(data, "--size", "34x47", "--cursor", "%1")[:900])
+    data = with_("ordinary", "%1", did=["Read the test files", "Wrote the refund test", "Ran all of them"], step="Fix the two that fail")
+    text = here(data, "--size", "34x47", "--cursor", "%1", "--text")
+    did = [line + " / " + text[i + 1] for i, line in enumerate(text) if "It did" in line] + [""]
+    w.record(re.search(r"It did +Wrote the refund test / +Ran all of them", did[0]) and "Read the test files" not in " ".join(text), "of the steps it did, an opened row shows the newest two, the newest last", "\n".join(text[20:40]))
+    text = here(with_("ordinary", "%4", asks=["Say when it may go live"], step="Deploy to staging"), "--size", "34x47", "--cursor", "%4", "--text")
+    w.record(any(re.search(r"Open +Say when it may go", line) for line in text), "what a Claude asks of you stands under Open before the step it is at", "\n".join(text[14:30]))
+    moved = v.picture(kept("busy"), 34, 30, "list", "dark", "still", 0, None, True, True, 9)
+    w.record(moved.top == 9 and re.search(r"↑ \d+ Claudes? above", moved.text()[2]) and "checkout-tests" not in " ".join(moved.text()), "a List that you scrolled starts where you left it, and says what is above", "\n".join(moved.text()))
+    data = kept("ordinary")
+    data["store"]["work"][-1]["shares"] = ["search-speed"]
+    w.record("same folder as search-speed" in words(data, "--view", "foryou", "--size", "34x47"), "work to check that shared its folder with another Claude says so", words(data, "--view", "foryou", "--size", "34x47")[:500])
+    data = kept("ordinary")
+    data["store"]["notes"][0]["due"] = time.strftime("%Y-%m-%d", time.gmtime(data["now"] + data["zone"] + 86400))
+    w.record(re.search(r"Ask Sam about the staging\s+database\s+tomorrow|tomorrow", words(data, "--view", "foryou")) and "tomorrow" in words(data, "--view", "foryou"), "a note that is due tomorrow says tomorrow", words(data, "--view", "foryou")[-400:])
+    data = kept("ordinary")
+    data["store"]["notes"][1]["text"] = "https://example.com/" + "a-very-long-address/" * 6 + "end"
+    text = here(data, "--view", "foryou", "--text")
+    w.record("".join(line.strip() for line in text).count("a-very-long-address/") == 6 and "end" in "".join(line.strip() for line in text) and all(len(line) <= 34 for line in text),
+             "a note that is one long address without a space is broken over lines and is all there", "\n".join(text))
+    for label, yesterday, there in (("nothing happened", {"finished": 0, "checked": 0, "waited": 0, "closed": 0}, False), ("something happened", {"finished": 3, "checked": 2, "waited": 1500, "closed": 1}, True)):
+        data = kept("quiet")
+        data["store"]["yesterday"] = yesterday
+        text = words(data, "--size", "34x47")
+        w.same(f"yesterday is told when {label} then, and only then", ("Yesterday" in text, "3 finished, 2 checked" in text), (there, there))
+    back = kept("back")
+    for label, since, above in (("became yours while you were away stands above", back["away"][0] + 60, True), ("was yours before you left stands under", back["away"][0] - 60, False)):
+        claude(back, "%5").update(status="turn", state="done", stored="done", seen=True, since=since)
+        claude(back, "%1").update(since=back["away"][0] - 600)
+        text = here(back, "--size", "34x60", "--text")
+        line, same = lines_with(text, "architecture-"), lines_with(text, "No change")
+        w.record(line and "Your turn" in " ".join(text) and ((not same or line[0] < same[0]) if above else (same and line[0] > same[0])), f"a Claude whose turn {label} the line that says no change", "\n".join(text))
+
+    # what is typed or asked, in every view and width
+    for view, size in (("overview", "34x47"), ("list", "34x47"), ("foryou", "34x47"), ("wide", "163x47"), ("wide", "100x30")):
+        said = [words(with_("ordinary", **more), "--view", view, "--size", size) for more in ({"note": "Saved your note."}, {"asking": {"name": "signup-form", "detail": "Its work is not checked yet."}}, {"typing": "Call Kim"})]
+        w.same(f"a short message, a question and what you type are shown in every view: {view} {size}", ["Saved your note." in said[0], "Close signup-form?" in said[1] and "y" in said[1].split("checked yet.")[-1], "Call Kim▏" in said[2]], [True] * 3)
+    long_name = "a-name-that-is-much-longer-than-the-sidebar-is-wide-today"
+    text = here(with_("ordinary", asking={"name": long_name, "detail": "Its work is not checked yet."}), "--size", "34x47", "--cursor", "%4", "--text")
+    asked = "".join(line.strip() for line in text[lines_with(text, "Close")[0]:])
+    w.record(long_name + "?" in asked.replace("Close", "", 1) and "…" not in asked.split("Its work")[0], "the name in the question whether to close it is written whole, over lines", "\n".join(text[-9:]))
+    for view, ids in (("overview", ["%8", "%11"]), ("list", ["%8", "%11"]), ("foryou", ["note-2"])):
+        for more in ({"asking": {"name": "x", "detail": "Its work is not checked yet."}}, {"typing": "one two three four five six seven eight nine ten eleven twelve"}):
+            for cursor in ids:
+                c = v.picture(with_("busy", **more), 34, 30, view, "dark", "lively", 0, cursor)
+                span = next(((y0, y1) for y0, y1, what in c.spans if what == cursor), None)
+                low = min(lines_with(c.text(), "Close x?") + lines_with(c.text(), "one two"))
+                w.record(span and span[0] >= 1 and span[1] <= low, f"what the keyboard is on stays in view above a question or what you type: {view}, {cursor}, {list(more)[0]}", f"{span}, {low}\n" + "\n".join(c.text()))
+
+    # the row the keyboard is on
+    for theme in ("dark", "light", "plain", "none"):
+        for view, size, cursor, data in (("overview", "34x47", "%2", kept("ordinary")), ("overview", "34x47", "%6", kept("ordinary")), ("list", "34x47", "%2", kept("ordinary")), ("list", "34x47", "%1", kept("busy")),
+                                         ("foryou", "34x47", "sid-4", kept("ordinary")), ("foryou", "34x47", "note-1", kept("ordinary")), ("foryou", "34x47", "left-1", kept("ordinary"))):
+            cols, rows = map(int, size.split("x"))
+            on, off = (v.picture(data, cols, rows, view, theme, "still", 0, one) for one in (cursor, None))
+            span = next(((y0, y1) for y0, y1, what in on.spans if what == cursor), None)
+            marked = span and any(a != b for a, b in zip((on.text() if theme == "none" else on.lines())[span[0]:span[1]], ((off.text() if theme == "none" else off.lines()) + [""] * 9)[span[0]:span[1]]))
+            w.record(bool(marked), f"the row the keyboard is on looks different from the same row without it: {view}, {cursor}, {theme}", f"{span}\n" + "\n".join(on.text()[span[0]:span[1]] if span else on.text()))
+    for cursor, data in (("%2", kept("ordinary")), ("%6", kept("busy"))):
+        c = v.picture(data, 34, 47, "list", "dark", "still", 0, cursor)
+        y0, y1 = next((y0, y1) for y0, y1, what in c.spans if what == cursor)
+        warm = "Needs you" in " ".join(c.text()[y0:y1])
+        w.same(f"in the List, a card of one that needs you keeps its tint and gets the bar of the keyboard: {cursor}", (warm, {cells(line)[0][0] for line in c.lines()[y0 + 1:y1 - 1]}), (True, {"▌"}))
+
+    # scrolling
+    for view, cursor in (("overview", None), ("overview", "%11"), ("list", None), ("list", "%11")):
+        for rows in (20, 26, 33, 40):
+            data = kept("busy")
+            c = v.picture(data, 34, rows, view, "dark", "lively", 0, cursor)
+            text, everyone = c.text(), [a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"] if view == "list" or not a["away"]]
+            seen = [what for y0, y1, what in c.spans if what.startswith("%") and y0 >= 1 and y1 <= rows - 2]
+            out, edges = [a for a in everyone if a["target"] not in seen], [line for line in text if re.match(" [↑↓]", line)]
+            claudes, needing = [int(n) for line in edges for n in re.findall(r"(\d+) Claudes?", line)], sum(int(n) for line in edges for n in re.findall(r"Needs you (\d+)", line))
+            w.record(bool(edges) == bool(out) and needing == sum(a["status"] == "needs" for a in out) and (len(claudes) < len(edges) or sum(claudes) == len(out)),
+                     f"a scrolled picture says how many need you out of sight, and where it counts Claudes they are all that are not in view: {view}, {rows} rows, on {cursor}", f"{len(seen)} of {len(everyone)}\n" + "\n".join(text))
+            cut_ = [text[y] for y0, y1, what in c.spans if what.startswith("%") and what not in seen for y in range(max(y0, 1), min(y1, rows - 2)) if text[y].strip() and not re.match(" [↑↓]", text[y])]
+            w.same(f"and nothing of a Claude that is not in view whole is drawn: {view}, {rows} rows, on {cursor}", cut_, [])
+
+    # the whole window
+    c = v.picture(kept("busy"), 163, 30, "overview", "dark", "lively", 4)
+    text = c.text()
+    w.record(re.search(r"↓ \d+ desks? out of sight", " ".join(text)) and re.search(r"↓ \d+ more, in For you", " ".join(text)) and any(what == "view-foryou" and y > 1 for y, _, _, what in c.spots),
+             "a low whole window says how many desks are out of sight, and its list ends with how much more is in For you, which a click opens", "\n".join(text))
+    right = [line[120:] for line in text]
+    heads = [i for i, line in enumerate(right) if re.search(r"(To check|Left for you|Your notes) ─", line)]
+    w.record(all(right[i + 1].strip("│ ") and "↓" not in right[i + 1] for i in heads), "and no heading stands there without a thing under it", "\n".join(right))
+    for cols, rows in ((141, 47), (120, 47), (110, 40), (163, 30), (100, 40)):
+        data = kept("busy")
+        c = v.picture(data, cols, rows, "overview", "dark", "lively", 4)
+        missing = []
+        for a in (a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"] if a["status"] == "needs" and not a["away"]):
+            span = next(((y0, y1) for y0, y1, what in c.spans if what == a["target"]), None)
+            x0, x1 = next(((x0, x1) for _, x0, x1, what in c.spots if what == "desk-" + a["target"]), (0, 0))
+            desk = " ".join(" ".join(line[x0:x1] for line in c.text()[span[0]:span[1]]).split()) if span else ""
+            missing += [a["name"]] * bool(span and a["why"].split()[0] not in desk)
+        w.same(f"every desk in view of one that needs you shows its question: {cols}x{rows}", missing, [])
+    data = kept("busy")
+    for n, a in enumerate(a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"]):
+        a["away"] = n % 2 == 0
+    text = words(data, "--view", "wide", "--size", "163x47")
+    w.record(re.search(r"\d+ more, in the List|They are in the List", text) or text.count("put away") >= 1, "the desk of the ones that are put away says where the others are when it cannot name them all", text[:600])
+    data = kept("busy")
+    for x in data["sessions"]:
+        x["windows"] = {(str(int(index) + 9) if index.isdigit() else index): dict(tab, index=str(int(tab["index"]) + 9) if str(tab.get("index", "")).isdigit() else tab.get("index")) for index, tab in x["windows"].items()}
+    for view, size in (("list", "34x60"), ("wide", "163x47")):
+        text = here(data, "--view", view, "--size", size, "--text")
+        w.record(not [line for line in text if re.search(r"1\d[a-z]{2}", line)] and any(re.search(r"(^|[ ▎▌│])1\d [a-z]", line) for line in text), f"a tab number of two digits does not touch the name after it: {view}", "\n".join(text[:30]))
+    low = here(kept("ordinary"), "--view", "wide", "--size", "120x9", "--text")
+    w.record(len(low) == 9 and "Needs you" in " ".join(low), "a window of 9 rows at 120 columns still names who needs you", "\n".join(low))
+    lined = [sum(any(sign == "│" and fg != bg and fg != v.LOOKS["light"]["PANEL"] for sign, fg, bg, _ in row) for row in grid_of(here(kept("ordinary"), "--view", "wide", "--size", "163x47", "--theme", "light")))]
+    w.record(lined[0] > 30, "in the light look the line between the desks and the list has another colour than the ground", str(lined))
+
+    # no colour
+    none = grid_of(here(kept("limit"), "--size", "34x47", "--theme", "none"))
+    usage = [row for row in none if re.search(r"(5 hours|week)\s+[━─]", "".join(c[0] for c in row))]
+    w.record(usage and all({"━", "─"} <= {c[0] for c in row} for row in usage if "100%" not in "".join(c[0] for c in row)), "without colour, the used part of a limit and the rest are two different signs", "\n".join("".join(c[0] for c in row) for row in usage))
+    asleep = here(kept("quiet"), "--size", "34x47", "--theme", "none")
+    w.record(any("\x1b[7m" in line or ";7m" in line for line in asleep[1:9]), "and the window of the sleeping scene is drawn in reverse, since it has no colour of its own", repr(asleep[1:9]))
+
+    # places to click
+    c = v.picture(kept("ordinary"), 34, 47, "overview", "dark", "lively", 0, "%4")
+    foot = {what for y, _, _, what in c.spots if y >= 44}
+    w.record({"key-n", "key-d", "key-x", "key-f"} <= foot and {"view-overview", "view-list", "view-foryou"} <= {what for y, _, _, what in c.spots if y == 0}, "the keys in the foot and the three view names are places to click", str(sorted(c.spots)))
+    c = v.picture(kept("ordinary"), 34, 46, "overview", "dark", "lively", 0, "%4", False)
+    w.record(not any(what.startswith("view-") for _, _, _, what in c.spots) and {"key-n", "key-x"} <= {what for _, _, _, what in c.spots}, "without the first row there are no view names to click, and the keys stay", str(sorted(c.spots)))
+    c = v.picture(with_("ordinary", asking={"name": "signup-form", "detail": "Its work is not checked yet."}), 34, 47, "overview", "dark", "lively", 0, "%4")
+    w.record({"yes", "no"} <= {what for _, _, _, what in c.spots}, "yes and no under a question are places to click", str(sorted(c.spots)))
+    c = v.picture(kept("busy"), 34, 47, "overview", "dark", "lively", 0)
+    w.record(any(what == "put-away" and y == 46 for y, _, _, what in c.spots), "and the count of the ones that are put away", str(sorted(c.spots)))
+    c = v.picture(kept("busy"), 163, 47, "overview", "dark", "lively", 0)
+    w.record(any(what.startswith("desk-") for _, _, _, what in c.spots) and any(what == "put-away" for _, _, _, what in c.spots), "on the whole window every desk is one, and the desk of the ones put away", str(sorted({what for _, _, _, what in c.spots})))
+
+    # movement switched off, order, speed
+    data = kept("ordinary")
+    data["flourish"] = {"%2": ["stand", 3], "%4": ["finish", 2]}
+    w.same("with the movement switched off, a Claude that just changed is drawn like any other", here(data, "--motion", "still"), here(kept("ordinary"), "--motion", "still"))
+    turned = kept("busy")
+    turned["sessions"] = turned["sessions"][::-1]
+    order = lambda data: [what for _, _, what in v.picture(data, 34, 200, "overview").spans if what.startswith("%")]
+    w.same("the Overview has the same order whatever order tmux lists the sessions in", order(turned), order(kept("busy")))
+    many = crowd(12)
+    for a in many["agents"]:
+        a.update(name="検索の速さを上げる" * 4, task="検索を速くしてください。" * 20, said="終わりました。" * 30, why="どちらにしますか？" * 12 if a["state"] == "needs" else a["why"])
+    took = []
+    for n in range(9):
+        many["now"] += 1
+        started = time.perf_counter()
+        v.picture(many, 34, 47, "overview", "dark", "lively", n).lines()
+        took.append(time.perf_counter() - started)
+    w.record(statistics.median(took) < 0.05, f"12 Claudes with long texts in signs of two cells are drawn in {statistics.median(took) * 1000:.1f} ms", str(took))
+    took = {}
+    for n in (20, 80):
+        data, took[n] = crowd(20), []
+        data["sessions"] = [dict(x, name=x["name"] + str(k), windows={index: dict(tab, agents=[dict(a, target="%%%d%s" % (k, a["target"][1:])) for a in tab["agents"]]) for index, tab in x["windows"].items()})
+                            for k in range(n // 20) for x in data["sessions"]]
+        for k in range(5):
+            data["now"] += 1
+            started = time.perf_counter()
+            v.picture(data, 34, 47, "overview", "dark", "lively", k).lines(), v.picture(data, 34, 47, "list", "dark", "lively", k).lines()
+            took[n].append(time.perf_counter() - started)
+    w.record(statistics.median(took[80]) < 0.25 and statistics.median(took[80]) < 8 * statistics.median(took[20]) + 0.02,
+             f"80 Claudes take {statistics.median(took[80]) * 1000:.0f} ms for the Overview and the List, 20 take {statistics.median(took[20]) * 1000:.0f} ms: not more than their number", str(took))
+
+    # text is never lost or misplaced
+    lost_, rng = [], random.Random(7)
+    for n in range(4000):
+        text = " ".join("".join(rng.choice("abcdefghij-/検索é") for _ in range(rng.randint(1, 30))) for _ in range(rng.randint(1, 9)))
+        room = rng.randint(2, 40)
+        got, short = v.wrap(text, room, whole=True), v.wrap(text, room, rng.randint(1, 3))
+        if "".join(got).replace(" ", "") != text.replace(" ", "") or any(v.width(line) > room for line in list(got) + list(short)):
+            lost_.append((text, room, got, short))
+    w.same("breaking a text over lines keeps every sign of it and no line is too wide: 4000 made-up texts", lost_[:3], [])
+    marks = {"a sign with a warning form": "wait ⚠️ here", "a number in a key": "step 1️⃣ done", "a hand with a skin tone": "fine 👍🏽 so", "a sound mark on a letter": "か\u3099き", "an accent that is its own sign": "cafe\u0301 au lait"}
+    for label, name in marks.items():
+        for view in ("overview", "list"):
+            c = v.picture(with_("ordinary", "%2", name=name, why=name + " in the question"), 34, 47, view)
+            w.same(f"every row is exactly as wide as the pane with {label}: {view}", {sum(v.wide(sign) for sign in "".join(cell[0] for cell in cells(line))) for line in c.lines()}, {34})
+
+    # facts of another shape, one at a time
+    shapes = [None, 7, -3, 2.5, True, "x", "2026-²-01", [], [1, "a", None], {"a": 1}, {"due": "2026-²-01"}, [[3]], "９", 10 ** 30, float("1e308")]
+    broken, drawn = [], 0
+    base = kept("busy")
+    places = [("moment", key) for key in base] + [("claude", key) for key in claude(base, "%2")] + [("store", key) for key in base["store"]] + [(kind, key) for kind in ("work", "left", "notes") for key in base["store"][kind][0]] + [("today", key) for key in base["store"]["today"]]
+    for n, (where, key) in enumerate(places):
+        for k in range(3):
+            data, shape = kept("busy"), shapes[(n * 3 + k) % len(shapes)]
+            target = data if where == "moment" else claude(data, "%2") if where == "claude" else data["store"] if where == "store" else data["store"]["today"] if where == "today" else data["store"][where][0]
+            target[key] = shape
+            for view, size in (("overview", "34x47"), ("list", "34x47"), ("foryou", "34x47"), ("wide", "163x47")):
+                drawn += 1
+                try:
+                    text = here(data, "--view", view, "--size", size, "--text")
+                    if view != "foryou" and where != "moment" and "signup-form" not in " ".join(text):
+                        broken.append((where, key, shape, view, "the others are not drawn"))
+                except Exception as error:
+                    broken.append((where, key, repr(shape), view, type(error).__name__ + ": " + str(error)))
+    w.record(not broken and drawn > 600, f"{drawn} pictures with one fact of another shape each are all drawn, with everybody else in them", "\n      ".join(map(str, broken[:8])))
+
+    # the bar, the file itself, and the list without the file that draws
+    w.same("the bar for tmux names the style that tmux's own line needs: its colours in a look with colours, the terminal's own without",
+           [v.bar_style(theme) for theme in ("dark", "light", "plain", "none")], ["fg=%s,bg=%s" % (v.LOOKS["dark"]["NAME"], v.LOOKS["dark"]["BAR"]), "fg=%s,bg=%s" % (v.LOOKS["light"]["NAME"], v.LOOKS["light"]["BAR"]), "default", "default"])
+    views = Path(w.program).parent / "claude-sidebar-views.py"
+    done = subprocess.run([str(views)], env=BARE, capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+    w.same("the file that draws is installed as a program, as the installer says, and started by itself it prints nothing and ends well", (os.access(views, os.X_OK), done.returncode, done.stdout + done.stderr), (True, 0, ""))
+    for cols, rows in ((34, 12), (20, 8), (60, 30)):
+        many = crowd(15)
+        many["agents"][9].update(state=["odd"], status=["odd"], name=None)
+        many["agents"][10].update(state="something new", status="something new")
+        text = m.fallback(many, cols, rows)
+        states = [a["state"] for a in many["agents"] if isinstance(a["state"], str)]
+        w.record(len(text) <= rows and all(len(line) <= cols for line in text) and (rows >= 30 or re.search(r"\d+ more", text[-1])) and (rows < 12 or "Needs you" in text[4] or "Needs you" in " ".join(text[:6]))
+                 and (rows < 30 or sum("not known" in line for line in text) == 2) and "None" not in " ".join(text),
+                 f"without the file that draws, {cols}x{rows} shows who needs you first, says how many more there are, and calls a status it does not know not known", "\n".join(text))
+    twelve = moment(["needs", "done", "paused", "work", "turn", "idle"] * 2)
+    text = m.fallback(twelve, 34, 47)
+    w.same("and it has a word for every status", [line[1:11].strip() for line in text if any(a["name"][:12] in line for a in twelve["agents"])][:12],
+           sorted([{"needs": "Needs you", "done": "Finished", "paused": "Paused", "work": "Working", "turn": "Your turn", "idle": "Idle"}[a["state"]] for a in twelve["agents"]], key=lambda word: word != "Needs you"))
+
+    # the rules about words that the sweeps use
+    five = crowd(5)
+    good = v.picture(five, 60, 47, "overview", "dark", "lively", 0)
+    rules = lambda text=None, spans=None, spots=None, data=five, c=good, cols=60, rows=47: lost(v, data, "overview", text or c.text(), c.spans if spans is None else spans, c.spots if spots is None else spots, cols, rows)
+    change = lambda old, new, c=good: [line.replace(old, new, 1) for line in c.text()]
+    needing = next(a for a in five["agents"] if a["status"] == "needs")
+    wide_ = v.picture(five, 163, 47, "overview", "dark", "lively", 0)
+    y, x0, x1, _ = next(spot for spot in wide_.spots if spot[3].startswith("desk-"))
+    beside = [line if i != y + 3 else line[:x1 - 1].ljust(x1 - 1) + "xx" + line[x1 + 1:] for i, line in enumerate(wide_.text())]
+    w.same("a picture as it should be breaks none of the rules about words, in a column and on the whole window", (rules(), rules(c=wide_, cols=163)), ([], []))
+    for label, got, want in (("a first row where one part is written over another", rules([good.text()[0].replace("needs you", "needs yTue 12")] + good.text()[1:]), ["header"]),
+                             ("a word in the foot that is cut without a sign", rules(change("next who needs you", "next who nee")), ["foot"]),
+                             ("a status word that is not whole", rules(change("Working", "Workin")), ["status"]),
+                             ("a question that is not there", rules(change(needing["why"].split()[0], "")), ["question"]),
+                             ("one that needs you and is neither in view nor told of", rules(spans=[span for span in good.spans if span[2] != needing["target"]]), ["unsaid"]),
+                             ("a desk that writes into the gap beside it", rules(beside, c=wide_, cols=163), ["spill"])):
+        w.same(f"the rules notice a spoiled picture: {label}", got, want)
 
 
 def pictures(w):
@@ -3475,10 +3819,19 @@ def pictures(w):
     w.same("and a picture that cannot be drawn at all", [broken[0][:5] for _, broken in sweep(Broken, "wide")[0][:1]], ["error"])
     runs = [subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--sweep", str(Path(w.program).parent / "claude-sidebar-views.py"), part], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(ENV))
             for part in ("columns", "wide")]
-    for part, run in zip(("20 to 89 columns, 6 to 60 rows, three views", "the whole window, 90 to 240 columns"), runs):
-        out, err = run.communicate(timeout=300)
-        found, drawn = json.loads(out) if not run.returncode else ([["the sweep stopped", err[-2000:]]], 0)
-        w.record(not found and drawn > 700, f"{drawn} pictures of 0, 1, 5, 12 and 20 Claudes break none of them: {part}", "\n      ".join(f"{what}: {broken}" for what, broken in found[:12]))
+    try:
+        for part, run in zip(("20 to 89 columns, 6 to 60 rows, three views", "the whole window, 90 to 240 columns and 6 to 60 rows"), runs):
+            try:
+                out, err = run.communicate(timeout=120)
+                found, drawn = json.loads(out) if not run.returncode else ([["the sweep stopped", err[-2000:]]], 0)
+            except subprocess.TimeoutExpired:
+                found, drawn = [["the sweep took more than two minutes", ""]], 0
+            w.record(not found and drawn > 700, f"{drawn} pictures of 0, 1, 5, 12 and 20 Claudes break none of them, nor a rule about their words: {part}", "\n      ".join(f"{what}: {broken}" for what, broken in found[:12]))
+    finally:
+        for run in runs:                # also when this group stops early: nothing of it may go on drawing
+            if run.poll() is None:
+                run.kill()
+            run.wait()
 
     # levels of giving way
     level = lambda name, rows=47, cursor=None: v.picture(kept(name), 34, rows, "overview", "dark", "lively", 4, cursor).level
@@ -3599,15 +3952,17 @@ def pictures(w):
     w.record("#" not in re.sub(r"#\[[^\]]*\]", "", form) and "\x1b" not in form, "and nothing in it but its own switches would be read by tmux as one", form)
 
     # movement
+    here = lambda data, *options: draw_here(v, data, *options)          # the program itself is started for the stored pictures and where it matters
+
     def frames(data, *options, count=8, first=0):
-        return [grid_of(draw(data, *options, "--frame", str(k))) for k in range(first, first + count)]
+        return [grid_of(here(data, *options, "--frame", str(k))) for k in range(first, first + count)]
 
     def once(kind, pane, count, **facts):
         out = []
         for k in range(1, count + 1):
             data = with_("ordinary", pane, **facts)
             data["flourish"] = {pane: [kind, k]}
-            out.append(draw(data, "--size", "34x47", "--frame", "2"))
+            out.append(here(data, "--size", "34x47", "--frame", "2"))
         return [out.index(one) for one in out]
     w.same("standing up: it leaves the desk, rises, and waves three times before it stands still", once("stand", "%2", 10), [0, 1, 2, 3, 2, 3, 2, 3, 2, 2])
     finish = lambda: once("finish", "%4", 6)
@@ -3618,7 +3973,7 @@ def pictures(w):
         kinds[kind] = [words_of(grid) for grid in moving]
     w.same("on the whole window, each kind of work moves in its own way through 8 frames, and reading is not editing",
            ([len({"\n".join(one) for one in kinds[kind]}) > 1 for kind in kinds], len({"\n".join("\n".join(one) for one in kinds[kind]) for kind in kinds})), ([True] * 4, 4))
-    w.same("with the movement switched off, 8 frames are the same picture", len({"\n".join(draw(with_("one", "%1", work="test"), "--view", "wide", "--size", "100x30", "--motion", "still", "--frame", str(k))) for k in range(8)}), 1)
+    w.same("with the movement switched off, 8 frames are the same picture", len({"\n".join(here(with_("one", "%1", work="test"), "--view", "wide", "--size", "100x30", "--motion", "still", "--frame", str(k))) for k in range(8)}), 1)
     for label, data, options, columns in (("in the sidebar", with_("ordinary", "%6", quiet=900), ("--size", "34x47"), range(1, 10)),
                                           ("with calm on the whole window", kept("busy"), ("--view", "wide", "--size", "163x47", "--motion", "calm"), None)):
         c = v.picture(data, 163 if columns is None else 34, 47, "overview", "dark", "calm")
@@ -3635,7 +3990,7 @@ def pictures(w):
         w.record(changed and None not in changed and not set(quiet) & set(changed) and quiet and all(len(places) <= 4 for places in changed.values()),
                  f"{label}, frames differ only in a few cells of the screens of working figures, and one that has gone quiet does not move", str({k: sorted(val)[:8] for k, val in changed.items()}))
     for name, options in (("quiet", ("--size", "34x47")), ("quiet", ("--view", "wide", "--size", "163x47")), ("limit", ("--size", "34x47"))):
-        w.same(f"with nobody at work all frames are the same picture: {name} {options[-1]}", len({"\n".join(draw(kept(name), *options, "--frame", str(k))) for k in range(8)}), 1)
+        w.same(f"with nobody at work all frames are the same picture: {name} {options[-1]}", len({"\n".join(here(kept(name), *options, "--frame", str(k))) for k in range(8)}), 1)
 
     # the whole window
     def desks(cols, name="busy", rows=47):
@@ -3662,11 +4017,26 @@ def pictures(w):
     y0, y1 = next((y0, y1) for y0, y1, what in c.spans if what == "%6")
     x0, x1 = next((x0, x1) for _, x0, x1, what in c.spots if what == "desk-%6")
     desk = [line[x0:x1].rstrip() for line in c.text()[y0:y1] if line[x0:x1].strip()]
-    w.record(desk[-2].endswith("or…") and set(desk[-1]) == {"▀"} and sum("Should the form" in line for line in desk) >= 2, "a question that is longer than its desk ends with a sign that says so", "\n".join(desk))
+    w.record(desk[-2].endswith("…") and set(desk[-1]) == {"▀"} and sum("Should the form" in line for line in desk) >= 2, "a question that is longer than its desk ends with a sign that says so", "\n".join(desk))
+
+    more_pictures(w, v, load_program(w, "claude_sidebar_pictures"), draw, kept, claude, with_, grid_of)
+    same = [(view, options) for view, options in (("overview", ("--cursor", "%6", "--frame", "3")), ("list", ("--theme", "plain")), ("foryou", ("--theme", "light")), ("wide", ("--size", "163x47", "--motion", "calm")))
+            if draw(kept("busy"), "--view", view, *options) != here(kept("busy"), "--view", view, *options)]
+    w.same("what is drawn without starting the program is what the program prints", same, [])
 
     # rules of the statuses and of "For you"
     w.session("alpha", "home", "one")
     one = w.inner("display", "-p", "-t", "alpha:one", "#{pane_id}")
+    marks = {"a sign with a warning form": "wait ⚠️ here", "a number in a key": "step 1️⃣ done", "a hand with a skin tone": "fine 👍🏽 so", "a sound mark on a letter": "か\u3099き", "an accent that is its own sign": "cafe\u0301 au lait",
+             "signs of two cells": "検索の速さ", "a sign made of two": "a 👩\u200d💻 b"}
+    at = {}
+    for label, text in marks.items():
+        (w.home / "signs.txt").write_text(v.said(text, 99), encoding="utf-8")
+        w.inner("respawn-pane", "-k", "-t", one, f"cat {shlex.quote(str(w.home / 'signs.txt'))}; {SLEEP}")
+        until(lambda: (w.inner("capture-pane", "-p", "-t", one) or "").strip())
+        at[label] = (w.inner("display", "-p", "-t", one, "#{cursor_x}"), str(v.width(v.said(text, 99))))
+    w.same("tmux puts its cursor where the file that draws thinks a text ends, also with signs that are made of several", {label: got for label, (got, want) in at.items() if got != want}, {})
+    w.inner("respawn-pane", "-k", "-t", one, SLEEP)
     about = dict(session_id="33333333-cccc", transcript_path=str(w.home / "talk-pictures.jsonl"), cwd=str(w.home / "work"))
     w.fire(one, "UserPromptSubmit", prompt="Tidy the fixtures", **about)
     w.fire(one, "Stop", last_assistant_message="All fixtures are tidy.", **about)
@@ -3712,7 +4082,7 @@ def pictures(w):
             (folder / "claude-sidebar-views.py").write_text(change((Path(w.program).parent / "claude-sidebar-views.py").read_text()))
         text = draw(twelve, "--size", "34x47", "--text", program=folder / "claude-sidebar")
         w.record("Update not complete." in " ".join(text) and "Run the installer again." in " ".join(text) and all(any(name[:20] in line for line in text) for name in names) and len(text) == 47
-                 and [line.split()[0] for line in text if "refund-mails" in line] == ["Finished"],
+                 and [line[1:11].strip() for line in text[4:16]] == sorted([WORDS_PLAIN.get(a["status"], "not known") for a in twelve["agents"]], key=lambda word: word != "Needs you"),
                  f"{case}, the list says that the update is not complete, and names every Claude with its status", "\n".join(text[:20]))
         w.same("and nothing is left behind beside the program", sorted(file.name for file in folder.iterdir()), ["claude-sidebar"] + ["claude-sidebar-views.py"] * bool(change))
     w.same("the installed one draws the same moment itself", "Update not complete." in " ".join(draw(twelve, "--size", "34x47", "--text")), False)

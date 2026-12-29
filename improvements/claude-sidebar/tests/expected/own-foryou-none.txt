@@ -24,7 +24,7 @@
  note  Try the new retry       1h
        settings on staging
        retry-settings
-       conversation ended
+       ended, kept here
 
  Your notes ─────────────────── 2
  Ask Sam about the staging  today

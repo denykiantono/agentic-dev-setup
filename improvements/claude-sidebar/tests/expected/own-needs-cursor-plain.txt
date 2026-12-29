@@ -6,7 +6,7 @@
 ▌   ▌▌ ▐▐  config/retry.yml?
 ▌“retry failed webhooks three
 ▌times, then give up”
-▌It did    Read the retry code,
+▌It did    Read the retry code
 ▌          Add the counter
 ▌Open      Write the test for
 ▌          three failures

@@ -3,11 +3,11 @@
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
                    webshop-api
     ▐▛█▛█ ███  Working
-    ▜████▀███  1 chec… here 6m
-    ▜▀▀▀▀▀▀▀▛  1 of 4 done
+    ▜████▀███  1 check here 6m
+    ▜▀▀▀▀▀▀▀▛    out-tests
+    1 of 4 done
     “add tests for refunds and
     partial captures”
-
 
 
   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀

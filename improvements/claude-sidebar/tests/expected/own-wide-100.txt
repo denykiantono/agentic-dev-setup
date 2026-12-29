@@ -3,12 +3,12 @@
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
      █             webshop-api        customer-portal-frontend                     webshop-api
      █▐▛███▜▌ Needs you           ▗▀▀▀▀▀▖    Finished             ▐█▜█▜ ━━█  Working
-     ▀▜█████▛  2 retry-     2m      ▟▙███▟▙██  2 signup-    4m      ▜████▀━━━  1 chec… here 9m
-       ▌▌ ▐▐     webhooks           ▝▛▛▀▜▜▘▀▀    form               ▜▀▀▀▀▀▀▀▛  2 of 5 done
-    Allow the edit to               not checked                     reading the test files
-    config/retry.yml?               4 files  +120 −31               “add tests for refunds and
-    “retry failed webhooks          “check the email before         partial captures”
-    three times, then give up”      the form is sent”
+     ▀▜█████▛  2 retry-     2m      ▟▙███▟▙██  2 signup-    4m      ▜████▀━━━  1 check here 9m
+       ▌▌ ▐▐     webhooks           ▝▛▛▀▜▜▘▀▀    form               ▜▀▀▀▀▀▀▀▛    out-tests
+    Allow the edit to               not checked                     2 of 5 done
+    config/retry.yml?               4 files  +120 −31               reading the test files
+    “retry failed webhooks          “check the email before         “add tests for refunds and
+    three times, then give up”      the form is sent”               partial captures”
 
 
 
@@ -19,12 +19,12 @@
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
                      docs-site         docs-site · branch main
     ▐█▜█▜ ▄▄▄  Working                   z z   Idle
-    ▜████▀███  2 changelo… 31m       ▗▀▀▀▀▀▖   1 architect… 3d
-    ▜▀▀▀▀▀▀▀▛  4 of 6 done          ▝▜▆███▆▛▘
-    running tests                   “one page that explains
-    “try the script on the          the services”
+    ▜████▀███  2 changelog 31m       ▗▀▀▀▀▀▖   1 architectu 3d
+    ▜▀▀▀▀▀▀▀▛    -script            ▝▜▆███▆▛▘    re-overview-…
+    4 of 6 done                     “one page that explains
+    running tests                   the services”
+    “try the script on the
     last three releases”
-
 
 
 

@@ -30,16 +30,18 @@ whole sidebar. Its frame 0, the picture before anything happens, is not stored: 
 | Picture | Rows | What differs | Why |
 | --- | --- | --- | --- |
 | `side-overview-one` | 18 to 33 | `It did` is the step it has done and `Open` the step it is at, one row shorter together, so the rows below stand one higher | the design's sentences are invented; only stored facts are shown |
-| `side-overview-quiet` | 22 to 35 | no `It did` and no `Open`, so the rows below stand six higher | nothing is stored for them: this Claude kept no answer and no steps |
-| `side-overview-quiet` | 34 | the row `5 hours 0%` is not there | **not on the agreed list.** The program does not know a usage window whose end has passed, so a moment of it has only the week |
-| `side-overview-selected` | 36 to 42 | `It did` lists its done steps, `Open` is the step it is at, one row shorter together | as in `side-overview-one` |
+| `side-overview-quiet` | 22 to 35 | `It did` is its last answer as it is stored, and there is no `Open`, so the rows below stand three higher. The row `5 hours 0%` is there, as in the design: a usage window whose end has passed counts as 0% | this Claude kept its answer and no steps |
+| `side-overview-selected` | 36 to 42 | `It did` is the two newest steps it has done, the newest last, and `Open` the step it is at, one row shorter together | as in `side-overview-one` |
 | `side-overview-selected` | 31, column 6 | one half cell of the hand has the colour of the band it stands on | **not on the agreed list.** The design's picture leaves the panel's colour in that cell, a dark dot on the lighter band |
-| `side-foryou-ordinary` | 26 | `conversation ended` where the design has `tab closed, kept here` | the program knows that a conversation ended, not that its tab was closed; the longer `conversation ended, kept here` does not fit beside the label |
+| `side-foryou-ordinary` | 26 | `ended, kept here` where the design has `tab closed, kept here` | the program knows that a conversation ended, not that its tab was closed; the whole `conversation ended, kept here` does not fit beside the label, so it is said shorter, and still says that the thing is kept. **The short form is not on the agreed list** |
 | `full-overview-ordinary`, and its 8 frames in `full-overview-ordinary-anim` | 20 | `conversation ended, kept here` where the design has `tab closed, kept here` | the same |
 
 ## Not compared, because the design does not draw it
 
-Every `own-` picture: the keyboard on a card of one that needs you and on one Claude alone, the foot without the
-keyboard, a note, the question before closing, the line for typing, both messages about tmux, the whole window at
-100, 120 and 142 columns, work to check whose Claude works again, the look without colour, scrolling, a long
-question and command, many steps, a status that is not known, the kind of work `think`.
+Every `own-` picture: the keyboard on a card of one that needs you (in the Overview, the List and For you) and on
+one Claude alone, the foot without the keyboard, a note, the question before closing (also with a name that is
+longer than the sidebar is wide), the line for typing, both messages about tmux, the whole window at 100, 120, 141
+and 142 columns, in a window of 30 rows and in the light look, the Overview at 60 and 80 columns, work to check
+whose Claude works again, the look without colour (also a limit and everyone asleep), scrolling, a long question
+and command, many steps, a status that is not known (of one, of one alone and of all), the only Claude put away,
+the kind of work `think`.

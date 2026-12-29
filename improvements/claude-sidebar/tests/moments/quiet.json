@@ -13,6 +13,10 @@
   "%5"
  ],
  "usage": {
+  "5h": [
+   0,
+   0
+  ],
   "week": [
    43,
    1800086700
@@ -153,7 +157,7 @@
        "command": "",
        "task": "one page that explains the services",
        "asked": 1799481880,
-       "said": "",
+       "said": "The page is written, with one diagram.",
        "since": 1799481880,
        "title": "Architecture overview for new joiners",
        "session": "docs-site",

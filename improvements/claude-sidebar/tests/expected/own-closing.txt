@@ -36,10 +36,10 @@
  ▐█▜█▜ ━━█ Working · 4 of 6 done
  ▜████▀━━█ changelog-script   31m
  ▜▀▀▀▀▀▀▀▛ running tests
- “try the script on the last
- three releases”
+ “try the script on the last…”
 
  Idle      architecture-overv… 3d
+   “one page that explains the…”
 
  Close signup-form?
  Its work is not checked yet.

@@ -1,0 +1,47 @@
+Overview  List   For you
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+
+                     status
+              z      not known
+           z
+    ▀▀▀▀▀▀▀▀▀▀▀▀
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+    ▀▀▀▀▀▀▀▀▀▀▀▀
+
+ checkout-tests              here
+ ~/code/webshop-api
+
+
+ You asked add tests for refunds
+           and partial captures
+
+ Open      List the refund paths
+
+ Context   14% used
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ For you ────────────────────────
+ 1 with status not known.
+ Nothing to check, no notes.
+
+ Usage ──────────────────────────
+ 5 hours  ━━━━━━━━━━━━━━━━━    8%
+          starts again at 14:10
+ week     ━━━━━━━━━━━━━━━━━   31%
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ t note  v next view
+ f whole window

@@ -20,17 +20,17 @@
  You asked one page that explains
            the services
 
+ It did    The page is written,
+           with one diagram.
+
  Branch    main
 
  Yesterday 6 finished, 5 checked,
  and they waited 12 min for you.
 
  Usage ──────────────────────────
+ 5 hours  ━━━━━━━━━━━━━━━━━    0%
  week     ━━━━━━━━━━━━━━━━━   43%
-
-
-
-
 
 
 

@@ -1529,7 +1529,9 @@ def facts(data, now):
     folder = store(data["socket"]) + "/panes"
     status_line = os.path.exists(os.path.expanduser("~/.local/bin/claude-statusline"))
     data["now"] = now
-    data["usage"] = {name: [used, until] for name, (used, until) in data["usage"].items() if until > now}         # one that has started again is not known
+    # A limit that has started again counts from nothing: no status line has run since, or it would have stored the new one. One that
+    # was never stored is not known.
+    data["usage"] = {name: [used, until] if until > now else [0, 0] for name, (used, until) in data["usage"].items() if until}
     for a in data["agents"]:
         live, beat = read_again(f"{folder}/{a['target']}.json")
         if (live.get("pid"), live.get("sid")) != (a["pid"], a["sid"]):         # from a Claude that was in this pane before
@@ -2726,13 +2728,18 @@ def views():
 def fallback(data, cols, lines):
     """What is shown when the file that draws is missing or fails: every Claude with its status, and what to do. A fault there must never
     end the list, because then its pane closes and your own tmux takes its place."""
-    words = {"needs": "Needs you", "done": "Finished", "paused": "Paused", "work": "Working", "turn": "Your turn"}
-    rows = ["", " Update not complete.", " Run the installer again.", ""]
-    try:
-        for a in data["agents"]:
-            rows.append(" " + words.get(a.get("status") or a.get("state"), "Idle").ljust(10) + readable(str(a.get("name", ""))))
-    except Exception:
-        pass
+    words = {"needs": "Needs you", "done": "Finished", "paused": "Paused", "work": "Working", "turn": "Your turn", "idle": "Idle"}
+    rows, found = ["", " Update not complete.", " Run the installer again.", ""], []
+    for a in (data.get("agents") if isinstance(data, dict) and isinstance(data.get("agents"), list) else []):
+        try:                    # one Claude that cannot be read costs only itself
+            state = next((one for one in (a.get("status"), a.get("state")) if isinstance(one, str) and one), "")
+            found.append((state, readable(a["name"]) if isinstance(a.get("name"), str) else ""))
+        except Exception:
+            pass
+    found.sort(key=lambda one: one[0] != "needs")           # who needs you first: in a low pane not all of them have a row
+    room = max(lines - len(rows), 0)
+    more = len(found) - max(room - 1, 0) if len(found) > room else 0
+    rows += [" " + words.get(state, "not known").ljust(10) + name for state, name in found[:len(found) - more]] + [f" {more} more"] * bool(more and room)
     return [fit(row, cols) for row in rows[:lines]] + [""] * (lines - len(rows))
 
 

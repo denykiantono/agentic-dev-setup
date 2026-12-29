@@ -34,8 +34,8 @@
 
  You asked try the script on the
            last three releases
- It did    Find the tags, Run it
-           on v2.2.0, Run it on…
+ It did    Run it on v2.3.0
+           Compare the groups
  Open      Run it on v2.4.0
 ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
  Idle      architecture-overv… 3d

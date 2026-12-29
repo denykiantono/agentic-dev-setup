@@ -1,0 +1,47 @@
+Overview  List   For you 11       2 need you   5 working   3 to check   15:12
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+  █       Needs you question
+  █▐▛███▜▌ signup-form                                                      14m
+  ▀▜█████▛ Should a wrong email block the form, or only warn?
+    ▌▌ ▐▐
+ “check the email before the form is sent”
+ customer-portal-frontend
+
+  █       Needs you permission
+  █▐▛███▜▌ changelog-script                                                  1m
+  ▀▜█████▛ Allow this command?
+    ▌▌ ▐▐  git log v2.3.0..v2.4.0
+ “try the script on the last three releases”
+ docs-site
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ Finished  rust-practice                                                    25m
+   not checked  1 file +140 −0
+   “ten short exercises on lifetimes”
+ Finished  dark-mode                                                         9m
+   not checked  11 files +340 −85
+   “add a dark theme that follows the system”
+ Finished  architecture-overview-page                                        6m
+   not checked  2 files +96 −0
+   “one page that explains the services”
+
+ Working   password-reset                                                   41m
+   quiet for 12m · writing tests · 5 of 7
+   “add the reset link and its tests”
+ Working   rate-limiter                                                 here 3m
+   running tests · 1 of 4
+   same folder as price-rounding
+   “limit each key to 100 requests a minute”
+ Working   price-rounding                                                   17m
+   reading files
+   same folder as rate-limiter
+   “find why totals are one cent off”
+ Working   checkout-tests                                                   22m
+   editing files · 3 of 8
+   “add tests for refunds and partial captures”
+ Working   lint-rules                                                        8m
+   reading files · 1 of 3
+   “make the code examples pass the linter”
+
+
+ n next who needs you
+ f whole window                                                      2 put away

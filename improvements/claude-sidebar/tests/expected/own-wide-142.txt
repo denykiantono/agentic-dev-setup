@@ -13,12 +13,12 @@
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │
       customer-portal-frontend      docs-site · branch overvi…        customer-portal-frontend    │  note  Try the new retry settings on  1h
     ▗▀▀▀▀▀▖    Finished             ▗▀▀▀▀▀▖    Finished             ▐█▜█▜ ███  Working            │        staging
-    ▟▙███▟▙██  4 dark-mode  9m      ▟▙███▟▙██  1 architect… 6m      ▜████▀███  3 password- 41m    │        retry-webhooks
-    ▝▛▛▀▜▜▘▀▀  not checked          ▝▛▛▀▜▜▘▀▀  not checked          ▜▀▀▀▀▀▀▀▛    reset            │
-    11 files  +340 −85              2 files  +96 −0                 5 of 7 done                   │  note  Two charts keep their light    9m
-    “add a dark theme that          “one page that explains         writing tests                 │        colours
-    follows the system”             the services”                   quiet for 12m                 │        dark-mode
-                                                                    “add the reset link and…”     │
+    ▟▙███▟▙██  4 dark-mode  9m      ▟▙███▟▙██  1 architectu 6m      ▜████▀███  3 password- 41m    │        retry-webhooks
+    ▝▛▛▀▜▜▘▀▀  not checked          ▝▛▛▀▜▜▘▀▀    re-overview-…      ▜▀▀▀▀▀▀▀▛    reset            │
+    11 files  +340 −85              not checked                     5 of 7 done                   │  note  Two charts keep their light    9m
+    “add a dark theme that          2 files  +96 −0                 writing tests                 │        colours
+    follows the system”             “one page that explains         quiet for 12m                 │        dark-mode
+                                    the services”                   “add the reset link and…”     │
   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │  Your notes ────────────────────────── 2
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  Ask Sam about the staging         today
      webshop-api · branch main       webshop-api · branch main                     webshop-api    │  database
@@ -26,9 +26,9 @@
     ▜████▀███  3 rate- here 3m      ▜████▀━━█  4 price-    17m      ▜████▀━━█  1 checkout- 22m    │
     ▜▀▀▀▀▀▀▀▛    limiter            ▜▀▀▀▀▀▀▀▛    rounding           ▜▀▀▀▀▀▀▀▛    tests            │  3 done today
     1 of 4 done                     reading files                   3 of 8 done                   │
-    running tests                   same folder as rate-limit…      editing files                 │
-    same folder as price-roun…      “find why totals are one        “add tests for refunds and    │
-    “limit each key to 100…”        cent off”                       partial captures”             │
+    running tests                   same folder as                  editing files                 │
+    same folder as                  rate-limiter                    “add tests for refunds and    │
+    price-rounding                  “find why totals are one…”      partial captures”             │
   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄                                  │
                      docs-site                                                                    │
@@ -37,8 +37,8 @@
     ▜▀▀▀▀▀▀▀▛  1 of 3 done          2 retry-webh… Your turn 1h                                    │
     reading files                   3 sql-window-func… Idle 2d                                    │
     “make the code examples                                                                       │
-    pass the linter”                                                                              │
-                                    Back by itself when it as…                                    │
+    pass the linter”                Back by itself when it                                        │
+                                    asks.                                                         │
   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                                  │  Usage ─────────────────────────────────
                                                                                                   │  5 hours  ━━━━━━━━━━━━━━━━━━━━━━━━   71%
                                                                                                   │           starts again at 17:30
