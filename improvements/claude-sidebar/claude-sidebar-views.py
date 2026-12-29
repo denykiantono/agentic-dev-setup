@@ -1088,7 +1088,8 @@ def usage_rows(f):
 
 
 def usage_block(c, x, y, w, f):
-    """The usage limits as thin lines. When the 5 hours start again stands right under the 5 hours. Yellow from 90%. Returns the rows used."""
+    """The usage limits as thin lines. When the 5 hours start again stands right under the 5 hours, under the line where there is room,
+    else from the left edge, and in fewer words before the time would be cut. Yellow from 90%. Returns the rows used."""
     rule(c, x, y, w, "Usage")
     row = y + 1
     for label, used, reset in f.usage:
@@ -1099,7 +1100,8 @@ def usage_block(c, x, y, w, f):
         c.right(x + w, row, "%d%%" % used, fg="WARN" if hot else "NAME")
         row += 1
         if reset:
-            c.put(x + 9, row, "starts again at %s" % reset, fg="QUIET_TEXT")
+            words, at = next(((words, at) for words, at in (("starts again at " + reset, 9), ("starts again at " + reset, 0), ("again at " + reset, 0)) if at + len(words) <= w), (reset, 0))
+            c.put(x + at, row, words, fg="QUIET_TEXT")
             row += 1
     return row - y
 
@@ -1303,9 +1305,7 @@ def for_you_block(c, y, f, full=True):
     line = ""
     for part in counts + [None]:                             # whole counts per line, joined by a middle dot
         if part is None or (line and len(line) + 3 + len(part) > cols - 2):
-            if line:
-                c.put(1, y, line, fg="BODY")
-                y += 1
+            y = say(c, 1, y, line, cols - 2, fg="BODY") if line else y          # one count that is wider than the pane goes on in the next row
             line = part or ""
         else:
             line = (line + " · " + part) if line else part
@@ -1488,7 +1488,8 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0):
     """Draw rows that may be more than fit between the rows `first` and `limit`. Then only a part is shown, and its first or last row
     says how much is out of sight on that side. The part ends at the edge of a thing: one that is not in view whole is left out and
     counted, so that no line stands there without the name it belongs to. Only a thing that is taller than the room, and whatever the
-    keyboard is on, is shown in part; the rows of what the keyboard is on stay in view. Returns the row after the last."""
+    keyboard is on, is shown in part; the rows of what the keyboard is on stay in view. Where nothing at all would be in view, the
+    thing that starts there is shown as far as it goes, so that the pane is not empty. Returns the row after the last."""
     end, room = draw(c), limit - first
     if end <= limit:
         return end
@@ -1504,7 +1505,7 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0):
     c.cells += [c.blank() for _ in range(c.rows - len(c.cells))]
     c.top, c.most, c.spans = top, most, []
     high, low = first + (1 if said and top > 0 else 0), limit - (1 if said and top < most else 0)        # the rows that show the list itself
-    above, below = [], []
+    above, below, partly = [], [], []
     for y0, y1, what in ((y0 - top, y1 - top, what) for y0, y1, what in spans):
         if y1 <= high or y0 >= low:
             (above if y1 <= high else below).append(what)
@@ -1512,8 +1513,12 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0):
             c.spans.append((y0, y1, what))
             above += [what] * (y0 < high)                    # its name is above
         else:
-            (above if y0 < high else below).append(what)
-            c.cells[max(y0, high):min(y1, low)] = [c.blank() for _ in range(max(y0, high), min(y1, low))]
+            partly.append((y0, y1, what))
+    if not c.spans and partly and partly[-1][0] >= high:     # nothing is in view whole: the one that starts in view is shown as far as it goes
+        c.spans.append(partly.pop())
+    for y0, y1, what in partly:
+        (above if y0 < high else below).append(what)
+        c.cells[max(y0, high):min(y1, low)] = [c.blank() for _ in range(max(y0, high), min(y1, low))]
     kept = {y for y0, y1, _ in c.spans for y in range(y0, y1)}
     for y, step, signs in ((high, 1, " ▀"),) * (top > 0) + ((low - 1, -1, " ▄"),) * (top < most):       # what is left of a band that went: its edge, a gap
         while high <= y < low and y not in kept and all(cell[0] in signs for cell in c.cells[y]):
