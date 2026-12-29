@@ -453,9 +453,9 @@ def resumed(lines):
 
 def asking(lines):
     """True while a question is on Claude's screen: its footer says how to say no ("esc to cancel"). A narrow pane cuts that short
-    too, so its start is enough, as for the footer of work that runs. (resumed() keeps the whole words: the bar at the bottom reads
-    the screen by the same two, and looks at all of it, where a shorter text could be anything.)"""
-    return "esc to c" in " ".join(lines[-3:])
+    too, so its start is enough at the end of a line: "esc to close" or "esc to continue" is another screen. (resumed() keeps the whole
+    words: the bar at the bottom reads the screen by the same two, and looks at all of it, where a shorter text could be anything.)"""
+    return "esc to cancel" in " ".join(lines[-3:]) or any(re.search(r"esc to c(a(n(ce?)?)?)?…?\s*$", line) for line in lines[-3:])
 
 
 def duration(text):

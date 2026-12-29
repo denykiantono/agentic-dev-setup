@@ -630,24 +630,31 @@ def resurrect(folder):
     docs = w.tab("beta", "docs", "guide")
     w.tab("beta", "plain", "guide")
     solo, extra = w.tab("gamma", "solo", "lab"), w.tab("gamma", "", "lab")
-    claudes = {name: w.claude(pane) for name, pane in (("api", api), ("web", web), ("docs", docs), ("solo", solo), ("extra", extra))}
-    for name, pane in (("api", api), ("web", web), ("docs", docs), ("solo", solo), ("extra", extra)):
+    short, block = w.tab("delta", "short", "lab"), w.tab("delta", "block", "lab")
+    tabs = {"api": api, "web": web, "docs": docs, "solo": solo, "extra": extra, "short": short, "block": block}
+    claudes = {name: w.claude(pane) for name, pane in tabs.items()}
+    for name, pane in tabs.items():
         w.do(pane, event="UserPromptSubmit", prompt=f"work on {name}")
     w.do(api, event="Stop", last_assistant_message="All tests pass.")
-    w.do(api, event="UserPromptSubmit", prompt="and now the rest")
+    w.do(api, event="UserPromptSubmit", prompt='<pasted_content name="log">\nTotal: 12\n</pasted_content>\nand now the rest')
     w.do(api, event="Interrupt", source="system")           # stopped by a hook or the system, not by you
-    w.do(solo, event="Stop", last_assistant_message="Nothing to do.\n\nFor you:\n- ask: Say when\n\nThat is all.")
-    (w.home / f"kept-{claudes['solo']['id']}").write_text("Nothing to do. That is all.")       # what the sidebar kept of it, and gives back itself: without the lines it lists apart
+    (w.home / f"kept-{claudes['api']['id']}").write_text("All tests pass.")                    # the sidebar gives back the last answer it knows
+    w.do(solo, event="Stop", last_assistant_message="Set $HOME first.\n\nFor you:\n- ask: Say when\n\nThat is all.")
+    (w.home / f"kept-{claudes['solo']['id']}").write_text("Set $HOME first. That is all.")       # what the sidebar kept of it, and gives back itself: without the lines it lists apart
     same_start = "I made the change that you asked for, and all tests pass. "
     (w.home / f"kept-{claudes['web']['id']}").write_text(same_start + "The form is blue.")      # and what it kept of an earlier finish, which starts like the last one
     w.do(extra, event="Stop", last_assistant_message="A first answer.\n\nFor you:\n- note: Read it")
     (w.home / f"kept-{claudes['extra']['id']}").write_text("A first answer.")
     w.do(extra, event="UserPromptSubmit", prompt="and now more")
     w.do(extra, event="Interrupt", source="user")
+    w.do(short, event="Stop", last_assistant_message="Done. The report is ready.")
+    (w.home / f"kept-{claudes['short']['id']}").write_text("Done.")                            # of an earlier finish, and the start of the last one
+    w.do(block, event="Stop", last_assistant_message="For you:\n- ask: Say when")
+    (w.home / f"kept-{claudes['block']['id']}").write_text("")                                  # nothing is left of it without the lines it lists apart
     w.tmux("run-shell", f"{w.home}/plugin/scripts/save.sh")
     record(until(lambda: (w.home / "resurrect/last").exists() and all(r.get("at_save") for r in w.state()["records"].values())),
            "tmux-resurrect saves, and tells us", list(w.state()["records"].values())[:1])
-    want = {name: w.where(pane).rsplit("|", 1)[0] for name, pane in (("api", api), ("web", web), ("docs", docs), ("solo", solo), ("extra", extra))}
+    want = {name: w.where(pane).rsplit("|", 1)[0] for name, pane in tabs.items()}
     w.tmux("kill-window", "-t", "=alpha:1")             # after the save a tab is closed, so the others are renumbered
     w.do(web, event="Stop", last_assistant_message=same_start + "The report is ready.")
     record(w.state()["records"][web]["window"] == 2 and w.state()["records"][web]["at_save"]["window"] == 3, "(the tabs were renumbered after the save)", w.state()["records"][web])
@@ -659,21 +666,22 @@ def resurrect(folder):
     time.sleep(0.5)
     same("with tmux-resurrect and no automatic restore, it waits for your restore", len(w.starts()), n)
     w.tmux("run-shell", f"{w.home}/plugin/scripts/restore.sh")
-    back = until(lambda: len(w.resumed(n)) == 5 and w.resumed(n), wait=30)
-    same("after the restore, all five conversations are resumed, each once", sorted(s["id"] for s in back or []), sorted(c["id"] for c in claudes.values()))
+    back = until(lambda: len(w.resumed(n)) == len(tabs) and w.resumed(n), wait=30)
+    same("after the restore, all seven conversations are resumed, each once", sorted(s["id"] for s in back or []), sorted(c["id"] for c in claudes.values()))
     got = {name: next((w.where(s["pane"]).rsplit("|", 1)[0] for s in back or [] if s["id"] == c["id"]), None) for name, c in claudes.items()}
     same("each in the tab it was in when tmux-resurrect saved, also the two in the same folder", got, want)
     pane = lambda name: next(s["pane"] for s in back if s["id"] == claudes[name]["id"])
-    record(until(lambda: [w.option(pane(x), "@claude_state") for x in ("api", "web", "docs", "solo", "extra")] == ["done", "done", "needs", "done", "done"])
-           and w.option(pane("web"), "@claude_said") == same_start + "The report is ready.", "and the sidebar shows each one's status again",
-           [w.option(pane(x), "@claude_state") for x in ("api", "web", "docs", "solo", "extra")])
-    same("an answer that the sidebar has put back itself stays as it is, without the lines it lists apart: also where those stood in the middle of the answer",
-         (w.option(pane("solo"), "@claude_said"), w.option(pane("extra"), "@claude_said")), ("Nothing to do. That is all.", "A first answer."))
-    same("but one that it put back from an earlier finish gives way to the last one, also where the two start with the same sixty signs", w.option(pane("web"), "@claude_said"), same_start + "The report is ready.")
-    same("one that you stopped comes back as stopped by you, which is what the sidebar reads: it does not ask you to check it",
-         (w.option(pane("extra"), "@claude_why"), w.option(pane("extra"), "@claude_said")), ("you stopped it", "A first answer."))
-    same("one that something else stopped does not: it comes back as finished and not seen, so that you are asked to look",
-         (w.option(pane("api"), "@claude_state"), w.option(pane("api"), "@claude_why"), w.option(pane("api"), "@claude_seen"), w.option(pane("api"), "@claude_said")), ("done", "", "", "All tests pass."))
+    states = lambda: {x: w.option(pane(x), "@claude_state") for x in tabs}
+    record(until(lambda: states() == {**dict.fromkeys(tabs, "done"), "docs": "needs"}), "and the sidebar shows each one's status again", states())
+    answer = lambda x: w.option(pane(x), "@claude_said").replace("\\$", "$")                    # tmux writes \$ for a $
+    same("an answer that the sidebar has put back itself stays as it is, without the lines it lists apart: also where those stood in the middle of the answer, and with the name of a variable in it", answer("solo"), "Set $HOME first. That is all.")
+    same("also where nothing is left of it without those lines", answer("block"), "")
+    same("but one that it put back from an earlier finish gives way to the last one, also where the two start with the same sixty signs", answer("web"), same_start + "The report is ready.")
+    same("or where all of it is the start of the last one", answer("short"), "Done. The report is ready.")
+    same("one that you stopped comes back as stopped by you, which is what the sidebar reads: it does not ask you to check it. The answer to an earlier request is gone, as before the restart",
+         (w.option(pane("extra"), "@claude_why"), w.option(pane("extra"), "@claude_task"), answer("extra")), ("you stopped it", "and now more", ""))
+    same("one that something else stopped does not: it comes back as finished and not seen, so that you are asked to look, and without an answer that was about an earlier request",
+         (w.option(pane("api"), "@claude_why"), w.option(pane("api"), "@claude_seen"), w.option(pane("api"), "@claude_task"), answer("api")), ("", "", "Total: 12 and now the rest", ""))
     w.kill()
 
 

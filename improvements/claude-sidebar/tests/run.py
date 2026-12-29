@@ -2527,7 +2527,7 @@ def store_(w):
     ask()
     do("m.note_answers(data, now)", before=f"m.tmux('set', '-p', '-t', '{panes['t5']}', '@claude_since', '5', server=m.SERVER)")
     w.same("a new request that came after the look is not marked as approved", options("answered", tab="t5"), ("",))
-    for label, footer in (("", "  Esc to cancel"), (", also where a narrow pane cuts the last line of the question short", "  Esc to can…")):
+    for label, footer in (("", "  Esc to cancel"), (", also where a narrow pane cuts the last line of the question short", "  Esc to can…"), (", or where it cuts it without a sign", "  Enter to confirm · Esc to c")):
         screen("t5", "> ", "  esc to interrupt")
         until(lambda: "esc to int" in w.inner("capture-pane", "-p", "-t", panes["t5"]))
         ask()
@@ -2541,9 +2541,10 @@ def store_(w):
     until(lambda: "esc to int" in w.inner("capture-pane", "-p", "-t", panes["t5"]))
     do("m.note_answers(data, now)")
     marked = options("answered", tab="t5")[0]
-    for label, lines in (("that shows something else than Claude's last line", ("Building the site", "step 3 of 9")), ("that is empty", ())):
+    for label, lines in (("that shows something else than Claude's last line", ("Building the site", "step 3 of 9")), ("that is empty", ()),
+                         ("whose last line says how to close it", ("Settings", "Esc to close")), ("whose last line says how to clear it", ("Search", "Esc to clear")), ("of a command that waits for a key", ("step 3 of 9", "Press Esc to continue"))):
         screen("t5", *lines)
-        until(lambda: ("step 3" in w.inner("capture-pane", "-p", "-t", panes["t5"])) == bool(lines) and "esc to" not in w.inner("capture-pane", "-p", "-t", panes["t5"]))
+        until(lambda: w.inner("capture-pane", "-p", "-t", panes["t5"]).split("\n")[:2] == [*lines, ""][:2])
         do("m.note_answers(data, now)")
         w.same(f"a screen {label} does not take your answer back: only a question on it does", (marked != "", options("answered", tab="t5")[0]), (True, marked))
     screen("t5", "> ", "  esc to interrupt")

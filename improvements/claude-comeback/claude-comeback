@@ -423,8 +423,8 @@ def hook():
         prompt = str(ev.get("prompt") or "").strip()
         if name == "UserPromptSubmit":
             rec["turn_open"], rec["stopped"] = True, False
-            if prompt and not prompt.startswith("<"):           # "<" is Claude Code talking to itself
-                rec["task"] = plain(prompt)
+            if prompt and (not prompt.startswith("<") or prompt.startswith("<pasted_content")):       # "<" is Claude Code talking to itself, except around what you pasted
+                rec.update(task=plain(re.sub(r"</?pasted_content\b[^>]*>", "\n", prompt)), said="", said_bare="")         # an answer belongs to its request: this one has none yet
         elif name == "Stop":
             agents = [t for t in ev.get("background_tasks") or [] if t.get("type") not in ("shell", "monitor")]
             rec.update(turn_open=bool(agents), said=plain(ev.get("last_assistant_message")), said_bare=plain(without_for_you(ev.get("last_assistant_message"))),
@@ -447,7 +447,7 @@ def show_status(pane, pid, rec):
             os.dup2(null, fd)
         end, there, said = time.time() + 2, False, ""
         while rec and not there and time.time() < end:
-            now, _, said = (tmux("display", "-p", "-t", pane, "#{@claude_pid} #{@claude_said}") or "").strip().partition(" ")
+            now, _, said = (tmux("display", "-p", "-t", pane, "#{@claude_pid} #{@claude_said}") or "").strip().replace("\\$", "$").partition(" ")         # tmux writes \$ for a $
             there = now == str(pid)
             time.sleep(0 if there else 0.05)
         cmd = [["set", "-pu", "-t", pane, "@comeback_id"]]
@@ -459,11 +459,11 @@ def show_status(pane, pid, rec):
             # The sidebar tells a turn that you stopped from one that finished by these words, and asks you to check only the second.
             for key, value in (("state", "done"), ("why", STOPPED if rec.get("stopped") else ""), ("since", rec["ended_turn_at"]), ("task", rec.get("task") or "")):
                 put(key, value)
-            # The sidebar may have put an answer back itself, without the lines that it lists apart. That one stays when it is the same
-            # answer, all of it: the start of ours, or of ours without those lines, which can stand in the middle. Both cut an answer by
-            # the same rule. An answer of an earlier finish that only starts like the last one gives way.
+            # The sidebar puts back the last answer it knows, without the lines that it lists apart. That one stays when it is this answer,
+            # with or without those lines: both cut an answer by the same rule. Any other one is of an earlier request, or of an earlier
+            # finish, and gives way; also to no answer, where the last turn ended without one.
             flat, ours = lambda text: " ".join(str(text or "").split()).rstrip("…").rstrip(), rec.get("said") or ""
-            if not said or (ours and not any(flat(mine).startswith(flat(said)) for mine in (ours, rec.get("said_bare")) if mine)):
+            if flat(said) not in (flat(ours), flat(rec.get("said_bare", ours))):
                 put("said", ours)
             if rec.get("seen"):
                 put("seen", rec["ended_turn_at"])
