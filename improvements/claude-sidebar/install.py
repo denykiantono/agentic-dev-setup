@@ -4,7 +4,8 @@
   install.py             install it, or update it to the version in this repo
   install.py --dry-run   show exactly what would change, and change nothing
   install.py check       say what is missing or out of date
-  install.py uninstall   take it out again
+  install.py uninstall   take it out again. What the sidebar kept is deleted for good, without a copy:
+                         your own notes, the work to check, what Claudes left for you, and your settings of it
 
 Only its own lines are added to or removed from your files. Every file it changes
 is first copied to ~/.local/share/agentic-dev-setup/backups. Where Ghostty is a snap, it
@@ -169,17 +170,31 @@ def forget():
     """Remove what the sidebar kept about your Claudes, and your settings of it. Not through the list of files, because every file there is
     first copied to the backups, and texts of requests and answers must not stay there.
 
-    Where you made that folder a link, only our own folders behind it go: other things of yours can be there too."""
+    Where you made that folder a link, only what the sidebar itself makes goes: other things of yours can be there too, and the name of a
+    folder does not tell, because a date such as 20261229 looks like the end of ours."""
     linked = STATE.is_symlink()
-    ours = lambda: [folder for folder in STATE.glob("*") if re.search(r"-[0-9a-f]{8}$", folder.name) and folder.is_dir()] if linked else [STATE]
+    ours = lambda: [folder / name for folder in STATE.glob("*") if re.search(r"-[0-9a-f]{8}$", folder.name)
+                    for name in ("panes", "for-you.json", "for-you.json.new") if os.path.lexists(folder / name)]
     there = [path for path in (STATE, CHOSEN) if os.path.lexists(path)]
-    if STATE in there:
-        for folder in ours():
-            shutil.rmtree(folder, ignore_errors=True)
-        if linked and not ours():
+    if linked:
+        for path in ours():
+            shutil.rmtree(path, ignore_errors=True) if path.is_dir() else path.unlink()
+            try:
+                path.parent.rmdir()         # stays when something of yours is in it
+            except OSError:
+                pass
+        if not ours():
             STATE.unlink()
+    elif STATE in there:
+        shutil.rmtree(STATE, ignore_errors=True)
     try:
         CHOSEN.unlink()
+    except OSError:
+        pass
+    try:
+        half = CHOSEN.with_name("settings.new")         # one that was being written when the computer stopped
+        if os.path.lexists(half):
+            half.unlink()
         CHOSEN.parent.rmdir()               # stays when something of yours is in it
     except OSError:
         pass
@@ -189,8 +204,11 @@ def forget():
 
 def for_you():
     """What to say about the one setting that costs something, as long as you have not chosen."""
-    if CHOSEN.is_file() and re.search(r"^\s*for_you\s*=", CHOSEN.read_text(encoding="utf-8", errors="replace"), re.M):
-        return ""
+    try:
+        if re.search(r"^\s*for_you\s*=", CHOSEN.read_text(encoding="utf-8", errors="replace"), re.M):
+            return ""
+    except OSError:                         # there is none, or it cannot be read, which must not stop anything here
+        pass
     return ("\nTo decide: Claude can end its answers with what it leaves for you, and the sidebar collects that. It is off, because it adds a few sentences"
             "\nto the context of every conversation. To switch it on: claude-sidebar set for_you on")
 
@@ -200,7 +218,8 @@ if __name__ == "__main__":
         start(__doc__, "The sidebar", plan, needs, warnings, [PROGRAM],
               "To see it: quit Ghostty completely and open it again. Claude sessions that are already open appear after their next message."
               "\nIf tmux or the sidebar was already running, first run: claude-sidebar reload ; tmux source-file " + short(tmux_conf()) + for_you(),
-              "Removed. Quit Ghostty completely and open it again; your tmux sessions keep running. tmux forgets the sidebar's keys when it is restarted.")
+              "Removed. Quit Ghostty completely and open it again; your tmux sessions keep running. tmux forgets the sidebar's keys when it is restarted."
+              "\nWhat the sidebar kept is deleted for good, without a copy: your own notes, the work to check, what Claudes left for you, and your settings of it.")
     except SystemExit as end:
         if sys.argv[1:] == ["uninstall"] and not end.code:
             forget()

@@ -2838,20 +2838,26 @@ def install(w):
     said = run().stdout
     w.record("Changed" in said and "for_you" not in said, "but not to somebody who has chosen", said)
     (settings.parent / "mine").write_text("x")
-    run("uninstall")
+    (settings.parent / "settings.new").write_text("half")       # what a computer that stopped in that moment leaves
+    if os.geteuid():                        # nothing is forbidden to root
+        settings.chmod(0)
+        w.same("settings that cannot be read stop neither check nor uninstalling", (run("check").returncode, run("--dry-run").returncode), (0, 0))
+    said = run("uninstall").stdout
+    w.record("your own notes" in said and "without a copy" in said, "uninstalling says that your notes and settings are gone for good", said)
     w.same("a file of your own beside the settings stays", contents(folder), {".config/claude-sidebar/mine": "x"})
 
     folder, run = home("notes-elsewhere", SETUP_SYSTEM="Linux")
     other = w.home / "other-disk"
-    for path in (other / "default-0123abcd/panes/%0.json", other / "holiday/plan.txt"):
-        path.parent.mkdir(parents=True)
+    for path in (other / "default-0123abcd/panes/%0.json", other / "default-0123abcd/panes/%0.lock", other / "default-0123abcd/for-you.json", other / "work-0123abcd/for-you.json.new",
+                 other / "shared-0123abcd/panes/%1.json", other / "shared-0123abcd/mine.txt", other / "holiday/plan.txt", other / "photos-20261229/beach.jpg"):
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("text")
     run()
     (folder / ".local/state").mkdir(parents=True)
     (folder / ".local/state/claude-sidebar").symlink_to(other)
     said = run("uninstall").stdout
     w.same("where that folder is a link, the notes behind it go too, and nothing else there", ("Removed: ~/.local/state/claude-sidebar" in said, os.path.lexists(folder / ".local/state/claude-sidebar"),
-           sorted(str(f.relative_to(other)) for f in other.rglob("*"))), (True, False, ["holiday", "holiday/plan.txt"]))
+           sorted(str(f.relative_to(other)) for f in other.rglob("*") if f.is_file())), (True, False, ["holiday/plan.txt", "photos-20261229/beach.jpg", "shared-0123abcd/mine.txt"]))
     if os.geteuid():                        # nothing is forbidden to root
         folder, run = home("notes-stay", SETUP_SYSTEM="Linux")
         run()
