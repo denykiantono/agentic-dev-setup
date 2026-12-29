@@ -907,17 +907,20 @@ def put_parts(c, x, y, parts, room, sep=" · "):
 def top_bar(c, f, view):
     """The row of view names with a grey label around the open one (bold and underlined in a look without areas), "For you" with its
     count, and where there is room the one-line answer in the status colours, then date and clock. The words do not move when another
-    view is opened. In a narrow pane the names move together, and then only the open one and "For you" are named. Nothing in this row
-    is written over something else or cut: what does not fit whole is left out, the least important first."""
+    view is opened. In a narrow pane the names first move together, until one cell is between two; then the count goes; then every
+    name is cut to its first four letters, and then to its first. All three are named in the same way, and the open one is marked,
+    down to 7 columns. Nothing in this row is written over something else: what does not fit whole is left out, the least important
+    first."""
     c.fill(0, 0, c.cols, 1, bg="BAR")
     cols, total = c.cols, f.count if f else 0
-    labels = [(key, name + (" %d" % total if key == "foryou" and total else ""), total if key == "foryou" else 0) for key, name in NAMES]
-    for shown, sep in ((labels, 1), (labels, 0), ([one for one in labels if one[0] in (view, "foryou")], 0), ([one for one in labels if one[0] == view], 0), ([], 0)):
-        if sum(len(label) + 2 for _, label, _ in shown) + sep * (len(shown) - 1) <= cols:
+    named = lambda letters=None, counted=False: [(key, (name[:letters].rstrip() if letters else name) + (" %d" % total if counted and key == "foryou" and total else ""),
+                                                  total if counted and key == "foryou" else 0) for key, name in NAMES]
+    for shown, sep in ((named(counted=True), 1), (named(counted=True), 0), (named(counted=True), -1), (named(), -1), (named(4), -1), (named(1), -1), ([one for one in named(1) if one[0] == view], 0), ([], 0)):
+        if sum(len(label) + 2 for _, label, _ in shown) + sep * (len(shown) - 1) <= cols:        # sep -1: two names share the cell between them
             break
     x = 0
     for key, label, count in shown:
-        c.spots.append((0, x, x + len(label) + 2, "view-" + key))
+        c.spots.append((0, x, x + len(label) + (2 if sep >= 0 or key == shown[-1][0] else 1), "view-" + key))
         if key == view and c.tinted:
             x = pill(c, x, 0, label, "VIEW", "BAR", ink="VIEW_INK", bold=True)
         elif key == view:

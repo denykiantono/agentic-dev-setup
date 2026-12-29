@@ -3408,7 +3408,7 @@ def faults(v, theme, grid, cols, rows, spans=(), cursor=None):
 
 
 WORDS_PLAIN = {"needs": "Needs you", "done": "Finished", "paused": "Paused", "work": "Working", "turn": "Your turn", "idle": "Idle"}
-HEADER = re.compile(r" ?(Overview)? *(List)? *(For you( \d+)?)? *((\d+ needs? you|Nothing needs you|\d+ with status not known)( {3}\d+ working)?( {3}\d+ paused)?( {3}\d+ to check)?)? *"
+HEADER = re.compile(r" ?(Overview +List +For you( \d+)?|Over List For|O L F|[OLF])? *((\d+ needs? you|Nothing needs you|\d+ with status not known)( {3}\d+ working)?( {3}\d+ paused)?( {3}\d+ to check)?)? *"
                     r"((Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d+ [A-Z][a-z][a-z])? *(\d\d:\d\d)?")
 FOOT = re.compile(r"[ndxvft] (next who needs you|needs you|changes|done with it|done|checked|bring it back|back|next view|view|whole window|window|note|back to the sidebar)"
                   r"|\d+ put away|\S+ (a|Space)|keys to this list|menu|.*…")
@@ -3416,7 +3416,8 @@ FOOT = re.compile(r"[ndxvft] (next who needs you|needs you|changes|done with it|
 
 def lost(v, data, view, text, spans, spots, cols, rows):
     """Which of the rules about words this picture breaks. Nothing found is an empty list.
-      header    every part of the first row is whole or not there: nothing is written over something else, nothing is cut
+      header    every part of the first row is whole or not there: nothing is written over something else, nothing is cut; the three
+                views are all named, in full, by four letters or by one, and below 7 columns only the open one
       foot      the same for the rows of keys, where a cut ends in "…"
       status    every Claude that is in view whole has its whole status word
       question  one that needs you and is in view shows the start of its question; on a desk all of it, or a sign that it goes on
@@ -3769,12 +3770,39 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     beside = [line if i != y + 3 else line[:x1 - 1].ljust(x1 - 1) + "xx" + line[x1 + 1:] for i, line in enumerate(wide_.text())]
     w.same("a picture as it should be breaks none of the rules about words, in a column and on the whole window", (rules(), rules(c=wide_, cols=163)), ([], []))
     for label, got, want in (("a first row where one part is written over another", rules([good.text()[0].replace("needs you", "needs yTue 12")] + good.text()[1:]), ["header"]),
+                             ("a first row that leaves out the view in the middle", rules([good.text()[0].replace("List", "    ")] + good.text()[1:]), ["header"]),
+                             ("a first row that cuts one name and not the others", rules([good.text()[0].replace("Overview", "Over    ")] + good.text()[1:]), ["header"]),
                              ("a word in the foot that is cut without a sign", rules(change("next who needs you", "next who nee")), ["foot"]),
                              ("a status word that is not whole", rules(change("Working", "Workin")), ["status"]),
                              ("a question that is not there", rules(change(needing["why"].split()[0], "")), ["question"]),
                              ("one that needs you and is neither in view nor told of", rules(spans=[span for span in good.spans if span[2] != needing["target"]]), ["unsaid"]),
                              ("a desk that writes into the gap beside it", rules(beside, c=wide_, cols=163), ["spill"])):
         w.same(f"the rules notice a spoiled picture: {label}", got, want)
+
+    # the row of view names in a narrow pane
+    forms, places, marked = {}, {}, []
+    for cols in range(20, 41):
+        for view, name in (("overview", "Over"), ("list", "L"), ("foryou", "F")):
+            for theme in ("dark", "plain"):
+                row = grid_of(here(kept("ordinary"), "--size", f"{cols}x12", "--view", view, "--theme", theme))[0]
+                text = re.sub("[\ue0b6\ue0b4]", " ", "".join(cell[0] for cell in row))
+                found = re.fullmatch(r" ?(Overview|Over|O)( +)(List|L)( +)(For you|For|F)( 8)? *", text)
+                if not found:
+                    forms.setdefault(cols, set()).add(text.rstrip())
+                    continue
+                forms.setdefault(cols, set()).add((found[1], len(found[2]), found[3], len(found[4]), found[5], bool(found[6])))
+                places.setdefault(cols, set()).add((found.start(1), found.start(3), found.start(5)))
+                part = {"Over": 1, "L": 3, "F": 5}[name]
+                mine = {x for x in range(found.start(part), found.end(6) if part == 5 and found[6] else found.end(part)) if text[x].strip()}
+                on = {x for x, (sign, fg, bg, switches) in enumerate(row) if (bg == v.DARK["VIEW"] if theme == "dark" else "u" in switches) and sign.strip() and sign not in "\ue0b6\ue0b4"}
+                marked += [(cols, view, theme, sorted(on))] * (on != mine)
+    full, short = ("Overview", "List", "For you"), ("Over", "List", "For")
+    w.same("in a narrow pane the view names first move together, then the count goes, and then every name is cut to four letters: all three are always named, each width in one way",
+           forms, {cols: {(names[0], gap, names[1], gap, names[2], counted)} for cols in range(20, 41)
+                   for names, gap, counted in [(full, 3, True) if cols >= 29 else (full, 2, True) if cols >= 27 else (full, 1, True) if cols >= 25 else (full, 1, False) if cols >= 23 else (short, 1, False)]})
+    w.same("the open view is the one that is marked there, as a label or underlined, and no name moves when another view is opened", (marked, {cols: len(found) for cols, found in places.items() if len(found) != 1}), ([], {}))
+    tiny = {cols: [re.sub("[\ue0b6\ue0b4]", " ", here(kept("ordinary"), "--size", f"{cols}x12", "--view", view, "--text")[0]).strip() for view in ("overview", "list", "foryou")] for cols in (14, 7, 6, 3)}
+    w.same("under 15 columns each is named by its first letter, and under 7 only the open one", tiny, {14: ["O L F"] * 3, 7: ["O L F"] * 3, 6: ["O", "L", "F"], 3: ["O", "L", "F"]})
 
     # a name that is longer than its row
     marks, rng, wrong = "-_./", random.Random(11), []
