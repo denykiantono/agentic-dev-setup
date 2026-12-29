@@ -436,8 +436,10 @@ def resumed(lines):
 
 
 def asking(lines):
-    """True while a question is on Claude's screen: its footer says how to say no."""
-    return "esc to cancel" in " ".join(lines[-3:])
+    """True while a question is on Claude's screen: its footer says how to say no ("esc to cancel"). A narrow pane cuts that short
+    too, so its start is enough, as for the footer of work that runs. (resumed() keeps the whole words: the bar at the bottom reads
+    the screen by the same two, and looks at all of it, where a shorter text could be anything.)"""
+    return "esc to c" in " ".join(lines[-3:])
 
 
 def waits(lines, now):
