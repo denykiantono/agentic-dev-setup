@@ -424,8 +424,12 @@ def waiting(folder):
         "seen": (dict(state="done", since=100, seen=100), "", ""),
         "stopped": (dict(state="done", since=100, why="you stopped it"), "", ""),
         "busy": (dict(state="work", since=100), "", ""),
+        "away": (dict(state="done", since=100, pid=7, away=7), "", ""),
+        "awaystopped": (dict(state="needs", since=100, why="stopped: overloaded", pid=7, away=7), "", ""),
+        "awayasks": (dict(state="needs", since=100, why="Tea or coffee?", kind="question", pid=7, away=7), ask, "Needs you"),
+        "awaybefore": (dict(state="done", since=100, pid=8, away=7), "", "Finished"),
         "idle": (dict(state="idle", since=100), "", "")}
-    with Bar(folder, 200) as b:
+    with Bar(folder, 260) as b:
         for name, (values, page, _) in cases.items():
             b.tab(name, page, **values)
         text = b.shows(lambda text: "Finished" in text)
