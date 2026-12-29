@@ -23,7 +23,7 @@ jobs:
       # Each has a time limit of its own, so that a step that hangs fails, and leaves time for the others.
       - name: Sidebar
         id: sidebar
-        timeout-minutes: 5
+        timeout-minutes: 8          # it takes a minute on Linux; a Mac of GitHub has been several times slower
         run: /usr/bin/python3 improvements/claude-sidebar/tests/run.py
       # On a Mac the next four are a trial (continue-on-error), because none of them had run there when this was written, on 27 Dec 2026.
       # A trial step that fails does not turn the run red, and in the list of steps it looks green, as if it had passed.
