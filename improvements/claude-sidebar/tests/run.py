@@ -1229,6 +1229,32 @@ def poke(w):
     until(lambda: "Close " not in w.left())
     w.back()
 
+    # the list ends by itself, and your own tmux is all that is left in the window
+    panes = lambda: (w.frame("list-panes", "-F", "#{pane_width} #{pane_pid}") or "").split("\n")
+    w.inner("new-window", "-t", "alpha:", "-n", "keys", "cat -v")
+    w.check("(a tab that shows what is typed into it)", lambda: "keys" in w.left() and w.at().startswith("alpha:keys"))
+    yours = panes()[1]
+    typed = lambda: w.inner("capture-pane", "-p", "-t", "alpha:keys").strip()
+
+    def end_the_list():
+        os.kill(int(panes()[0].split()[1]), signal.SIGTERM)
+        w.wait_for("a window without a list", lambda: len(panes()) == 1)
+    end_the_list()
+    run()
+    w.inner("select-window", "-t", "alpha:one")
+    w.inner("select-window", "-t", "alpha:keys")
+    time.sleep(0.4)
+    w.same("when the list has ended, going to another tab types nothing into your own", (typed(), len(panes())), ("", 1))
+    subprocess.run([w.program, "reload"], env=w.env)
+    w.check("claude-sidebar reload opens the list beside your tmux again, and leaves that alone", lambda: len(panes()) == 2 and w.width() == 34 and panes()[1].split()[1] == yours.split()[1] and "3 two" in w.left())
+    end_the_list()
+    w.type(LEAD + "a")
+    w.check("and so does the key that brings the keyboard to it", lambda: len(panes()) == 2 and w.width() == 34 and "3 two" in w.left())
+    time.sleep(0.3)
+    w.same("without a sign in your tab", typed(), "")
+    w.keyboard()
+    w.back()
+
 
 def leave(w):
     """What you read after you left, and the hint for the menu where that is installed."""
@@ -1502,24 +1528,57 @@ def rows_(w):
     w.record(s.cursor in ("%1", "%3"), "when the selected one is closed, the keyboard is on one beside it", str(s.cursor))
 
     # scrolling
-    stuck, back = [], []
-    for view, states, rows in (("list", MIXED, 24), ("overview", MIXED * 2, 24), ("list", ["needs", "done"] * 5, 18), ("overview", MIXED[:7], 16)):
+    stuck, back, sight = [], [], lambda s: [what for _, _, what in s.screen.spans]
+    needing = ["needs", "needs", *MIXED[2:]]
+    for view, states, rows, on in (("list", MIXED, 24, None), ("overview", MIXED * 2, 24, None), ("list", ["needs", "done"] * 5, 18, None), ("overview", MIXED[:7], 16, None),
+                                   ("overview", needing, 30, 0), ("overview", needing, 24, 4), ("list", MIXED, 24, 0), ("list", MIXED, 24, 6), ("list", MIXED[:5], 20, -1)):
         s = sidebar(moment(states[:20]), view, rows=rows)
-        seen = [words(s)]
+        if on is not None:                      # with the keyboard in the list too: it is the wheel that moves the list, not the row that the keyboard is on
+            s.cursor, s.keyboard = s.targets[on], True
+            s.picture(34, rows)
+            for _ in range(30):
+                s.key("\x1b[<64;8;4M")
+        seen, at = [words(s)], s.cursor
         while s.screen.shown < s.screen.most and len(seen) < 99:
             s.key("\x1b[<65;8;4M")
-            stuck += [(view, rows, len(seen))] * (words(s) == seen[-1])
+            stuck += [(view, rows, on, len(seen))] * (words(s) == seen[-1])
             seen.append(words(s))
+        s.picture(34, rows)                     # the next look, a second later
+        stuck += [(view, rows, on, "goes back by itself")] * (words(s) != seen[-1])
         for before in seen[-2::-1]:
             s.key("\x1b[<64;8;4M")
-            back += [(view, rows)] * (words(s) != before)
-        w.record(len(seen) > 1, f"{view} in {rows} rows takes {len(seen) - 1} steps of the wheel to its end", str(len(seen)))
-    w.same("no step leaves the picture as it was while there is more to see", stuck, [])
+            back += [(view, rows, on)] * (words(s) != before)
+        w.record(len(seen) > 1 and s.screen.top == 0 and s.cursor == at, f"{view} in {rows} rows takes {len(seen) - 1} steps of the wheel to its end" + ("" if on is None else f", with the keyboard on row {on} of it"), str((len(seen), s.screen.top, s.cursor)))
+    w.same("no step leaves the picture as it was while there is more to see", stuck[:4], [])
     w.same("and the same number of steps back shows the same pictures again", back, [])
-    s = sidebar(moment(MIXED), "overview", "%8", rows=24)
-    for _ in range(9):
-        s.key("\x1b[<64;8;4M")
-    w.record(s.screen.shown == 0 or "%8" in [what for _, _, what in s.screen.spans], "scrolling back with the keyboard on a row ends, and never takes that row out of sight")
+    acted = []
+    for key in "jkxXdr\r":
+        s = sidebar(moment(needing), "overview", "%1", rows=30)
+        s.changes = s.done_with = s.ask = s.rename = s.open = lambda *_: acted.append(key)
+        for _ in range(30):
+            s.key("\x1b[<65;8;4M")
+        gone = s.cursor not in sight(s)
+        s.key(key)
+        s.picture(34, 30)
+        acted += [key + " leaves it out of sight"] * (not gone or s.cursor not in sight(s))
+        acted += [key + " moved"] * ((s.cursor != "%1") != (key in "jk"))
+    w.same("once the wheel took the selected row out of sight, a key about it brings it back and does nothing else, and j and k go on from it", acted, [])
+    s = sidebar(moment(needing), "overview", "%1", rows=30)
+    for _ in range(30):
+        s.key("\x1b[<65;8;4M")
+    s.picture(34, 29)
+    w.record("%1" in sight(s), "and it comes back when the window gets another size", "\n".join(words(s)))
+    hidden = []
+    for states, rows in ((MIXED, 24), (MIXED, 18), (MIXED[:5], 20)):
+        s = sidebar(moment(states), "list", rows=rows)
+        s.start_keyboard()
+        named = {one: x["name"] for x in s.data["sessions"] for one in [next(iter(x["windows"].values()))["agents"][0]["target"]]}           # the first tab of each project
+        for step in ["j"] * (len(s.targets) - 1 - s.at) + ["k"] * (len(s.targets) - 1):
+            s.key(step)
+            s.picture(34, rows)
+            hidden += [(rows, s.cursor)] * (step == "k" and s.cursor in named and not any(line.strip(" ─") == named[s.cursor] for line in words(s)))
+        w.same(f"in a List of {rows} rows the keys lead back to its top", (s.at, s.screen.shown), (0, 0))
+    w.same("and going up to the first tab of a project shows the name of the project too", hidden, [])
 
     s, desks = sidebar(moment(["idle"] * 18), "overview", cols=100, rows=14), []
     there = lambda: [what for _, _, _, what in s.screen.spots if what.startswith("desk-")]
@@ -1578,6 +1637,38 @@ def rows_(w):
     s.key("\r")
     w.same("and once it can be kept, nothing says otherwise", (s.typing, s.note), (None, ""))
     m.add_note = keep
+
+    # a note that is as long as it can be
+    s, room = sidebar(moment(["work"]), "overview", "%0"), []
+    s.key("t")
+    for n in range(m.LONGEST + 1):
+        s.key("a")
+        if n + 2 >= m.LONGEST:                  # one before the last, the last, and one that has no place any more
+            s.picture(34, 47)
+            room.append((len(s.typing), "The note is full" in " ".join(words(s))))
+    w.same("a note that has no room for another letter says so", room, [(m.LONGEST - 1, False), (m.LONGEST, True), (m.LONGEST, True)])
+    s.key("\x7f")
+    s.picture(34, 47)
+    w.record("The note is full" not in " ".join(words(s)), "and no longer once you take one away")
+
+    # a note that waits, half typed, while the keys go to Claude
+    s = sidebar(moment(["work"]), "overview", "%0")
+    for key in ["t", *"milk", m.FOCUS_OUT]:
+        s.key(key)
+    s.picture(34, 47)
+    said, s.sent = words(s), s.screen
+    at = next((i for i, line in enumerate(said) if "Your note:" in line), 0)
+    w.same("without the keyboard a half typed note has no text cursor and names no key of its own, but how to go on", [line.strip() for line in said[at:]], ["Your note:", "milk", "Ctrl-a a  go on typing"])
+    begins = []
+    for line in range(at, 47):
+        s.keyboard, s.cursor = False, None
+        s.mouse(0, 3, line, True)
+        begins.append((s.keyboard, s.typing))
+    w.same("a click on any of its rows brings the keyboard back to it", begins, [(True, "milk")] * 3)
+    s.picture(34, 47)
+    s.sent = s.screen
+    s.mouse(0, 3, 46, True)
+    w.same("and one while you type does not send the keyboard away", (s.keyboard, s.typing, "milk▏" in " ".join(words(s))), (True, "milk", True))
 
     # a paste whose end never came, because another pane got it
     s = sidebar(moment(["work"]), "overview", "%0")
@@ -5108,6 +5199,10 @@ def used(w):
     w.record("x n d" in w.left(), "it survives another tab and another app", w.left())
     if not w.in_sidebar():
         w.keyboard()
+    w.frame("select-pane", "-t", ":.1")
+    w.check("while your keys go to Claude, the line says how to go on typing", lambda: "a  go on typing" in w.left() and "▏" not in w.left() and "Enter keep" not in w.left())
+    w.click("x n d")
+    w.check("and a click on it brings the keyboard back to it", lambda: w.in_sidebar() and "x n d▏" in w.left())
     w.type("!?")
     w.type("\x7f")
     w.type("\x1b[200~ call Kim\nabout q\x1b[201~")
@@ -5294,6 +5389,12 @@ def steady(w):
         time.sleep(1.3)                     # it looks once a second
         stop()
         w.record(before < last and until(lambda: kept()["seen"] == last, 5), f"when {how}, the list still stores when you last used the terminal", str((before, last, kept()["seen"])))
+    for name in ("INT", "TERM", "HUP"):
+        w.start(f"sh {folder}/list.sh; echo ended $?; exec sleep 600", **about)
+        until(lambda: w.word("one") == "Working")
+        os.kill(int((folder / "pid").read_text()), getattr(signal, "SIG" + name))
+        until(lambda: "ended" in w.left())
+        w.same(f"the signal {name} ends it without a word on your screen", w.left().strip(), "ended 0")
     file().write_text(json.dumps(dict(kept(), seen=kept()["seen"] - 1200)))
     listed()
     w.check("a list that starts twenty minutes after that shows what happened meanwhile", lambda: "While you were away · 20m" in w.left())

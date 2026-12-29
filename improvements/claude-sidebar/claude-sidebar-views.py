@@ -335,6 +335,7 @@ class Screen:
         self.heads = []                                  # the rows of the headings
         self.order = []                                  # every thing of the list from top to bottom, also what is out of sight
         self.follow = None                               # the thing that has to be in sight although the keyboard is not on it
+        self.hold = True                                 # what the keyboard is on has to be in sight too
         self.level = self.end = self.top = self.shown = self.most = 0
         self.step = 3                                    # how many rows one step of the wheel moves
 
@@ -756,7 +757,7 @@ class Facts:
         self.left_at, self.away = (number(away[0]), max(0, number(away[1]) - number(away[0]))) if away else (0, 0)
         once = m.get("flourish") if isinstance(m.get("flourish"), dict) else {}
         self.once = {pane: (kind, number(frame)) for pane, found in once.items() if isinstance(found, list) and len(found) == 2 for kind, frame in [found] if one_of(kind, ONCE)}
-        self.note, self.typing = said(m.get("note"), 400), said(m["typing"], 400) if isinstance(m.get("typing"), str) else None
+        self.note, self.typing, self.full = said(m.get("note"), 400), said(m["typing"], 400) if isinstance(m.get("typing"), str) else None, bool(m.get("full"))
         asking = m.get("asking") if isinstance(m.get("asking"), dict) else None
         self.asking = {"name": said(asking.get("name"), 200), "detail": said(asking.get("detail"), 400)} if asking else None
         self.keep(m.get("store") if isinstance(m.get("store"), dict) else {})
@@ -966,14 +967,18 @@ def foot(c, f, first, second=(), right=""):
 
 def instead_lines(f, cols):
     """What stands in the foot's place, in bright text: a short note, the question before closing (with the whole name of what would
-    be closed), or the line for typing a note. As lines of (text, role, bold, what a click on it means); none when the foot stays."""
+    be closed), or the line for typing a note. As lines of (text, role, bold, what a click on it means); none when the foot stays.
+    While the keyboard is somewhere else, the line for typing is quiet and has no text cursor: what is typed then goes to Claude."""
     if f.asking:
         return ([(line, "NAME", True, "") for line in wrap("Close %s?" % f.asking["name"], cols - 2, 3, whole=True)] + [(line, "BODY", False, "") for line in wrap(f.asking["detail"], cols - 2, 2)]
                 + [("y close it", "NAME", False, "yes"), ("n keep it", "NAME", False, "no")])
     if f.typing is not None:
-        text = wrap(f.typing + "▏", cols - 2, whole=True)[-6:] or ["▏"]
-        said = [(line, "NAME", True, "") for line in wrap(f.note, cols - 2, 4, whole=True)]          # that it could not be kept
-        return [("Your note:", "QUIET_TEXT", False, "")] + [(line, "NAME", False, "") for line in text] + said + [(cut("Enter keep   Esc drop", cols - 2), "QUIET_TEXT", False, "")]
+        here, room = f.keyboard, cols - 2
+        text = wrap(f.typing + "▏" * here, room, whole=True)[-6:] or [""]
+        said = [line for one in ("The note is full." if f.full else "", f.note) for line in wrap(one, room, 4, whole=True)]          # f.note: that it could not be kept
+        keys_ = "Enter keep   Esc drop" if here else f.prefix + " a  go on typing" if f.prefix else "A click goes on typing"
+        lines = [("Your note:", "QUIET_TEXT", False)] + [(line, "NAME" if here else "QUIET_TEXT", False) for line in text] + [(line, "NAME", True) for line in said] + [(cut(keys_, room), "QUIET_TEXT" if here else "BODY", False)]
+        return [(*line, "keyboard") for line in lines]       # a click on it brings the keyboard, or leaves it here
     return [(line, "NAME", False, "") for line in wrap(f.note, cols - 2, 4, whole=True)]
 
 
@@ -1606,18 +1611,23 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0, whole=True):
     last one, so that the pane is not empty.
     A thing that the upper edge cuts leaves no hole there: the part starts with what comes after it, and so shows more at its end. A
     band that loses a neighbour keeps its half row on that side, and a heading with nothing left under it goes with what it named.
-    Without the keyboard the same holds once for c.follow, which is where the person just went.
+    Without the keyboard the same holds once for c.follow, which is where the person just went. With c.hold off the keyboard's row may
+    go out of sight like any other: the person scrolled away from it with the wheel.
+    Going up, the heading right above that row comes into view with it, and with the first row all that stands above it.
     c.top is the row the person scrolled to and c.shown the one the part starts at: scrolling on goes from c.shown, back from c.top.
     Returns the row after the last."""
     end, room = draw(c), limit - first
-    c.order, cursor = list(dict.fromkeys(what for _, _, what in c.spans)), cursor or c.follow
+    c.order, cursor = list(dict.fromkeys(what for _, _, what in c.spans)), (cursor if c.hold else None) or c.follow
     if end <= limit:
         return end
     most, said = end - limit, room >= 3                      # said: there are rows to say what is out of sight; too little room has none
     span = next(((y0, y1) for y0, y1, what in c.spans if cursor and what == cursor), None)
     if span:                                                 # as little as brings it into view, under the row that says what is above
         edge = 1 if said else 0
-        low, high = max(span[0] - first - edge, 0), span[1] - first - room + edge
+        start = first if cursor == c.order[0] else next((y for y in c.heads if 0 < span[0] - y <= 2), span[0])
+        high = span[1] - first - room + edge
+        low = max(start - first - edge, 0)
+        low = low if low >= high else max(span[0] - first - edge, 0)         # no room for both
         top = low if top > low else min(high, low) if top < high else top
     top = at = max(0, min(top, most))
     page, spans = c.cells, c.spans
@@ -2126,13 +2136,14 @@ def whole_window(c, f, t=0, top=0):
 
 
 # ---- one screen --------------------------------------------------------------------------------------
-def picture(moment, cols, rows, view="overview", theme="dark", motion="lively", frame=0, cursor=None, header=True, round_labels=True, top=0, follow=None):
+def picture(moment, cols, rows, view="overview", theme="dark", motion="lively", frame=0, cursor=None, header=True, round_labels=True, top=0, follow=None, hold=True):
     """One whole screen as a Screen: its lines() are the text for the terminal. moment: what the program knows, or None when tmux is
-    not running. follow: what has to be in sight although the keyboard is not on it. header=False: the row of view names stands in a bar above, so the first row here is the one after it. From 90
+    not running. follow: what has to be in sight although the keyboard is not on it. hold=False: what the keyboard is on need not be in
+    sight. header=False: the row of view names stands in a bar above, so the first row here is the one after it. From 90
     columns on, the desks of the whole window are drawn, whatever the view is; a window too low for a desk shows the rows of the view."""
     theme = theme if theme in LOOKS else "dark"
     c = Screen(cols, rows + (0 if header else 1), theme, motion if motion in ("lively", "calm", "still") else "lively", round_labels)
-    c.follow, f = follow, Facts(moment, c.motion == "still")
+    c.follow, c.hold, f = follow, hold, Facts(moment, c.motion == "still")
     whole = c.cols >= WIDE and c.rows >= LOW
     view = "overview" if whole or view not in dict(NAMES) else view
     words = ["tmux is not running."] if moment is None else ["tmux is not open in any window.", "Run: claude-sidebar"] if f.client == "" else []

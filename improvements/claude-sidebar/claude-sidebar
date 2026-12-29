@@ -1198,17 +1198,37 @@ CLICKS = [["bind", "-n", f"{kind}{button}Pane", "select-pane", "-t", "=", "\\;",
          [["unbind", "-n", f"DoubleClick{button}Pane"] for button in (1, 2, 3)]
 
 
+def list_command():
+    return shlex.quote(os.path.realpath(__file__)) + " list"
+
+
+def open_windows():
+    """Every window with the sidebar: the pane of the list, or "" when that has ended, your own pane beside it, its terminal, and whether the
+    list is hidden. The list is known by the command it was started with. Its place says nothing: once it has ended, your own tmux is
+    the first pane, and nothing meant for the list may reach that."""
+    windows = {}
+    for line in (tmux("list-panes", "-a", "-F", "#{window_id} #{pane_id} #{pane_tty} #{window_zoomed_flag} #{pane_start_command}", server=["-L", OUTER]) or "").splitlines():
+        window, pane, tty, hidden, started = (line + " ").split(" ", 4)
+        one = windows.setdefault(window, {"list": "", "yours": "", "tty": "", "hidden": hidden == "1"})
+        one.update({"list": pane} if started.strip("\"' ").endswith(" list") else {"yours": pane, "tty": tty})
+    return list(windows.values())
+
+
+def list_again(yours):
+    """Put a new list beside this pane, where the one before it has ended. The keyboard stays where it is."""
+    tmux("split-window", "-hbd", "-l", str(WIDTH), "-t", yours, *SIDE_ENV, list_command(), server=["-L", OUTER])
+
+
 def focus(tty):
-    """Show the sidebar next to this tmux client and give it the keyboard."""
-    out = tmux("list-panes", "-a", "-F", "#{pane_tty} #{window_id} #{window_zoomed_flag}", server=["-L", OUTER]) or ""
-    for line in out.splitlines():
-        pane_tty, window, hidden = line.split()
-        if pane_tty == tty:
-            show = ["resize-pane", "-Z", "-t", window + ".1", ";", "resize-pane", "-t", window + ".0", "-x", str(WIDTH), ";"]
-            tmux(*(show if hidden == "1" else []), "select-pane", "-t", window + ".0", ";",
-                 "send-keys", "-t", window + ".0", "-l", FOCUS_IN, server=["-L", OUTER])
-            return True
-    return False
+    """Show the sidebar next to this tmux client and give it the keyboard. When its list has ended, a new one opens, and the next time gives
+    that the keyboard."""
+    one = next((one for one in open_windows() if one["yours"] and one["tty"] == tty), None)
+    if one and one["list"]:
+        show = ["resize-pane", "-Z", "-t", one["yours"], ";", "resize-pane", "-t", one["list"], "-x", str(WIDTH), ";"]
+        tmux(*(show if one["hidden"] else []), "select-pane", "-t", one["list"], ";", "send-keys", "-t", one["list"], "-l", FOCUS_IN, server=["-L", OUTER])
+    elif one:
+        list_again(one["yours"])
+    return bool(one)
 
 
 POKE = "\x1b[99~"                   # a key no keyboard sends: it tells a list to look again now
@@ -1219,9 +1239,9 @@ def poke():
 
     Called by tmux itself, so it has to be quick and must never say anything, also when no list is open.
     """
-    panes = tmux("list-panes", "-a", "-f", "#{==:#{pane_index},0}", "-F", "#{pane_id}", server=["-L", OUTER]) or ""
-    for pane in panes.split():
-        tmux("send-keys", "-t", pane, "-l", POKE, server=["-L", OUTER])
+    for one in open_windows():
+        if one["list"]:
+            tmux("send-keys", "-t", one["list"], "-l", POKE, server=["-L", OUTER])
 
 
 def next_waiting(data, remember=True):
@@ -1297,10 +1317,12 @@ def open_tab(number, client):
 
 
 def reload():
-    """Restart the list in every open window; your own tmux beside it is not touched."""
-    panes = tmux("list-panes", "-a", "-f", "#{==:#{pane_index},0}", "-F", "#{pane_id}", server=["-L", OUTER]) or ""
-    for pane in panes.split():
-        tmux("respawn-pane", "-k", *SIDE_ENV, "-t", pane, shlex.quote(os.path.realpath(__file__)) + " list", server=["-L", OUTER])
+    """Restart the list in every open window, also where it has ended; your own tmux beside it is not touched."""
+    for one in open_windows():
+        if one["list"]:
+            tmux("respawn-pane", "-k", *SIDE_ENV, "-t", one["list"], list_command(), server=["-L", OUTER])
+        elif one["yours"]:
+            list_again(one["yours"])
 
 
 def open_frame():
@@ -1333,7 +1355,7 @@ def open_frame():
         ["bind", "-n", "C-S-s", TOGGLE], *CLICKS,
         ["set-hook", "-gw", "window-resized", f"if -F '#{{window_zoomed_flag}}' '' 'resize-pane -t :.0 -x {WIDTH}'"],
         ["new-session", right],
-        ["split-window", "-hbd", "-l", str(WIDTH), *SIDE_ENV, shlex.quote(os.path.realpath(__file__)) + " list"],
+        ["split-window", "-hbd", "-l", str(WIDTH), *SIDE_ENV, list_command()],
         ["set", "destroy-unattached", "on"],
     ]
     args = [TMUX, "-u", "-L", OUTER, "-f", "/dev/null"]
@@ -1957,6 +1979,7 @@ class Sidebar:
         self.screen, self.sent = None, None     # the last picture, and what the terminal shows
         self.size, self.targets, self.shown_as = (WIDTH, 47), [], {}       # what the keyboard can go to in that picture, and the status that it gave to each Claude
         self.top, self.trail, self.here = 0, [], None                      # how far it is scrolled, and the places it was scrolled from
+        self.wheeled = None                     # set by the wheel: the row the keyboard is on may be out of sight, as long as that row, the size and the view stay the same
         self.keyboard = not self.frame.on       # in a terminal of its own the list always has it
         self.cursor, self.at = None, 0          # the selected row, only while the keyboard is here
         self.meant = None                       # what was selected before you changed the view: a view that has it selects it again
@@ -2097,7 +2120,7 @@ class Sidebar:
         self.once = {pane: self.once[pane] for pane, (kind, at) in doing.items() if self.chosen["motion"] != "still" and 0 < at <= len(self.drawing.ONCE[kind])}
         return {**self.data, "zone": time.localtime(now).tm_gmtoff, "home": os.path.expanduser("~"), "keyboard": self.keyboard, "top": self.top,
                 "prefix": self.data["prefix"] if self.frame.on else "", "menu": os.path.exists(os.path.expanduser("~/.local/bin/claude-menu")),
-                "away": self.away, "flourish": {pane: doing[pane] for pane in self.once}, "typing": self.typing,
+                "away": self.away, "flourish": {pane: doing[pane] for pane in self.once}, "typing": self.typing, "full": len(self.typing or "") >= LONGEST,
                 "asking": {key: self.asking[key] for key in ("name", "detail")} if self.asking else None,
                 "note": self.note if 0 < self.note_until - now <= NOTE else ""}
 
@@ -2134,8 +2157,10 @@ class Sidebar:
         frame = int(time.time() / self.frame_length())
 
         def picture():
+            if self.wheeled != (self.cursor, cols, rows, self.view):
+                self.wheeled = None
             return self.drawing.picture(moment, cols, rows, self.view or "overview", self.chosen["theme"], self.chosen["motion"], frame, self.cursor,
-                                        round_labels=self.chosen["round_labels"] == "yes", top=self.top, follow=here if went else None)
+                                        round_labels=self.chosen["round_labels"] == "yes", top=self.top, follow=here if went else None, hold=self.wheeled is None)
         screen = picture()
         targets = [one for one in screen.order if self.view != "overview" or one in self.shown_as_now()]
         if self.meant is not None and self.keyboard:
@@ -2419,7 +2444,7 @@ class Sidebar:
 
     def move(self, step):
         self.cursor = self.targets[(self.at + step) % len(self.targets)]
-        self.at, self.trail = self.targets.index(self.cursor), []
+        self.at, self.trail, self.wheeled = self.targets.index(self.cursor), [], None
 
     def next_project(self, step):
         """To the first tab of the next project, or of the one before. Only the List is in that order."""
@@ -2428,13 +2453,14 @@ class Sidebar:
         places = [self.targets.index(t) for t in firsts]
         near = [at for at in places if at > self.at] or places if step > 0 else [at for at in places if at < self.at][::-1] or places[::-1]
         if near and self.view == "list":
-            self.cursor, self.at, self.trail = self.targets[near[0]], near[0], []
+            self.cursor, self.at, self.trail, self.wheeled = self.targets[near[0]], near[0], [], None
 
     def scroll(self, down):
         """Three rows for one step of the wheel, or one row of desks, counted from what is in sight. Back it goes by the same places, and every step moves the picture while there is more."""
         if not self.screen or not self.screen.most:
             return
         was, step = self.screen.shown, self.screen.step
+        self.wheeled = (self.cursor, *self.size, self.view)
         if down:
             if was < self.screen.most:
                 trail = self.trail + [self.top]
@@ -2447,7 +2473,7 @@ class Sidebar:
             self.top = self.trail[-1] if self.trail else max(0, self.top - step)
             self.lay_out()
             self.trail = trail
-            if self.top >= before:          # the row that the keyboard is on has to stay in sight
+            if self.top >= before:
                 break
 
     def mouse(self, button, column, line, down):
@@ -2511,7 +2537,10 @@ class Sidebar:
         elif key in self.ON_A_ROW:
             self.meant = None
             if self.cursor and self.data:
-                self.ON_A_ROW[key](self)
+                if self.wheeled and key not in self.MOVES and key not in ("\t", "\x1b[Z") and self.screen and self.cursor not in [one for _, _, one in self.screen.spans]:
+                    self.wheeled = None         # the row it is about is out of sight: show it, so that you see what the key would act on
+                else:
+                    self.ON_A_ROW[key](self)
             elif key in self.MOVES and self.data:
                 self.start_keyboard()
         elif key in self.ALWAYS:
@@ -2551,7 +2580,7 @@ class Sidebar:
         os.set_blocking(wake_w, False)
         signal.signal(signal.SIGWINCH, lambda *_: None)
         signal.set_wakeup_fd(wake_w)
-        for s in (signal.SIGTERM, signal.SIGHUP):
+        for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             signal.signal(s, lambda *_: sys.exit(0))
         write = lambda text: (sys.stdout.write(text), sys.stdout.flush())
         try:
@@ -2609,7 +2638,7 @@ class Sidebar:
                         self.asking = None
                         self.say("That did not work. Try it again.")
         finally:
-            for s in (signal.SIGTERM, signal.SIGHUP):           # a second one must not stop this halfway
+            for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):           # a second one must not stop this halfway
                 signal.signal(s, signal.SIG_IGN)
             # Each by itself: when its window was closed the terminal is gone, and the time of the last use has to be kept all the same.
             for last in (lambda: write("\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[0m\x1b[?25h\x1b[?1049l"),

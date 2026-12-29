@@ -33,6 +33,7 @@
   "own-note": {"moment": "ordinary", "options": ["--frame", "4"], "set": {"note": "Put away. x on it in the List brings it back."}},
   "own-closing": {"moment": "ordinary", "options": ["--frame", "4", "--cursor", "%4"], "set": {"asking": {"name": "signup-form", "detail": "Its work is not checked yet."}}},
   "own-typing": {"moment": "ordinary", "options": ["--view", "foryou"], "set": {"typing": "Ask Kim about the invoice numbers tomorrow"}},
+  "own-typing-no-keyboard": {"moment": "ordinary", "options": ["--frame", "4"], "set": {"typing": "Ask Kim about the invoice numbers tomorrow", "keyboard": false}},
   "own-tmux-not-running": {"moment": null},
   "own-tmux-no-window": {"moment": "one", "set": {"client": ""}},
   "own-wide-100": {"moment": "ordinary", "options": ["--view", "wide", "--size", "100x40", "--frame", "4"]},

@@ -40,8 +40,8 @@ whole sidebar. Its frame 0, the picture before anything happens, is not stored: 
 
 Every `own-` picture: the keyboard on a card of one that needs you (in the Overview, the List and For you) and on
 one Claude alone, the foot without the keyboard, a note, the question before closing (also with a name that is
-longer than the sidebar is wide), the line for typing, both messages about tmux, the whole window at 100, 120, 141
-and 142 columns, in a window of 30 rows and in the light look, the Overview at 60 and 80 columns, work to check
+longer than the sidebar is wide), the line for typing (also while the keyboard is in Claude), both messages about
+tmux, the whole window at 100, 120, 141 and 142 columns, in a window of 30 rows and in the light look, the Overview at 60 and 80 columns, work to check
 whose Claude works again, the look without colour (also a limit and everyone asleep), scrolling, a long question
 and command, many steps, a status that is not known (of one, of one alone and of all), the only Claude put away,
 the kind of work `think`.
