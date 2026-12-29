@@ -13,7 +13,7 @@
 | Claude Code shows "tmux focus-events off" and cannot tell whether you are looking. | It is told when you switch tabs or leave the window. Its one-line recap after a break depends on this. |
 | Selecting text with the mouse copies it without a sign. | The same, and the bar at the bottom says "Copied" for a moment. |
 | Closing a split or a tab asks "kill-pane 1? (y/n)", also when a Claude in it is in the middle of something. | It asks "Close this split? (y/n)", and warns first when the Claude in it is still busy. The keys are the same: `Ctrl-a` then `x` for a split, `&` for a tab. |
-| Naming a tab asks "(rename-window)". | It asks "Name for this tab:". The key is the same: `Ctrl-a` then `,`. |
+| Naming a tab asks "(rename-window)". | It asks "Name for this tab:", or in a box in the middle of the window when Claude menu is installed. The key is the same: `Ctrl-a` then `,`. |
 | tmux's own list of keys names these in tmux's words. | They are listed in plain words. |
 | Conversations older than 30 days are deleted. | They are kept for 365 days. A longer time of your own stays as it is. |
 

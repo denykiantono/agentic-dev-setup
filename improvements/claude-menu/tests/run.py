@@ -5,7 +5,7 @@ and on a Mac also cc, which comes with Apple's developer tools.
 Nothing of yours is touched: temporary home folders, two tmux servers of their own (one plays the terminal,
 so that a menu has a screen to be drawn on) and a stand-in for Claude Code.
 """
-import json, os, re, shutil, subprocess, sys, tempfile, time
+import importlib.machinery, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -216,7 +216,7 @@ def menus(folder):
         record(w.sees("New Claude in shop", "Deep: Opus, extra high", "(1)", "Quick: Sonnet, high", "As Claude is set now", "Change these choices"),
                "N opens the choices for a new Claude, named after the folder", w.screen())
         w.press("1")
-        record(w.sees("Name for the tab (Enter for none):"), "choosing one asks for a name", w.screen())
+        record(w.sees("Name the new tab", "optional", "Enter start Claude", "Esc cancel"), "choosing one asks for a name, in a box", w.screen())
         w.type("fix login; 'now'")
         w.press("Enter")
         start = until(lambda: len(w.log("starts.log")) == 1 and w.log("starts.log")[0])
@@ -227,7 +227,7 @@ def menus(folder):
         w.press("C-a", "N")
         w.sees("New Claude in shop")
         w.press("0")
-        w.sees("Name for the tab")
+        w.sees("Name the new tab")
         w.press("Enter")
         start = until(lambda: len(w.log("starts.log")) == 2 and w.log("starts.log")[1])
         same("the same key works directly; without a name, and as Claude is set now, nothing is added", start and start["args"], [])
@@ -237,7 +237,7 @@ def menus(folder):
         w.press("C-a", "N")
         record(w.sees("Mine: tiny") and "Deep: Opus" not in w.screen() and "Broken" not in w.screen(), "your own choices replace the built-in ones; a line that cannot be read is left out", w.screen())
         w.press("1")
-        w.sees("Name for the tab")
+        w.sees("Name the new tab")
         w.press("Enter")
         start = until(lambda: len(w.log("starts.log")) == 3 and w.log("starts.log")[2])
         same("and they are what Claude is started with; a note after # is not passed on", start and start["args"], ["--model", "haiku"])
@@ -291,7 +291,9 @@ def menus(folder):
                "a folder with quotes and a tmux command in its name is only a folder", (w.tabs()[-2:], w.inner("show", "-gqv", "@pwned")))
         w.press("C-a", "Space", "Up", "Up", "Enter")
         w.sees("Name this tab")
-        w.press(",", "C-u")
+        w.press(",")
+        w.sees("Esc cancel")
+        w.press("C-u")
         w.type("it's \"mine\"; now")
         w.press("Enter")
         same("Name this tab keeps what you type, quotes too", until(lambda: w.inner("display", "-p", "-t", "work:", "#{window_name}") == "it's \"mine\"; now")
@@ -441,7 +443,7 @@ def sessions(folder):
         w.press("C-a", "Space")
         w.sees("New session ...")
         w.press("Down", "Enter")
-        asked = w.sees("Name for the session (a group of tabs):")
+        asked = w.sees("Name the new session", "a group of tabs", "Enter create", "Esc cancel")
         if name:
             w.type(name)
         w.press("Enter")
@@ -452,7 +454,7 @@ def sessions(folder):
         record(w.sees("New Claude in shop", "Deep: Opus, extra high"), "then it offers the choices for a new Claude", w.screen())
         same("you are in the new session, in the folder you were in", here(), f"webshop|{w.shop}")
         w.press("4")
-        w.sees("Name for the tab")
+        w.sees("Name the new tab")
         w.type("cart")
         w.press("Enter")
         start = until(lambda: len(w.log("starts.log")) == 1 and w.log("starts.log")[0])
@@ -471,9 +473,9 @@ def sessions(folder):
         named("  #;  ")
         record(w.sees("Without a name, no session was made.") and count() == n, "nor does a name of only such signs", w.screen())
         w.press("C-a", "Space", "Down", "Enter")
-        w.sees("Name for the session")
+        w.sees("Name the new session")
         w.press("Escape")
-        record(w.gone("Name for the session") and count() == n, "Esc at the question makes nothing", w.screen())
+        record(w.gone("Name the new session") and count() == n, "Esc at the question makes nothing", w.screen())
         named("webshop")
         record(w.sees("The session webshop was already there. You are in it now.") and here().startswith("webshop|") and count() == n, "a name that exists takes you there, and says so", (here(), w.screen()))
         record("New Claude in" not in w.screen(), "without offering a Claude", w.screen())
@@ -542,6 +544,13 @@ def questions(folder):
     program = (MENU / "claude-menu").read_text()
     texts = [re.search(rf'^{name} = "(.*)"$', program, re.M).group(1) for name in ("CLOSE_SPLIT", "CLOSE_TAB", "NAME_TAB")]
     record(all(f'-p "{text}"' in direct for text in texts), "the menu and the keys of terminal-fixes use the same three questions", texts)
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_loader("menu", importlib.machinery.SourceFileLoader("menu", str(MENU / "claude-menu")))
+    menu = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(menu)
+    cols, rows = menu.BOX
+    record(f"-w {cols} -h {rows} -T '#[fg={menu.TEXT},bold] {menu.NAMES['tab'][0]} '" in direct and f"#{{client_width}} -ge {cols} ]" in direct and f"#{{client_height}} -ge {rows + 1} ]" in direct,
+           "and the same box for a name", menu.BOX)
 
     def choose(key, pane=None):
         w.press("C-a", "Space", "Up", "Up", "Enter")
@@ -567,12 +576,12 @@ def questions(folder):
         w.press("y")
         record(until(lambda: pane not in (w.inner("list-panes", "-a", "-F", "#{pane_id}") or "")) and "busy" in "".join(w.tabs()), "y closes the split, and only that", w.tabs())
         choose(",")
-        record(w.sees("Name for this tab: busy"), "naming a tab asks in plain words, with the name it has", w.screen())
+        record(w.sees("Name this tab", " busy ", "Enter save", "Esc cancel"), "naming a tab asks in a box, with the name it has", w.screen())
         w.press("Escape")
-        w.gone("Name for this tab")
+        w.gone("Esc cancel")
         odd = f"C# #S #(touch {w.folder}/pwned)"
         choose(",")
-        w.sees("Name for this tab: busy")
+        w.sees("Esc cancel")
         w.press("C-u")
         w.type(odd)
         w.press("Enter")
@@ -584,6 +593,107 @@ def questions(folder):
         record(w.sees("Close this tab? (y/n)") and "still busy" not in w.screen(), "without a busy Claude it only asks", w.screen())
         w.press("y")
         record(until(lambda: "busy" not in "".join(w.tabs())), "and y closes the tab", w.tabs())
+    finally:
+        w.close()
+
+
+def box(folder):
+    """The box for a name, opened with the key of terminal-fixes: typing in it, and what it does with a name."""
+    keys = (ALL / "terminal-fixes/tmux.conf").read_text()
+    w = World(folder, conf="set -s extended-keys always\n" + keys)            # as terminal-tools sets it: programs then get Shift+Space and the like in a long form
+    name = lambda: w.inner("display", "-p", "-t", "work:", "#{window_name}")
+    field = lambda: next((" ".join(after.replace("\u2502", " ").split()) for line, after in zip(w.screen().splitlines(), w.screen().splitlines()[2:]) if "Name this tab" in line), None)
+
+    def opened(clear=True):
+        w.press("C-a", ",")
+        good = w.sees("Name this tab", "Esc cancel")
+        if clear:
+            w.press("C-u")
+        return good
+
+    def closed():
+        return w.gone("Esc cancel")
+
+    try:
+        record(opened(clear=False) and field() == "first" and "Name for this tab" not in w.screen(), "with Claude menu installed, the key that names a tab opens the box, with the name it has", w.screen())
+        w.type(" one")
+        w.press("Escape")
+        record(closed() and name() == "first", "Esc closes it and changes nothing", (name(), w.screen()))
+        w.outer("send-keys", "C-a", ",")
+        time.sleep(0.05)
+        w.outer("send-keys", "-l", "ly")                    # before the box can be there to look at
+        until(lambda: field() == "firstly")
+        w.press("Enter")
+        record(closed() and until(lambda: name() == "firstly"), "what you type while it is still opening is not lost", (name(), w.screen()))
+        opened()
+        record(until(lambda: field() == "leave empty to keep the old name"), "Ctrl+U empties it, and it says what an empty name does", field())
+        w.press("Enter")
+        record(closed() and name() == "firstly", "an empty name keeps the old one", name())
+        opened()
+        w.type("fix the logn")
+        w.press("Left", "i", "End", "Space", "x", "BSpace", "Home", "Right", "Right", "Right", "Space", "a", "l", "l", "DC", "Space", "End")
+        same("arrows, Home, End, Backspace and Delete work", until(lambda: field() == "fix all the login") or field(), True)
+        w.press("M-BSpace", "M-BSpace")
+        same("Alt+Backspace takes a word away", until(lambda: field() == "fix all") or field(), True)
+        w.outer("send-keys", "-H", *(f"{byte:02x}" for byte in b"B\x1b[32;2u\x1b[65;2u\x1b[27;2;67~"))        # Shift+Space and capitals, as some terminals send them
+        w.press("Enter")
+        closed()
+        same("Shift+Space is a space", until(lambda: name() == "fix all B AC") or name(), True)
+        long = "a long name that goes on well past the end of the field \u65e5\u672c\u8a9e caf\u00e9"
+        opened()
+        w.type(long)
+        record(until(lambda: (field() or "").endswith("of the field \u65e5\u672c\u8a9e caf\u00e9")) and len({len(line.rstrip()) + sum(ord(c) > 0x3000 for c in line) for line in w.screen().splitlines() if "\u2502" in line}) == 1,
+               "a long name moves along inside the field, and the frame stays whole", w.screen())
+        w.press("Enter")
+        closed()
+        same("and is kept whole", until(lambda: name() == long) or name(), True)
+        odd = f"C# #S #(touch {w.folder}/pwned) 50% it's \"x\";"
+        opened()
+        w.type(odd[:-1] + "\\;")            # the tmux that plays the terminal would keep a last semicolon for itself
+        w.press("Enter")
+        closed()
+        same("a name with signs that tmux or a shell could take for a command is kept as typed", until(lambda: name() == odd) or name(), True)
+        w.inner("rename-window", "-t", "work:", "a\\b $HOME")
+        before = name()
+        opened(clear=False)
+        w.press("Enter")
+        closed()
+        time.sleep(0.3)
+        same("Enter without a change changes nothing, also with a backslash in the name", name(), before)
+        record(not (w.folder / "pwned").exists(), "nothing in a name is run")
+        w.press("C-a", "N")
+        w.sees("New Claude in shop")
+        w.press("1")
+        w.sees("Name the new tab")
+        w.type("x")
+        w.press("Escape")
+        closed()
+        time.sleep(0.5)
+        record(not w.log("starts.log") and len(w.tabs()) == 1, "Esc at the name of a new Claude starts none", (w.log("starts.log"), w.tabs()))
+        opened()
+        w.inner("detach-client", "-t", w.client())
+        record(until(lambda: not re.search(re.escape(str(w.home)) + ".*name-box", subprocess.run(["ps", "-Ao", "args"], capture_output=True, text=True).stdout)) and name() == before,
+               "leaving tmux with the box open leaves nothing behind", name())
+    finally:
+        w.close()
+
+    w = World(Path(folder, "small"), conf=keys, cols=44)
+    try:
+        w.press("C-a", ",")
+        record(w.sees("Name for this tab: first"), "in a window too small for the box, the key asks at the bottom", w.screen())
+        w.press("C-u")
+        w.type("cart")
+        w.press("Enter")
+        same("and that works too", until(lambda: name() == "cart") or name(), True)
+        for start, question, answer in (("N", "Name for the tab (Enter for none):", "till"), ("Space", "Name for the session (a", "webshop")):
+            w.press("C-a", start)
+            w.sees("New Claude in shop" if start == "N" else "New session ...")
+            w.press(*(["1"] if start == "N" else ["Down", "Enter"]))
+            asked = w.sees(question)
+            w.type(answer)
+            w.press("Enter")
+            record(asked and (until(lambda: any(s["args"][-2:] == ["-n", "till"] for s in w.log("starts.log"))) if start == "N" else w.sees("New Claude in shop") and "webshop" in w.inner("list-sessions")),
+                   f"so does the question for a new {'Claude' if start == 'N' else 'session'}", (w.screen(), w.log("starts.log")))
     finally:
         w.close()
 
@@ -660,7 +770,7 @@ def installer(folder):
 
 
 if __name__ == "__main__":
-    groups, chosen = (menus, extras, up_next, sessions, questions, page, narrow, installer), sys.argv[1:]
+    groups, chosen = (menus, extras, up_next, sessions, questions, box, page, narrow, installer), sys.argv[1:]
     names = [test.__name__ for test in groups]
     unknown = [name for name in chosen if name not in names]
     if unknown:                                     # a misspelled name would check nothing, and look as if all is well
