@@ -3443,14 +3443,23 @@ def pictures(w):
         line = next(line for line in draw(long_, "--size", "60x47", "--view", "list", "--text") if f"{done} of {total}" in line)
         wide_.append(sum(line.count(sign) for sign in "━─"))
     w.same("where there is room, 7 steps take two cells each, 8 to 16 one each, and 17 only their number", wide_, [14, 8, 16, 0])
-    for label, facts, view in (("a name", {"name": "x" * 1500}, "overview"), ("a request", {"task": "y" * 1500}, "list"), ("a question", {"why": "z" * 1500}, "overview")):
+    for label, facts, view in (("a name", {"name": "x" * 1500}, "overview"), ("a request", {"task": "y" * 1500}, "list"), ("a question", {"why": "z" * 1500}, "overview"),
+                               ("a command", {"command": "c" * 1500}, "list"), ("a last answer", {"said": "s" * 1500, "doing": "d" * 1500}, "wide")):
         took = []
         for n in range(5):
             data = with_("busy", "%2", **{key: str(n) + value for key, value in facts.items()})
             started = time.perf_counter()
-            v.picture(data, 34, 47, view).lines()
+            v.picture(data, 163 if view == "wide" else 34, 47, view).lines()
             took.append(time.perf_counter() - started)
         w.record(statistics.median(took) < 0.1, f"{label} of 1500 letters without a space is laid out in {statistics.median(took) * 1000:.0f} ms", str(took))
+    took = []
+    for n in range(5):
+        data = kept("busy")
+        data["store"]["notes"][0]["text"] = data["store"]["left"][0]["text"] = data["store"]["work"][0]["title"] = str(n) + "n" * 1500
+        started = time.perf_counter()
+        v.picture(data, 34, 47, "foryou").lines(), v.picture(data, 34, 47, "overview").lines()
+        took.append(time.perf_counter() - started)
+    w.record(statistics.median(took) < 0.1, f"a note, a thing left for you and a title of 1500 letters are laid out in {statistics.median(took) * 1000:.0f} ms", str(took))
     signs = "a\x1b[2J\x07b\u202ec\r\nd\u200be\x9b31mf\x00"
     nasty = with_("ordinary", "%2", name=signs, why=signs, task=signs, command=signs, said=signs, branch=signs, doing=signs, window=signs, session=signs)
     nasty["store"]["notes"][0]["text"] = nasty["store"]["left"][0]["text"] = nasty["store"]["work"][0]["title"] = signs
@@ -3489,6 +3498,22 @@ def pictures(w):
         at = "".join(c[0] for c in top).index("List")
         w.same(f"the open view is {'bold and underlined, the others are not' if 'u' in ''.join(want) else 'a label, not underlined'}: {theme}",
                ({on for _, _, _, on in top[at:at + 4]}, any("u" in on for _, _, _, on in top[:at] + top[at + 4:])), (want, False))
+
+    # the bar as tmux wants it
+    for theme in ("dark", "light", "plain", "none"):
+        for view in ("overview", "list", "foryou"):
+            form = v.bar_tmux(nasty, view, theme)
+            words = re.sub(r"#\[[^\]]*\]", "", form)
+            ranges = re.findall(r"#\[range=user\|(\w+)\]((?:(?!#\[range|#\[norange).)*)#\[norange\]", form)
+            cells_ = v.bar(nasty, 163, view, theme)
+            w.same(f"the bar for tmux has the words of the drawn bar without date and clock, and every view name is a place to click that ends: {theme}, {view}",
+                   (words.rstrip(), [(name, re.sub(r"#\[[^\]]*\]", "", inside).strip("\ue0b6\ue0b4 ").split(" ")[0]) for name, inside in ranges], form.count("#[range="), form.endswith("#[norange]#[default]")),
+                   (cells_.text()[0][:cells_.text()[0].index("Tue 12 Jan")].rstrip(), [("overview", "Overview"), ("list", "List"), ("foryou", "For")], 3, True))
+    form = v.bar_tmux(kept("busy"), "list", "dark") + v.bar_tmux(kept("busy"), "list", "plain") + v.bar_tmux(kept("busy"), "list", "none")
+    w.same("its open view is bold in every look and underlined where no label can be drawn, and without colour it names none",
+           (re.findall(r"#\[([^\]]*)\]List", form), sorted(set(re.findall(r"(?:fg|bg)=([^,\]]+)", v.bar_tmux(kept("busy"), "list", "none"))))),
+           (["fg=#cdd6f4,bg=#45475a,none,bold", "fg=default,bg=default,none,bold,underscore", "fg=default,bg=default,none,bold,underscore"], ["default"]))
+    w.record("#" not in re.sub(r"#\[[^\]]*\]", "", form) and "\x1b" not in form, "and nothing in it but its own switches would be read by tmux as one", form)
 
     # movement
     def frames(data, *options, count=8, first=0):
