@@ -634,18 +634,22 @@ def resurrect(folder):
     for name, pane in (("api", api), ("web", web), ("docs", docs), ("solo", solo), ("extra", extra)):
         w.do(pane, event="UserPromptSubmit", prompt=f"work on {name}")
     w.do(api, event="Stop", last_assistant_message="All tests pass.")
-    w.do(solo, event="Stop", last_assistant_message="Nothing to do.\n\nFor you:\n- ask: Say when")
-    (w.home / f"kept-{claudes['solo']['id']}").write_text("Nothing to do.")         # what the sidebar kept of it, and gives back itself
-    (w.home / f"kept-{claudes['web']['id']}").write_text("An answer from before.")   # and what it kept of an earlier finish
-    w.do(extra, event="Stop", last_assistant_message="A first answer.")
+    w.do(api, event="UserPromptSubmit", prompt="and now the rest")
+    w.do(api, event="Interrupt", source="system")           # stopped by a hook or the system, not by you
+    w.do(solo, event="Stop", last_assistant_message="Nothing to do.\n\nFor you:\n- ask: Say when\n\nThat is all.")
+    (w.home / f"kept-{claudes['solo']['id']}").write_text("Nothing to do. That is all.")       # what the sidebar kept of it, and gives back itself: without the lines it lists apart
+    same_start = "I made the change that you asked for, and all tests pass. "
+    (w.home / f"kept-{claudes['web']['id']}").write_text(same_start + "The form is blue.")      # and what it kept of an earlier finish, which starts like the last one
+    w.do(extra, event="Stop", last_assistant_message="A first answer.\n\nFor you:\n- note: Read it")
+    (w.home / f"kept-{claudes['extra']['id']}").write_text("A first answer.")
     w.do(extra, event="UserPromptSubmit", prompt="and now more")
-    w.do(extra, event="Interrupt")
+    w.do(extra, event="Interrupt", source="user")
     w.tmux("run-shell", f"{w.home}/plugin/scripts/save.sh")
     record(until(lambda: (w.home / "resurrect/last").exists() and all(r.get("at_save") for r in w.state()["records"].values())),
            "tmux-resurrect saves, and tells us", list(w.state()["records"].values())[:1])
     want = {name: w.where(pane).rsplit("|", 1)[0] for name, pane in (("api", api), ("web", web), ("docs", docs), ("solo", solo), ("extra", extra))}
     w.tmux("kill-window", "-t", "=alpha:1")             # after the save a tab is closed, so the others are renumbered
-    w.do(web, event="Stop", last_assistant_message="Web is done.")
+    w.do(web, event="Stop", last_assistant_message=same_start + "The report is ready.")
     record(w.state()["records"][web]["window"] == 2 and w.state()["records"][web]["at_save"]["window"] == 3, "(the tabs were renumbered after the save)", w.state()["records"][web])
     w.kill()
 
@@ -661,12 +665,15 @@ def resurrect(folder):
     same("each in the tab it was in when tmux-resurrect saved, also the two in the same folder", got, want)
     pane = lambda name: next(s["pane"] for s in back if s["id"] == claudes[name]["id"])
     record(until(lambda: [w.option(pane(x), "@claude_state") for x in ("api", "web", "docs", "solo", "extra")] == ["done", "done", "needs", "done", "done"])
-           and w.option(pane("web"), "@claude_said") == "Web is done.", "and the sidebar shows each one's status again",
+           and w.option(pane("web"), "@claude_said") == same_start + "The report is ready.", "and the sidebar shows each one's status again",
            [w.option(pane(x), "@claude_state") for x in ("api", "web", "docs", "solo", "extra")])
-    same("an answer that the sidebar has put back itself stays as it is", w.option(pane("solo"), "@claude_said"), "Nothing to do.")
-    same("but one that it put back from an earlier finish gives way to the last one", w.option(pane("web"), "@claude_said"), "Web is done.")
+    same("an answer that the sidebar has put back itself stays as it is, without the lines it lists apart: also where those stood in the middle of the answer",
+         (w.option(pane("solo"), "@claude_said"), w.option(pane("extra"), "@claude_said")), ("Nothing to do. That is all.", "A first answer."))
+    same("but one that it put back from an earlier finish gives way to the last one, also where the two start with the same sixty signs", w.option(pane("web"), "@claude_said"), same_start + "The report is ready.")
     same("one that you stopped comes back as stopped by you, which is what the sidebar reads: it does not ask you to check it",
          (w.option(pane("extra"), "@claude_why"), w.option(pane("extra"), "@claude_said")), ("you stopped it", "A first answer."))
+    same("one that something else stopped does not: it comes back as finished and not seen, so that you are asked to look",
+         (w.option(pane("api"), "@claude_state"), w.option(pane("api"), "@claude_why"), w.option(pane("api"), "@claude_seen"), w.option(pane("api"), "@claude_said")), ("done", "", "", "All tests pass."))
     w.kill()
 
 
