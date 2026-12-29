@@ -58,7 +58,8 @@ if "--unseen" not in args:          # --unseen: as if it was opened before the h
     fire("SessionStart", source="resume" if "--resume" in args else "startup")
     # what the sidebar's own hook writes at this moment
     subprocess.run(["tmux", "set", "-p", "-t", pane, "@claude_state", "idle", ";", "set", "-p", "-t", pane, "@claude_pid", str(me), ";",
-                    "set", "-p", "-t", pane, "@claude_since", str(int(time.time()))])
+                    "set", "-p", "-t", pane, "@claude_since", str(int(time.time())),
+                    *([";", "set", "-p", "-t", pane, "@claude_said", open(f"{home}/kept-{sid}").read()] if os.path.exists(f"{home}/kept-{sid}") else [])])
 print("stub claude ready", flush=True)
 order = os.path.join(home, "ctl", pane.lstrip("%"))
 while True:
@@ -633,7 +634,8 @@ def resurrect(folder):
     for name, pane in (("api", api), ("web", web), ("docs", docs), ("solo", solo), ("extra", extra)):
         w.do(pane, event="UserPromptSubmit", prompt=f"work on {name}")
     w.do(api, event="Stop", last_assistant_message="All tests pass.")
-    w.do(solo, event="Stop", last_assistant_message="Nothing to do.")
+    w.do(solo, event="Stop", last_assistant_message="Nothing to do.\n\nFor you:\n- ask: Say when")
+    (w.home / f"kept-{claudes['solo']['id']}").write_text("Nothing to do.")         # what the sidebar kept of it, and gives back itself
     w.tmux("run-shell", f"{w.home}/plugin/scripts/save.sh")
     record(until(lambda: (w.home / "resurrect/last").exists() and all(r.get("at_save") for r in w.state()["records"].values())),
            "tmux-resurrect saves, and tells us", list(w.state()["records"].values())[:1])
@@ -657,6 +659,7 @@ def resurrect(folder):
     record(until(lambda: [w.option(pane(x), "@claude_state") for x in ("api", "web", "docs", "solo", "extra")] == ["done", "done", "needs", "done", "needs"])
            and w.option(pane("web"), "@claude_said") == "Web is done.", "and the sidebar shows each one's status again",
            [w.option(pane(x), "@claude_state") for x in ("api", "web", "docs", "solo", "extra")])
+    same("an answer that the sidebar has put back itself stays as it is", w.option(pane("solo"), "@claude_said"), "Nothing to do.")
     w.kill()
 
 

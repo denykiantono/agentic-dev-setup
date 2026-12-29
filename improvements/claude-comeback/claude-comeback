@@ -419,9 +419,10 @@ def show_status(pane, pid, rec):
         null = os.open(os.devnull, os.O_RDWR)
         for fd in (0, 1, 2):
             os.dup2(null, fd)
-        end, there = time.time() + 2, False
+        end, there, said = time.time() + 2, False, ""
         while rec and not there and time.time() < end:
-            there = (tmux("display", "-p", "-t", pane, "#{@claude_pid}") or "").strip() == str(pid)
+            now, _, said = (tmux("display", "-p", "-t", pane, "#{@claude_pid} #{@claude_said}") or "").strip().partition(" ")
+            there = now == str(pid)
             time.sleep(0 if there else 0.05)
         cmd = [["set", "-pu", "-t", pane, "@comeback_id"]]
         put = lambda key, value: cmd.append(["set", "-p", "-t", pane, "@claude_" + key, str(value)])
@@ -429,8 +430,10 @@ def show_status(pane, pid, rec):
             for key, value in (("state", "needs"), ("why", CUT_OFF), ("who", "main"), ("since", int(time.time())), ("task", rec.get("task") or "")):
                 put(key, value)
         elif there and rec.get("ended_turn_at"):
-            for key, value in (("state", "done"), ("why", ""), ("since", rec["ended_turn_at"]), ("task", rec.get("task") or ""), ("said", rec.get("said") or "")):
+            for key, value in (("state", "done"), ("why", ""), ("since", rec["ended_turn_at"]), ("task", rec.get("task") or "")):
                 put(key, value)
+            if not said:                # else the sidebar put it back itself, without the lines that it lists apart
+                put("said", rec.get("said") or "")
             if rec.get("seen"):
                 put("seen", rec["ended_turn_at"])
         tmux(*[word for one in cmd for word in one + [";"]][:-1])

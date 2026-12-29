@@ -64,7 +64,7 @@ It takes about a minute and touches nothing of yours: temporary home folders, tm
 
 | Tested on | Result |
 | --- | --- |
-| Ubuntu 24.04, tmux 3.4, tmux-resurrect, the checks above | 104 pass |
+| Ubuntu 24.04, tmux 3.4, tmux-resurrect, the checks above | 105 pass |
 | Linux set up like a Mac, with tmux 3.8a and Python 3.9: `../claude-sidebar/tests/mac-like.Dockerfile` | 97 pass. The 7 with tmux-resurrect are left out there, because the plugin is not in it |
 | Real Claude Code 2.1.357: the events and what they carry, `claude --resume` typed into a tab that just opened | Measured by hand, see below |
 | A real restart of the computer | Not yet tried |
