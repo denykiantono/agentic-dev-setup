@@ -1574,6 +1574,15 @@ def rows_(w):
     w.same("and once it can be kept, nothing says otherwise", (s.typing, s.note), (None, ""))
     m.add_note = keep
 
+    # a paste whose end never came, because another pane got it
+    s = sidebar(moment(["work"]), "overview", "%0")
+    s.key(m.PASTE)
+    s.key("t")
+    during = s.typing
+    s.key(m.FOCUS_IN)
+    s.key("t")
+    w.same("when the keyboard comes back, no key is taken for a part of an old paste", (during, s.typing), (None, ""))
+
     # what the list knows beside the Claudes
     s = sidebar(moment(["work", "idle"]), "overview", "%0")
     s.data["prefix"] = "Ctrl-a"
