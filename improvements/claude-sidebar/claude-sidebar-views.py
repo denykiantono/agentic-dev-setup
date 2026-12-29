@@ -6,7 +6,8 @@ the terminal. A cell names what it is (PANEL, NAME, w_needs: a role), never a co
 
   picture(moment, cols, rows, view, ...)   one whole screen: Overview, List or For you, and from 90 columns the desks of the whole window
   bar(moment, cols, view, ...)             the row of view names, as cells;  bar_tmux(...)  the same as text for a tmux status line,
-                                           bar_style(theme)  what tmux's status-style has to be with it
+                                           bar_style(theme)  what tmux's status-style has to be with it,
+                                           border_style(theme)  and the style of the line beside the list
 
 Nothing here reads a file, tmux or the clock. It is installed beside the program; started by itself it does nothing.
 """
@@ -333,6 +334,7 @@ class Screen:
         self.cells = [self.blank() for _ in range(self.rows)]
         self.spans, self.spots = [], []                  # rows and what they are about: (first, after, id); places to click: (row, first, after, what)
         self.heads = []                                  # the rows of the headings
+        self.at_right = {}                               # in the row of view names: the columns where date and clock begin, as far as they are there
         self.order = []                                  # every thing of the list from top to bottom, also what is out of sight
         self.follow = None                               # the thing that has to be in sight although the keyboard is not on it
         self.hold = True                                 # what the keyboard is on has to be in sight too
@@ -723,6 +725,7 @@ class Facts:
         self.zone = max(-86400, min(number(zone), 86400)) if zone is not None else time.localtime(self.now).tm_gmtoff
         self.keyboard, self.prefix, self.menu, self.client = bool(m.get("keyboard")), said(m.get("prefix"), 20), bool(m.get("menu")), m.get("client")
         home = said(m.get("home"), 400).rstrip("/")
+        self.whole = bool(m.get("whole"))                    # the list has the whole window, whatever is drawn in it
         self.sessions, self.all = [], []
         sessions = m.get("sessions") if isinstance(m.get("sessions"), list) else []
         for x in sessions:
@@ -928,6 +931,7 @@ def rest_sign(c):
 # A key, its word, and a shorter word for a pane that is too narrow for the first.
 KEY = {k: (k, word, short) for k, word, short in (("n", "next who needs you", "needs you"), ("d", "changes", "changes"), ("x", "done with it", "done"), ("v", "next view", "view"),
                                                   ("f", "whole window", "window"), ("t", "note", "note"))}
+NARROW = ("f", "back to the sidebar", "sidebar")
 CHECKED, BACK, CLOSE = ("x", "checked", "checked"), ("x", "bring it back", "back"), ("x", "done with it", "done")
 
 
@@ -960,6 +964,7 @@ def foot(c, f, first, second=(), right=""):
         c.right(c.cols - 1, last, right, fg="QUIET_TEXT")
         c.spots.append((last, c.cols - 1 - len(right), c.cols - 1, "put-away"))
         end -= len(right) + 2
+    first, second = ([NARROW if one == "f" and f.whole else one for one in line] for line in (first, second))      # a window too small for desks
     keys(c, last - 1 if second else last, first, bright=f.keyboard, end=c.cols - 1 if second else end)
     if second:
         keys(c, last, second, bright=f.keyboard, end=end)
@@ -1046,6 +1051,7 @@ def top_bar(c, f, view):
     names, x, edge, clock, day = x, max(36, x + 1), cols - 1, f.clock(f.now), f.day()
     if x + len(clock) <= edge:                               # the clock first, at the right end
         c.right(cols - 1, 0, clock, fg="NAME", bg="BAR")
+        c.at_right["%H:%M"] = edge - len(clock)
         edge = cols - 8
     first = f.answer()[0][0] if f.answer() else ""
     if x + len(first) > edge and names + 3 + len(first) <= edge:         # the answer starts at one column wherever it fits there, and else closer to the names
@@ -1058,6 +1064,7 @@ def top_bar(c, f, view):
         x = drawn + 3
     if edge == cols - 8 and drawn + 2 <= cols - 8 - len(day):               # and the day, where two columns stay free before it
         c.right(cols - 8, 0, day, fg="QUIET_TEXT", bg="BAR")
+        c.at_right["%a %-d %b"] = cols - 8 - len(day)
 
 
 def time_and_here(c, right, y, a, fg, bg=None):
@@ -2132,7 +2139,7 @@ def whole_window(c, f, t=0, top=0):
     c.window(c.rows)
     c.fill(0, rows - 1, cols, 1, bg="PANEL")
     if not instead(c, f, said):
-        keys(c, rows - 1, [("f", "back to the sidebar")] + [KEY[k] for k in "ntv"], x=x0, gap=3, bright=f.keyboard)
+        keys(c, rows - 1, [NARROW] + [KEY[k] for k in "ntv"], x=x0, gap=3, bright=f.keyboard)
 
 
 # ---- one screen --------------------------------------------------------------------------------------
@@ -2181,29 +2188,49 @@ def bar_style(theme="dark"):
     return "default" if look in ("plain", "none") else "fg=%s,bg=%s" % (LOOKS[look]["NAME"], LOOKS[look]["BAR"])
 
 
-def bar_tmux(moment, view="overview", theme="dark", round_labels=True):
-    """The same row as text for a tmux status line, without date and clock, which tmux writes itself. Each view name is a place to
-    click. It holds only fixed words and numbers, never a text from a Claude.
+def border_style(theme="dark"):
+    """The style of the line that tmux draws between the list and the page beside it. In a look with areas it has the colour of the list,
+    so nothing of it is seen and the edge of the list is the edge. In a look without them it stays: a thin line, or nothing would tell the two apart."""
+    look = theme if theme in LOOKS else "dark"
+    if look in ("plain", "none"):
+        return "fg=%s,bg=default" % ("default" if look == "none" else TMUX_NAMES.get(PLAIN["LINE"], PLAIN["LINE"]))
+    return "fg=%s,bg=%s" % (LOOKS[look]["PANEL"], LOOKS[look]["PANEL"])
+
+
+def bar_tmux(moment, cols, view="overview", theme="dark", round_labels=True):
+    """The same row as text for a tmux status line of this many columns. Each view name is a place to click. It holds only fixed words and
+    numbers, never a text from a Claude. Date and clock are there as the signs that tmux replaces itself (%H:%M), at its right end, so
+    this text does not change with the time. tmux has to be asked to replace them: #{T:@option}.
 
     The rest of the line is tmux's own, so `status-style` has to be set to bar_style(theme) with it: in the looks plain and none that
     is "default", and with another style there the row would stand on a colour that the look does not have."""
-    c = bar(moment, 200, view, theme, round_labels)
-    used = max((x for x, cell in enumerate(c.cells[0][:180]) if cell[0].strip()), default=0) + 2
+    c = bar(moment, cols, view, theme, round_labels)
+    row, tail = c.cells[0], min(c.at_right.values(), default=cols)
+    used = max((x + 1 for x, cell in enumerate(row[:tail]) if cell[0].strip()), default=0)
+    used = max([used] + [x1 for _, _, x1, _ in c.spots])
     starts, ends = {x0: what[5:] for _, x0, _, what in c.spots}, {x1 for _, _, x1, _ in c.spots}
-    out, last = [], None
-    for x, (sign, fg, bg, style) in enumerate(c.cells[0][:used]):
+    out = []
+
+    def styled(cell):
+        _, fg, bg, style = cell
+        if c.look in ("dark", "light"):
+            colours = "fg=%s,bg=%s" % (LOOKS[c.look][fg], LOOKS[c.look][bg])
+        else:
+            name = lambda role: TMUX_NAMES.get(PLAIN[role], PLAIN[role])
+            colours = "fg=default,bg=default" if c.look == "none" else "fg=%s,bg=%s" % (name(fg), name(bg))
+            style += "d" if PLAIN[fg] == "dim" and c.look == "plain" else ""
+        return "#[%s,none%s]" % (colours, "".join("," + word for flag, word in (("b", "bold"), ("d", "dim"), ("u", "underscore")) if flag in style))
+    last = None
+    for x, cell in enumerate(row[:used]):
         if x in ends:
             out.append("#[norange]")
         if x in starts:
             out.append("#[range=user|%s]" % starts[x])
-        if (fg, bg, style) != last:
-            last = (fg, bg, style)
-            if c.look in ("dark", "light"):
-                colours = "fg=%s,bg=%s" % (LOOKS[c.look][fg], LOOKS[c.look][bg])
-            else:
-                name = lambda role: TMUX_NAMES.get(PLAIN[role], PLAIN[role])
-                colours = "fg=default,bg=default" if c.look == "none" else "fg=%s,bg=%s" % (name(fg), name(bg))
-                style += "d" if PLAIN[fg] == "dim" and c.look == "plain" else ""
-            out.append("#[%s,none%s]" % (colours, "".join("," + word for flag, word in (("b", "bold"), ("d", "dim"), ("u", "underscore")) if flag in style)))
-        out.append(sign.replace("#", "##"))
-    return "".join(out) + "#[norange]#[default]"
+        if cell[1:] != last:
+            last = cell[1:]
+            out.append(styled(cell))
+        out.append(cell[0].replace("#", "##").replace("%", "%%"))
+    out.append("#[norange]")
+    if c.at_right:
+        out.append("#[align=right]" + "".join(styled(row[x]) + words + ("  " if words[1] == "a" else " ") for words, x in sorted(c.at_right.items(), key=lambda one: one[1])))
+    return "".join(out) + "#[default]"

@@ -3,7 +3,11 @@
 
   python3 demo.py                    the ordinary moment, for 30 seconds
   python3 demo.py busy --seconds 0   another moment, until you press Ctrl-b and then q, or detach with Ctrl-b and then d
+  python3 demo.py --set theme=light --set motion=calm --set ends=square
+                                     with these settings of the sidebar, as many as you want
   python3 demo.py list               which moments there are
+
+In it: Ctrl-b and then a brings the keyboard to the list, and then f gives the list the whole window. f again goes back.
 
 It needs Python 3.9, tmux and Git, and nothing of yours is touched: it makes a home folder of its own below /tmp, puts the sidebar there with
 the real installer, and starts a tmux of its own in it. The events that Claude Code would send are sent by hand, so what you see
@@ -60,6 +64,11 @@ class Stage:
 
     def ago(self, when):
         return self.now - when
+
+    def choose(self, name, value):
+        """A setting of the sidebar, as a person would choose it. Gives what the program has against it, or nothing."""
+        done = subprocess.run([sys.executable, self.program, "set", name, value], env=self.env, capture_output=True, text=True)
+        return done.stderr.strip() if done.returncode else ""
 
     def git(self, folder, *args):
         env = dict(self.env, GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="Sam", GIT_AUTHOR_EMAIL="sam@example.com", GIT_COMMITTER_NAME="Sam", GIT_COMMITTER_EMAIL="sam@example.com")
@@ -130,9 +139,7 @@ class Stage:
     def play(self):
         """Do all of it. What the list has to find out itself, such as a tab that was closed, it finds out when it looks."""
         store, usage = self.moment["store"], self.moment["usage"]
-        settings = self.home / ".config/claude-sidebar/settings"
-        settings.parent.mkdir(parents=True, exist_ok=True)
-        settings.write_text("for_you = on\n")
+        self.choose("for_you", "on")
         (self.home / ".local/bin/claude-statusline").touch()           # what keeps how full a conversation is
         people = [(x, w, a) for x in self.moment["sessions"] for w in x["windows"].values() for a in w["agents"] or [None]]
         here, self.where = None, {}
@@ -215,6 +222,7 @@ def main():
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ask.add_argument("moment", nargs="?", default="ordinary", choices=[*MOMENTS, "list"], help=argparse.SUPPRESS)
     ask.add_argument("--seconds", type=float, default=30, metavar="N", help="how long it stays; 0: until you end it")
+    ask.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a setting of the sidebar, such as theme=light. As often as you want")
     given = ask.parse_args()
     if given.moment == "list":
         return print("\n".join(MOMENTS))
@@ -242,7 +250,16 @@ def main():
             f.write("unbind C-a\nset -g prefix C-b\nbind C-b send-prefix\nbind q kill-server\nset -g status-right ''\nset -g window-status-format ''\nset -g window-status-current-format ''\n"
                     f"set -g status-style bg=#11111b,fg=#a6adc8\nset -g status-left-length 100\nset -g status-left ' A demo with invented work. {ends}'\n")
         stage = Stage(given.moment, env, tmux, conf)
+
+        def settle():
+            for one in given.set:
+                name, _, value = one.partition("=")
+                wrong = stage.choose(name.strip(), value.strip())
+                if wrong:
+                    sys.exit(wrong)
+        settle()                                        # a wrong one is said before anything is played
         here = stage.play()
+        settle()                                        # to play the moment, for_you has to be on for a while
         # The terminal that this was started in keeps its own name and colours; the tmux around it, if any, is left out.
         own = {key: os.environ[key] for key in ("TERM", "TERMINFO", "TERMINFO_DIRS", "COLORTERM", "TERM_PROGRAM", "NO_COLOR") if os.environ.get(key)}
         shown = subprocess.Popen([stage.program, "open"], env={**env, **own})
