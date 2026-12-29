@@ -3360,7 +3360,8 @@ def crowd(n):
         elif a["state"] == "unknown":
             a.update(state="idle", stored="idle", told=False, since=0)
         elif a["state"] == "work":
-            a.update(doing="running tests", steps=[i % 5, 4 + i], work=("read", "edit", "test", "think")[i % 4], quiet=900 * (i % 3 == 0), shares="search-speed" if i == 3 else "")
+            a.update(doing=("", "running tests", "editing retry_policy_tables_for_webhooks")[i // 3 % 3], steps=[i % 5, 4 + i] if i % 9 else None, work=("read", "edit", "test", "think")[i % 4],
+                     quiet=900 * (i % 6 == 0), shares="search-speed" if i == 3 else "")           # every third: nothing known of what it does, or 40 letters of it
         elif a["state"] == "needs":
             a.update(kind="permission" if i % 2 else "question", command="git log --oneline v2.3.0..v2.4.0\n  | head -40" if i % 2 else "")
         elif a["state"] == "done":
@@ -3411,7 +3412,7 @@ def faults(v, theme, grid, cols, rows, spans=(), cursor=None):
 
 
 WORDS_PLAIN = {"needs": "Needs you", "done": "Finished", "paused": "Paused", "work": "Working", "turn": "Your turn", "idle": "Idle"}
-HEADER = re.compile(r" ?(Overview +List +For you( \d+)?|Over List For|O L F|[OLF])? *((\d+ needs? you|Nothing needs you|\d+ with status not known)( {3}\d+ working)?( {3}\d+ paused)?( {3}\d+ to check)?)? *"
+HEADER = re.compile(r" ?(Overview +List +For you( \d+)?|Over List For( \d+)?|O L F|[OLF])? *((\d+ needs? you|Nothing needs you|\d+ with status not known)( {3}\d+ working)?( {3}\d+ paused)?( {3}\d+ to check)?)? *"
                     r"((Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d+ [A-Z][a-z][a-z])? *(\d\d:\d\d)?")
 FOOT = re.compile(r"[ndxvft] (next who needs you|needs you|changes|done with it|done|checked|bring it back|back|next view|view|whole window|window|note|back to the sidebar)"
                   r"|\d+ put away|\S+ (a|Space)|keys to this list|menu|.*…")
@@ -3428,6 +3429,9 @@ def lost(v, data, view, text, spans, spots, cols, rows):
       spill     nothing of a desk stands in its margin or beside it
       empty     with a Claude to show and 11 rows or more, the rows between the first row and the foot are not all blank
       clock     the row that says when a usage limit starts again has the whole time
+      dot       no row ends in a middle dot: a dot joins two facts, and stands only where the second one is
+    (and one more that sweep() looks at itself, since it needs what was written and not what is on the screen:
+      past      no text with a letter or a digit is written past the edge of the pane, where it would be cut without a sign)
     text: the rows as words. spans, spots: what the picture says about its rows and its places to click. data: the moment; one from a
     file names its Claudes under their sessions."""
     out, desks = [], cols >= v.WIDE and rows >= v.LOW
@@ -3435,6 +3439,7 @@ def lost(v, data, view, text, spans, spots, cols, rows):
     if everyone and rows >= 11 and (desks or view != "foryou") and not any(line.strip() and not re.match(r" *[↑↓]", line) for line in text[1:rows - 3]):
         out.append("empty")
     out += ["clock"] * any(re.match(r" *(starts|again)\b", line) and not re.search(r"\b\d\d:\d\d\b", line) for line in text[1:])
+    out += ["dot"] * any(line.rstrip().endswith(" ·") for line in text[1:])
     bare = [re.sub("[\ue0b6\ue0b4▌▎]", " ", line) for line in text]
     if not HEADER.fullmatch(bare[0].rstrip()):
         out.append("header")
@@ -3465,10 +3470,24 @@ def lost(v, data, view, text, spans, spots, cols, rows):
     return sorted(set(out))
 
 
+def past_the_edge(v):
+    """Watch what the file that draws writes: (a list that gets every text with a letter or a digit that is written past the edge of
+    its screen, a call that ends the watching). What is written there is dropped, so the picture itself does not show the loss."""
+    found, put = [], v.Screen.put
+
+    def watched(self, x, y, text, *style, **more):
+        if (x < 0 or x + v.width(text) > self.cols) and re.search(r"[^\W_]", text):
+            found.append(text)
+        return put(self, x, y, text, *style, **more)
+    v.Screen.put = watched
+    return found, lambda: setattr(v.Screen, "put", put)
+
+
 def sweep(v, part):
     """Draw very many pictures and say which break a rule: [(what was drawn, the rules)] and how many were drawn. part: "columns" for the
     three views in a column of 20 to 89 cells, "wide" for the whole window of 90 to 240."""
     found, drawn = [], 0
+    cut_, done = past_the_edge(v) if hasattr(v, "Screen") else ([], lambda: None)
     for n in (0, 1, 5, 12, 20):
         data = crowd(n)
         things, shown = [a["target"] for a in data["agents"]], [a["target"] for a in data["agents"] if not a["away"]]       # one that is put away has a row only in the List
@@ -3482,13 +3501,15 @@ def sweep(v, part):
             cases += [(view, 34, rows, ids[rows % len(ids)] if ids else None, "dark") for view, ids in (("overview", shown), ("list", things), ("foryou", mine)) for rows in range(6, 61)]
         for view, cols, rows, cursor, theme in cases:
             drawn += 1
+            del cut_[:]
             try:
                 c = v.picture(data, cols, rows, view, theme, "lively", cols % 8, cursor)
-                broken = faults(v, theme, [cells(line) for line in c.lines()], cols, rows, c.spans, cursor) + lost(v, data, view, c.text(), c.spans, c.spots, cols, rows)
+                broken = faults(v, theme, [cells(line) for line in c.lines()], cols, rows, c.spans, cursor) + lost(v, data, view, c.text(), c.spans, c.spots, cols, rows) + ["past: " + text for text in cut_[:1]]
             except Exception as error:
                 broken = ["error: %s: %s" % (type(error).__name__, error)]
             if broken:
                 found.append(("%d Claudes, %s, %dx%d, %s, on %s" % (n, view, cols, rows, theme, cursor), broken))
+    done()
     return found, drawn
 
 
@@ -3510,6 +3531,13 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     text = here(strangers, "--size", "34x47", "--text")
     w.record("5 with status not known." in " ".join(text) and "Nothing needs you." not in " ".join(text) and not ("▀" * 34 in text and "z" in text[2] + text[3]) and sum("not known" in line for line in text) >= 5,
              "Claudes whose status is not known are not drawn as everyone asleep, and nothing says that nothing needs you", "\n".join(text[:24]))
+    dozing = kept("ordinary")
+    for a in (a for x in dozing["sessions"] for tab in x["windows"].values() for a in tab["agents"]):
+        a.update(status="idle", state="idle", stored="idle", why="", kind="")
+    claude(dozing, "%2").update(status="unknown", away=True, told=False, since=0)
+    text = here(dozing, "--size", "34x35", "--text")
+    w.same("nor with one put away whose status is not known while the others sleep: no scene of sleep, and no row says that nothing needs you while another says that one is not known",
+           ("Nothing needs you." in " ".join(text), "▀" * 34 in text, [line.strip() for line in text if "not known" in line]), (False, False, ["1 with status not known."]))
     one = moment(["idle"])
     one["agents"][0].update(told=False, since=0, status="unknown")
     text = words(one, "--size", "34x30")
@@ -3557,6 +3585,23 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     w.record(re.search(r"It did +Wrote the refund test / +Ran all of them", did[0]) and "Read the test files" not in " ".join(text), "of the steps it did, an opened row shows the newest two, the newest last", "\n".join(text[20:40]))
     text = here(with_("ordinary", "%4", asks=["Say when it may go live"], step="Deploy to staging"), "--size", "34x47", "--cursor", "%4", "--text")
     w.record(any(re.search(r"Open +Say when it may go", line) for line in text), "what a Claude asks of you stands under Open before the step it is at", "\n".join(text[14:30]))
+    data = kept("busy")
+    for a in (a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"]):
+        a["doing"] = ""
+    w.same("in a List of many, a Working row has a dot only with a fact after it: its steps where nothing is known of what it does, and nothing where it has neither",
+           [line.strip() for line in here(data, "--view", "list", "--size", "34x47", "--text") if "Working" in line], ["Working · 3 of 8", "Working · 1 of 4", "Working", "Working · quiet for 12m", "Working · 1 of 3"])
+    long_doing = with_("busy", "%1", doing="reading the test files")
+    claude(long_doing, "%4")["doing"] = "reading the test files"
+    text = here(long_doing, "--view", "list", "--size", "34x47", "--text")
+    w.same("the steps stand there too where what it does is too long for that row, and without steps that goes to the next row, whole",
+           [[line.strip() for line in text[at + 1:at + 3]] for at in (lines_with(text, "checkout-tests")[0], lines_with(text, "4 price-rounding")[0])], [["Working · 3 of 8", "2 retry-webhooks              1h"], ["Working", "reading the test files"]])
+    loose = []
+    for doing in (None, "", "reading the test files"):
+        data = kept("busy")
+        for a in (a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"]):
+            a["doing"] = a["doing"] if doing is None else doing
+        loose += [(cols, doing, line) for cols in range(20, 90) for line in here(data, "--view", "list", "--size", f"{cols}x80", "--text") if line.rstrip().endswith("·")]
+    w.same("and at 20 to 89 columns no row of the List ends in a dot with nothing after it, whatever is known of what they do", loose[:4], [])
     moved = v.picture(kept("busy"), 34, 30, "list", "dark", "still", 0, None, True, True, 9)
     w.record(moved.top == 9 and re.search(r"↑ \d+ Claudes? above", moved.text()[2]) and "checkout-tests" not in " ".join(moved.text()), "a List that you scrolled starts where you left it, and says what is above", "\n".join(moved.text()))
     data = kept("ordinary")
@@ -3638,11 +3683,14 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
             text, everyone = c.text(), [a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"] if view == "list" or not a["away"]]
             seen = [what for y0, y1, what in c.spans if what.startswith("%") and y0 >= 1 and y1 <= rows - 2]
             out, edges = [a for a in everyone if a["target"] not in seen], [line for line in text if re.match(" [↑↓]", line)]
-            claudes, needing = [int(n) for line in edges for n in re.findall(r"(\d+) Claudes?", line)], sum(int(n) for line in edges for n in re.findall(r"(\d+) needs? you", line))
-            w.record(bool(edges) == bool(out) and needing == sum(a["status"] == "needs" for a in out) and (len(claudes) < len(edges) or sum(claudes) == len(out)),
-                     f"a scrolled picture says how many need you out of sight, and where it counts Claudes they are all that are not in view: {view}, {rows} rows, on {cursor}", f"{len(seen)} of {len(everyone)}\n" + "\n".join(text))
+            counted, needing = [sum(map(int, re.findall(r"\d+", line))) for line in edges if re.search(r"\d+ (Claudes?|needs? you|finished)", line)], sum(int(n) for line in edges for n in re.findall(r"(\d+) needs? you", line))
+            w.record(bool(edges) == bool(out) and needing == sum(a["status"] == "needs" for a in out) and len(counted) == len(edges) and sum(counted) == len(out),
+                     f"a scrolled picture says how many need you out of sight, and the numbers in its edge rows are together all Claudes that are not in view: {view}, {rows} rows, on {cursor}", f"{len(seen)} of {len(everyone)}\n" + "\n".join(text))
             cut_ = [text[y] for y0, y1, what in c.spans if what.startswith("%") and what not in seen for y in range(max(y0, 1), min(y1, rows - 2)) if text[y].strip() and not re.match(" [↑↓]", text[y])]
             w.same(f"and nothing of a Claude that is not in view whole is drawn: {view}, {rows} rows, on {cursor}", cut_, [])
+    w.same("an edge row that names a status says how many more Claudes are on its side, without the last word where the pane is too narrow for it, and only the first number in a narrower one still",
+           {cols: [line.strip() for line in here(kept("busy"), "--size", f"{cols}x20", "--text") if re.match(" [↑↓]", line)] for cols in (34, 28, 20)},
+           {34: ["↓ 3 finished, 5 more below"], 28: ["↓ 1 needs you, 8 more"], 20: ["↓ 1 needs you"]})
     empty, drawn = [], 0
     for which, widths, facts in (("one", range(20, 61), {}), ("quiet", range(20, 61), {}), ("ordinary", range(20, 61), {}), ("ordinary", (24, 34, 45), {"command": ". /srv/shop/env-setup.sh -f"})):
         data = with_(which, "%2" if facts else None, **facts)
@@ -3660,8 +3708,8 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
         edge[label] = [("".join(cell[0] for cell in row).strip(), {(fg, on) for sign, fg, _, on in row if sign.strip()}) for row in grid_of(c.lines()) if re.match(" [↑↓]", "".join(cell[0] for cell in row))
                        and not re.search(r"\d Claudes? above", "".join(cell[0] for cell in row))]
     w.same("the row that says who is out of sight uses the words of the first row and of For you, in the colour of that status, and counts the others as Claudes", edge,
-           {"two that need you": [("↑ 2 need you, above", {(v.DARK["w_needs"], "b")})], "one that needs you": [("↑ 1 needs you, above", {(v.DARK["w_needs"], "b")})],
-            "one that finished": [("↓ 1 finished, below", {(v.DARK["w_done"], "b")})], "others": [("↓ 3 Claudes below", {(v.DARK["BODY"], "b")})]})
+           {"two that need you": [("↑ 2 need you, above", {(v.DARK["w_needs"], "b")})], "one that needs you": [("↑ 1 needs you, 2 more above", {(v.DARK["w_needs"], "b")})],
+            "one that finished": [("↓ 1 finished, 1 more below", {(v.DARK["w_done"], "b")})], "others": [("↓ 3 Claudes below", {(v.DARK["BODY"], "b")})]})
 
     # the whole window
     c = v.picture(kept("busy"), 163, 30, "overview", "dark", "lively", 4)
@@ -3775,7 +3823,8 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
             lost_.append((text, room, first, got, short))
     w.same("nor do short words in a narrow room, with a first line that has less room: 4000 more", lost_[:3], [])
     w.same("a last line of two signs takes a word from the line above only where the two then fit", (v.wrap("I bb ok", 4, None, whole=True), v.wrap("one two a", 7, None, whole=True)), (["I bb", "ok"], ["one", "two a"]))
-    marks = {"a sign with a warning form": "wait ⚠️ here", "a number in a key": "step 1️⃣ done", "a hand with a skin tone": "fine 👍🏽 so", "a sound mark on a letter": "か\u3099き", "an accent that is its own sign": "cafe\u0301 au lait"}
+    marks = {"a sign with a warning form": "wait ⚠️ here", "a number in a key": "step 1️⃣ done", "a hand with a skin tone": "fine 👍🏽 so", "a sound mark on a letter": "か\u3099き", "an accent that is its own sign": "cafe\u0301 au lait",
+             "two flags that touch": "🇯🇵🇩🇪 shop", "a flag after a sign of two cells": "検🇯🇵 x"}
     for label, name in marks.items():
         for view in ("overview", "list"):
             c = v.picture(with_("ordinary", "%2", name=name, why=name + " in the question"), 34, 47, view)
@@ -3840,8 +3889,19 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
                              ("one that needs you and is neither in view nor told of", rules(spans=[span for span in good.spans if span[2] != needing["target"]]), ["unsaid"]),
                              ("a desk that writes into the gap beside it", rules(beside, c=wide_, cols=163), ["spill"]),
                              ("a time of a usage limit that is cut", rules(["          starts again at 13" if i == free else line for i, line in enumerate(good.text())]), ["clock"]),
+                             ("a dot that joins a status word to nothing", rules(["   Working ·" if i == free else line for i, line in enumerate(good.text())]), ["dot"]),
                              ("a pane with nothing between its first row and its foot", rules(good.text()[:1] + [""] * 42 + [" ↓ 5 Claudes below"] + good.text()[-3:], spans=[]), ["empty"])):
         w.same(f"the rules notice a spoiled picture: {label}", got, want)
+    written, done = past_the_edge(v)
+    try:
+        v.picture(five, 60, 47, "overview", "dark", "lively", 0), v.picture(five, 163, 47, "overview", "dark", "lively", 0)
+        clean = list(written)
+        for x, text in ((40, "starts again at 17:30"), (39, "starts again at 17:30"), (55, "──────────"), (-2, "12 closed tabs")):
+            v.Screen(60, 3).put(x, 1, text)
+    finally:
+        done()
+    w.same("and the sweeps notice a text that is written past the edge of its pane, where it would be cut without a sign: not a line, and not a text that ends at the edge",
+           (clean, written, v.Screen.put.__name__), ([], ["starts again at 17:30", "12 closed tabs"], "put"))
 
     # the row of view names in a narrow pane
     forms, places, marked, clicks = {}, {}, [], []
@@ -3865,9 +3925,12 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
                 on = {x for x, (sign, fg, bg, switches) in enumerate(row) if (bg == v.DARK["VIEW"] if theme == "dark" else "u" in switches) and sign.strip() and sign not in "\ue0b6\ue0b4"}
                 marked += [(cols, view, theme, sorted(on))] * (on != mine)
     full, short = ("Overview", "List", "For you"), ("Over", "List", "For")
-    w.same("in a narrow pane the view names first move together, then the count goes, and then every name is cut to four letters: all three are always named, each width in one way",
+    w.same("in a narrow pane the view names first move together, then the count goes, and then every name is cut to four letters, where the count is back beside them: all three are always named, each width in one way",
            forms, {cols: {(names[0], gap, names[1], gap, names[2], counted)} for cols in range(20, 41)
-                   for names, gap, counted in [(full, 3, True) if cols >= 29 else (full, 2, True) if cols >= 27 else (full, 1, True) if cols >= 25 else (full, 1, False) if cols >= 23 else (short, 1, False)]})
+                   for names, gap, counted in [(full, 3, True) if cols >= 29 else (full, 2, True) if cols >= 27 else (full, 1, True) if cols >= 25 else (full, 1, False) if cols >= 23 else (short, 1, True)]})
+    w.same("beside the short names the number on For you is there again from 18 columns on, also one of two digits, so that a narrow pane says how much waits",
+           {cols: re.sub("[\ue0b6\ue0b4]", " ", here(kept("busy"), "--size", f"{cols}x12", "--view", "list", "--text")[0]).split() for cols in (17, 18, 20, 22, 24, 26)},
+           {17: ["Over", "List", "For"], 18: ["Over", "List", "For", "11"], 20: ["Over", "List", "For", "11"], 22: ["Over", "List", "For", "11"], 24: ["Overview", "List", "For", "you"], 26: ["Overview", "List", "For", "you", "11"]})
     w.same("the open view is the one that is marked there, as a label or underlined, and no name moves when another view is opened", (marked, {cols: len(found) for cols, found in places.items() if len(found) != 1}), ([], {}))
     w.same("and the three places to click there each cover their own name, and none reaches into the next", clicks[:4], [])
     tiny = {cols: [re.sub("[\ue0b6\ue0b4]", " ", here(kept("ordinary"), "--size", f"{cols}x12", "--view", view, "--text")[0]).strip() for view in ("overview", "list", "foryou")] for cols in (14, 7, 6, 3)}
@@ -4015,6 +4078,40 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     w.same("in the List and for one Claude alone, the row of the name starts with the name: here and the time get no row of their own above it",
            ([line.split() for line in text[row_of(text, "here 31m"):row_of(text, "here 31m") + 2]], [line.split() for line in alone[row_of(alone, "here 31m"):row_of(alone, "here 31m") + 2]]),
            ([["1", long_[:21], "here", "31m"], [long_[21:]]], [[long_[:23], "here", "31m"], [long_[23:]]]))
+
+    # rows without a figure, and panes that are too narrow for one
+    text = here(kept("busy"), "--size", "28x47", "--text")
+    w.same("in a row without a figure, a name that does not fit beside here and the time stands whole on the next row, and they stay beside the status word",
+           [line.rstrip() for line in text[row_of(text, "here 3m"):row_of(text, "here 3m") + 3]], [" Working            here 3m", "           rate-limiter", "   running tests · 1 of 4"])
+    whole_at = {}
+    for cols in range(24, 61):
+        c = v.picture(kept("busy"), cols, 47, "overview", "dark", "still", 0)
+        for a in v.Facts(kept("busy")).shown:
+            span = next(((y0, y1) for y0, y1, what in c.spans if what == a["id"]), None)
+            if span:
+                whole_at.setdefault(a["name"], {})[cols] = "".join(sign for y in range(*span) for sign, _, _, on in c.cells[y] if "b" in on and sign.strip()) == a["name"]
+    w.same("so from 24 columns on, where a pane has a column for names, none is cut at a width where a narrower pane shows it whole: the busy moment up to 60 columns",
+           (sorted((name, cols) for name, seen in whole_at.items() for cols in seen if not seen[cols] and any(seen[n] for n in seen if n < cols)), len(whole_at) >= 8), ([], True))
+    paid = {cols: ("".join(line.strip()[:9] for line in text if line.startswith(" For you ─")), [line.split()[1] for line in text if "here 9m" in line]) for cols in (33, 38) for text in [here(kept("ordinary"), "--size", f"{cols}x30", "--text")]}
+    w.same("a row for a name is never paid for with the For you block: where the rows are just enough for the block, the name is cut as before", paid, {33: ("For you ─", ["checkout-tes…"]), 38: ("For you ─", ["checkout-tests"])})
+    cards = {}
+    for cols in (20, 23, 24):
+        text = here(kept("ordinary"), "--size", f"{cols}x47", "--text")
+        cards[cols] = ([line.rstrip() for line in text[2:6]], "\ue0b6Needs you\ue0b4" in text[2], any(sign in "".join(text[2:6]) for sign in "█▛▜"))
+    w.same("in a pane under 24 columns a card of one that needs you has no figure: its label ends inside the pane, and name and question start at the left edge, whole",
+           cards, {20: ([" \ue0b6Needs you\ue0b4", " retry-webhooks  2m", " Allow the edit to", " config/retry.yml?"], True, False),
+                   23: ([" \ue0b6Needs you\ue0b4", " retry-webhooks     2m", " Allow the edit to", " config/retry.yml?"], True, False),
+                   24: (["  █       \ue0b6Needs you\ue0b4", "  █▐▛███▜▌ retry-    2m", "  ▀▜█████▛ webhooks", "    ▌▌ ▐▐  Allow the"], True, True)})
+    text = here(kept("busy"), "--size", "20x47", "--text")
+    w.same("and there a name in a row without a figure starts at the column of the lines under it, where it is whole",
+           [line.rstrip() for line in text[row_of(text, "Finished"):row_of(text, "Finished") + 3]], [" Finished       25m", "   rust-practice", "   not checked"])
+    first = {(which, cols): [line.rstrip() for line in here(kept(which), "--view", "foryou", "--size", f"{cols}x47", "--text")[2:5] if line.strip()] for which, cols in (("ordinary", 20), ("busy", 24), ("busy", 34))}
+    w.same("For you starts with who needs you, by name: where a name does not fit after the count, the count has a row of its own and every name the whole width under it",
+           first, {("ordinary", 20): [" 1 needs you", " retry-webhooks  2m"], ("busy", 24): [" 2 need you", " signup-form        14m", " changelog-script    1m"],
+                   ("busy", 34): [" 2 need you · signup-form     14m", "            · changelog-script 1m"]})
+    nameless = [(which, cols, a["name"]) for which in ("ordinary", "busy", "limit") for cols in range(20, 90) for text in [" ".join(here(kept(which), "--view", "foryou", "--size", f"{cols}x47", "--text")[2:5])]
+                for a in v.Facts(kept(which)).all if a["state"] == "needs" and a["name"] not in text and len(a["name"]) + 1 + len(a["for"]) <= cols - 2]
+    w.same("and at 20 to 89 columns it names everyone who needs you whose name fits the pane beside its wait", nameless[:4], [])
 
 
 def pictures(w):
@@ -4288,7 +4385,8 @@ def pictures(w):
     w.session("alpha", "home", "one")
     one = w.inner("display", "-p", "-t", "alpha:one", "#{pane_id}")
     marks = {"a sign with a warning form": "wait ⚠️ here", "a number in a key": "step 1️⃣ done", "a hand with a skin tone": "fine 👍🏽 so", "a sound mark on a letter": "か\u3099き", "an accent that is its own sign": "cafe\u0301 au lait",
-             "signs of two cells": "検索の速さ", "a sign made of two": "a 👩\u200d💻 b"}
+             "signs of two cells": "検索の速さ", "a sign made of two": "a 👩\u200d💻 b", "two flags that touch": "🇯🇵🇩🇪 shop", "three flags": "a🇯🇵🇩🇪🇫🇷b", "a flag after a sign of two cells": "検🇯🇵 x",
+             "a flag after a hand": "👍🏽🇯🇵", "half a flag": "x🇯y"}
     at = {}
     for label, text in marks.items():
         (w.home / "signs.txt").write_text(v.said(text, 99), encoding="utf-8")
