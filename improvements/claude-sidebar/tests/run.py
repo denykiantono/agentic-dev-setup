@@ -3,6 +3,7 @@
 
   python3 run.py              run everything
   python3 run.py map install  run only these groups
+  python3 run.py --write-expected   draw the pictures in expected/ again, on purpose: git diff then shows what changed on screen
 
 Nothing of yours is touched: everything happens in a temporary home folder, on tmux
 servers of its own. The sidebar is put there by the real installer, so that is tested too.
@@ -1633,20 +1634,13 @@ def facts_(w):
         done = subprocess.run([w.program, "draw", *more], input=json.dumps(data), env=env or {"PATH": "/nowhere", "HOME": "/nowhere"}, capture_output=True, text=True)
         return done.stdout.split("\n")[:-1] if not done.returncode else [done.stderr]
 
-    def pictured(view, cursor, cols, lines, frame):
-        side = m.Sidebar()
-        side.frame.on, side.data, side.view, side.cursor = True, json.loads(json.dumps(data)), view, cursor
-        side.data["agents"] = [a for x in side.data["sessions"] for tab in x["windows"].values() for a in tab["agents"]]
-        side.up_next = next(a for a in side.data["agents"] if a["state"] == "done")         # the first one that needs you is the one in front of you
-        return [m.moving(line, frame) + "\x1b[0m" for line in side.picture(cols, lines)]
-
-    for view, cursor, cols, lines, frame in (("map", None, 34, 47, 0), ("urgent", "%1", 40, 30, 5)):
-        more = ["--view", view, "--size", f"{cols}x{lines}", "--frame", str(frame), *(["--cursor", cursor] if cursor else [])]
-        w.same(f"claude-sidebar draw prints what the list draws, without tmux and without a home folder: {view}", drawn(*more), pictured(view, cursor, cols, lines, frame))
     words = drawn("--text")
-    w.record(any("10m ago" in line for line in words) and not any("\x1b" in line for line in words), "the times in it are counted from the time in the moment, not from the clock", "\n".join(words))
+    w.record(len(words) == 47 and any(line.endswith(" 10m") for line in words) and not any("\x1b" in line for line in words) and "Update not complete" not in " ".join(words),
+             "claude-sidebar draw draws a moment without tmux and without a home folder, and its times are counted from the time in the moment, not from the clock", "\n".join(words))
     data["now"] += 3600
-    w.record(any("1h ago" in line for line in drawn("--text")), "so with another time in the moment they are different", "\n".join(drawn("--text")))
+    w.record(any(line.endswith(" 1h") for line in drawn("--text")) and not any(line.endswith(" 10m") for line in drawn("--text")), "so with another time in the moment they are different", "\n".join(drawn("--text")))
+    del data["now"]
+    w.record("not a moment" in drawn()[0], "what is not a moment is refused, with the reason", drawn()[0])
 
     # what a hook keeps
     w.session("alpha", "home", "one", "two", "three")
@@ -1785,17 +1779,18 @@ def facts_(w):
     signs = "ls \x1b[2J\x07 a\u202eb\r\n\u200bc"
     w.same("also signs that would change your screen", ask("Bash", command=signs)[2], signs)
     out = [subprocess.run([w.program, *more], env=w.env, input=given, capture_output=True, text=True).stdout for more, given in
-           ((("draw", "--view", "urgent", "--cursor", one), w.ask_program("json.dumps(m.load())")), (("watch",), ""))]
+           ((("draw", "--cursor", one), w.ask_program("json.dumps(dict(m.load(), client='/dev/pts/9'))")), (("watch",), ""))]
     said = [c["say"] for c in json.loads(out[1].split("\n")[0])["claudes"]]
-    w.record("Allow this command? ls" in " ".join(re.sub("[▌█▄▀]", " ", plain(out[0])).split()) and "[2J" in plain(out[0]) and not re.search("[\x07\r\u202e\u200b]|\x1b(?!\\[[0-9;]*m)", out[0]),
+    w.record("Allow this command? ls [2J ab ⏎ c" in " ".join(re.sub("[▌█▄▀▐▛▜▙▟▗▖▘▝]", " ", plain(out[0])).split()) and not re.search("[\x07\r\u202e\u200b]|\x1b(?!\\[[0-9;]*m)", out[0]),
              "but none of them is drawn", repr(out[0]))
     w.same("nor told to other programs", said, ["Allow this command? ls [2J ab ⏎ c"])
     ask("Bash", command=command)
     kept = lambda text: m.unpacked(m.packed(text))
     w.record(kept("é" * 3000).endswith("é…") and len(m.packed("é" * 3000)) <= 2000 and kept("é" * 700) == "é" * 700, "a command of thousands of letters is cut, and says so")
-    out = subprocess.run([w.program, "draw", "--text", "--view", "urgent", "--cursor", one], input=w.ask_program("json.dumps(m.load())"), capture_output=True, text=True).stdout
-    w.record("Allow this command? echo" in out and re.search(r"a; b # c ⏎\s+▌? ?second line|a; b # c ⏎ second", re.sub(r"\n█▌ ", " ", out)) and "\\$HOME" in out and "…" in out,
-             "it is drawn on one line, with a sign where a line ends and where it is cut", out)
+    out = subprocess.run([w.program, "draw", "--text", "--cursor", one], input=w.ask_program("json.dumps(dict(m.load(), client='/dev/pts/9'))"), capture_output=True, text=True).stdout
+    said_ = " ".join(re.sub("[▌█▄▀▐▛▜▙▟▗▖▘▝]", " ", out).split())
+    w.record("Allow this command? echo a; b # c ⏎ second line \\$HOME xxx" in said_ and re.search(r"x… ", said_) and out.count("\n") == 47,
+             "it is drawn over lines of its own, with a sign where a line ends and where it is cut", out)
     for label, tool, given, want in (("a web page", "WebFetch", dict(url="https://example.com/a#b", prompt="x"), ("Allow a web page?", "https://example.com/a#b")),
                                      ("a web search", "WebSearch", dict(query="trains to Bergen"), ("Allow a web search?", "trains to Bergen")),
                                      ("a file in its folder", "Edit", dict(file_path=about["cwd"] + "/config/retry.yml"), ("Allow the edit to config/retry.yml?", "")),
@@ -2961,6 +2956,11 @@ def install(w):
     w.same("check notices an old version", run("check").returncode, 1)
     run()
     w.same("and installing updates it", contents(folder), first)
+    (folder / ".local/bin/claude-sidebar-views.py").write_text("old")
+    w.same("the same for the file that draws, which lies beside the program", (run("check").returncode, run().returncode, contents(folder) == first, sorted(name for name in first if "claude-sidebar" in name and "bin/" in name)),
+           (1, 0, True, [".local/bin/claude-sidebar", ".local/bin/claude-sidebar-views.py"]))
+    (folder / ".local/bin/claude-sidebar-views.py").unlink()
+    w.same("and when it is missing", (run("check").returncode, run().returncode, contents(folder) == first), (1, 0, True))
     hooks_ = json.loads(first[".claude/settings.json"])["hooks"]
     w.same("it asks Claude Code to tell it 11 kinds of event, and Claude waits for all of them but the one before every tool",
            (len(hooks_), [name for name, groups in hooks_.items() if groups[0]["hooks"][0].get("async")]), (11, ["PreToolUse"]))
@@ -3125,10 +3125,478 @@ def install(w):
     w.record((folder / ".tmux.conf").is_symlink() and "claude-sidebar" in (folder / "dotfiles/tmux.conf").read_text(), "a linked settings file stays a link")
 
 
+# ------------------------------------------------------------------ the pictures of the new look
+
+MOMENTS, EXPECTED = HERE / "moments", HERE / "expected"
+NAMED = {30: "black", 31: "red", 32: "green", 33: "yellow", 34: "blue", 35: "magenta", 36: "cyan", 37: "white", 90: "bright"}
+SWITCHES = {1: "b", 2: "d", 3: "i", 4: "u", 7: "r"}
+REDS = {"red", "#f38ba8", "#eba0ac", "#d20f39", "#e64553"}       # the red of the 16 colours, and red and maroon of both themes
+BARE = {"PATH": "/nowhere", "HOME": "/nowhere"}                     # for a program that may read nothing but its input
+
+
+def cells(line):
+    """A row of terminal text as cells: (sign, text colour, background, switches). A colour is #rrggbb, the name of one of the 16, or ""
+    for the terminal's own. The switches are letters: b bold, d dim, i italic, u underline, r reverse, and ? for a code that is none of these."""
+    out, fg, bg, on = [], "", "", ""
+    for codes, sign in re.findall(r"\x1b\[([0-9;]*)m|([^\x1b])", line):
+        if sign:
+            out.append((sign, fg, bg, on))
+            continue
+        parts = [int(part or 0) for part in codes.split(";")]
+        while parts:
+            code = parts.pop(0)
+            if code == 0:
+                fg, bg, on = "", "", ""
+            elif code in (38, 48) and parts[:1] == [2] and len(parts) >= 4:
+                colour = "#%02x%02x%02x" % tuple(parts[1:4])
+                fg, bg, parts = (colour, bg, parts[4:]) if code == 38 else (fg, colour, parts[4:])
+            elif code in NAMED:
+                fg = NAMED[code]
+            elif code - 10 in NAMED:
+                bg = NAMED[code - 10]
+            else:
+                on = "".join(sorted(set(on + SWITCHES.get(code, "?"))))
+    return out
+
+
+def look_of(grid):
+    """How each row looks, as text: its runs of cells with the same text colour, background and switches. The text colour of a cell with
+    nothing in it cannot be seen, so it is left out: the order in which a program sends its codes changes nothing here."""
+    out = []
+    for row in grid:
+        runs = []
+        for sign, fg, bg, on in row:
+            key = (fg or "-", bg or "-", on or "-") if sign != " " or set(on) & set("ur") else ("-", bg or "-", "".join(sorted(set(on) & set("r"))) or "-")
+            if runs and runs[-1][1] == key:
+                runs[-1][0] += 1
+            else:
+                runs.append([1, key])
+        out.append("  ".join("%d %s %s %s" % (n, *key) for n, key in runs))
+    return out
+
+
+def words_of(grid):
+    return ["".join(cell[0] for cell in row).rstrip() for row in grid]
+
+
+def stored_pictures():
+    """Every picture that is kept in expected/, from pictures.json: (name, the entry's name, the moment, the options of draw)."""
+    table = json.loads((HERE / "pictures.json").read_text())
+
+    def changed(entry, once=None):
+        if entry["moment"] is None:
+            return None
+        data = json.loads((MOMENTS / (entry["moment"] + ".json")).read_text())
+        data.update(entry.get("set", {}))
+        for x in data["sessions"]:
+            for tab in x["windows"].values():
+                for a in tab["agents"]:
+                    a.update(entry.get("claude", {}).get(a["target"], {}))
+        for one in data["store"]["work"]:
+            one.update(entry.get("work", {}).get(one["id"], {}))
+        if once:
+            data["flourish"] = {once[1]: [once[0], once[2]]}
+        return data
+
+    sized = lambda entry: ([] if "--size" in entry.get("options", []) else ["--size", "34x47"]) + entry.get("options", [])
+    for name, entry in table["stills"].items():
+        yield name, name, changed(entry), sized(entry)
+    for name, entry in table["frames"].items():
+        if "once" in entry:                     # something a figure does once: the frames after the one in which it started
+            kind, pane, count = entry["once"]
+            for k in range(1, count + 1):
+                yield "%s-%d" % (name, k), name, changed(entry, (kind, pane, k)), sized(entry)
+        else:
+            for k in range(entry["frames"]):
+                yield "%s-%d" % (name, k), name, changed(entry), sized(entry) + ["--frame", str(k)]
+
+
+def draw_once(program, data, *options):
+    """What claude-sidebar draw prints for this moment, as lines. It gets no tmux, no home folder and no PATH."""
+    done = subprocess.run([str(program), "draw", *options], input=json.dumps(data), env=BARE, capture_output=True, text=True, timeout=60)
+    return done.stdout.split("\n")[:-1] if not done.returncode else ["draw failed: " + done.stderr]
+
+
+def write_expected():
+    """Write every stored picture again, from the program in this repo. Do this only on purpose: git diff then shows what changed on screen."""
+    EXPECTED.mkdir(exist_ok=True)
+    kept = {"DIFFERENCES.md"}
+    for name, _, data, options in stored_pictures():
+        grid = [cells(line) for line in draw_once(TOOL / "claude-sidebar", data, *options)]
+        for ending, lines in ((".txt", words_of(grid)), (".look", look_of(grid))):
+            (EXPECTED / (name + ending)).write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+            kept.add(name + ending)
+    for file in EXPECTED.iterdir():
+        if file.name not in kept:
+            file.unlink()
+    print(f"{(len(kept) - 1) // 2} pictures written to {EXPECTED}")
+
+
+def load_views(w):
+    """The installed file that draws, as a module."""
+    loader = importlib.machinery.SourceFileLoader("claude_sidebar_views_checked", str(Path(w.program).parent / "claude-sidebar-views.py"))
+    v = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(v)
+    return v
+
+
+def crowd(n):
+    """A made-up moment with n Claudes in every status, with work to check, things left for you, notes and usage: for the sweeps."""
+    kinds = ["needs", "done", "paused", "work", "turn", "idle", "work", "done", "needs", "work", "unknown", "turn"]
+    data = moment([kinds[i % len(kinds)] for i in range(n)], here=min(3, n - 1))
+    now, store = data["now"], data["store"]
+    for i, a in enumerate(data["agents"]):
+        a["sid"] = "talk-%d" % i
+        a["task"] = ASKED[i % 3] if i % 4 else "Fix it"
+        if a["state"] == "paused":
+            a.update(state="work", stored="work", paused=True, waits=True, until=now + 3600, why="usage limit")
+        elif a["state"] == "unknown":
+            a.update(state="idle", stored="idle", told=False, since=0)
+        elif a["state"] == "work":
+            a.update(doing="running tests", steps=[i % 5, 4 + i], work=("read", "edit", "test", "think")[i % 4], quiet=900 * (i % 3 == 0), shares="search-speed" if i == 3 else "")
+        elif a["state"] == "needs":
+            a.update(kind="permission" if i % 2 else "question", command="git log --oneline v2.3.0..v2.4.0\n  | head -40" if i % 2 else "")
+        elif a["state"] == "done":
+            a.update(changed=[3 + i, 120, 31], entry=a["sid"], asks=["Say when it may go live"] if i == 1 else [])
+            store["work"].append({"id": a["sid"], "sid": a["sid"], "pane": a["target"], "server": "1", "pid": a["pid"], "since": a["since"], "asked": a["since"] - 600, "name": a["name"],
+                                  "project": a["session"], "title": a["title"], "top": a["top"], "size": a["changed"], "shares": [], "ended": "", "closed": 0, "where": "finished"})
+            store["left"] += [{"id": "left-%d-%d" % (i, k), "kind": kind, "text": text, "sid": a["sid"], "name": a["name"], "time": a["since"]}
+                              for k, (kind, text) in enumerate((("ask", "Say when it may go live"), ("note", "The error messages are only in English")))]
+    if n >= 5:
+        data["agents"][7 % n]["away"] = True
+        store["work"].append({"id": "talk-gone", "sid": "talk-gone", "pane": "", "server": "1", "pid": "", "since": now - 7000, "asked": now - 8000, "name": "gift-wrap", "project": "",
+                              "title": "Gift wrap as an option", "top": "", "size": [11, 340, 85], "shares": [], "ended": "", "closed": now - 6000, "where": "closed"})
+        store["left"].append({"id": "left-gone", "kind": "note", "text": "Try the new retry settings on staging", "sid": "talk-other", "name": "retry-settings", "time": now - 3600})
+        store["notes"] = [{"id": "note-1", "text": "Ask Sam about the staging database", "time": now - 7200, "due": time.strftime("%Y-%m-%d", time.gmtime(now))},
+                          {"id": "note-2", "text": "Read the pull request on caching", "time": now - 7000, "due": ""}]
+        store["today"] = {"finished": 4, "checked": 2, "waited": 240, "closed": 1}
+        data["usage"] = {"5h": [96 if n > 5 else 30, now + 3600], "week": [41, now + 3 * 86400]}
+    data.update(zone=0, keyboard=bool(n % 2), home="/srv")
+    return data
+
+
+def faults(v, theme, grid, cols, rows, spans=(), cursor=None):
+    """Which of the rules that hold for every picture this one breaks: its size, blue only for "here", no red, a status word only in its
+    own colour, and whatever the keyboard is on in view. grid: the picture as cells. Nothing found is an empty list."""
+    out = []
+    if len(grid) != rows or any(sum(v.wide(sign) for sign in "".join(cell[0] for cell in row)) != cols for row in grid):
+        out.append("size")
+    colour = lambda role: v.LOOKS[theme][role] if theme in ("dark", "light") else {"dim": "white", "text": "", "ground": ""}.get(v.PLAIN[role], v.PLAIN[role])
+    if theme != "none":
+        for row in grid:
+            text, run = "".join(cell[0][:1] or " " for cell in row), ""
+            for sign, fg, bg, on in row + [(" ", "", "", "")]:
+                if fg == colour("HERE") and (sign.strip() or run):
+                    run += sign
+                elif run:
+                    out += ["blue"] * (run.strip() != "here")
+                    run = ""
+            out += ["red"] * any(cell[1] in REDS and cell[0].strip() or cell[2] in REDS for cell in row)
+            for state, word in v.WORDS.items():
+                at = text.find(word)
+                if at >= 0 and row[at][1] not in (colour("w_" + state), colour("QUIET_TEXT"), colour("INK")):
+                    out.append("word")
+    if cursor is not None:
+        span = next(((y0, y1) for y0, y1, what in spans if what == cursor), None)
+        if not span or not 1 <= span[0] < rows - 3 or grid[span[0]][1][0] in ("↑", "↓"):
+            out.append("selected")
+    return sorted(set(out))
+
+
+def sweep(v, part):
+    """Draw very many pictures and say which break a rule: [(what was drawn, the rules)] and how many were drawn. part: "columns" for the
+    three views in a column of 20 to 89 cells, "wide" for the whole window of 90 to 240."""
+    found, drawn = [], 0
+    for n in (0, 1, 5, 12, 20):
+        data = crowd(n)
+        things, shown = [a["target"] for a in data["agents"]], [a["target"] for a in data["agents"] if not a["away"]]       # one that is put away has a row only in the List
+        mine = [one["id"] for kind in ("work", "left", "notes") for one in data["store"][kind]]
+        if part == "wide":
+            cases = [("overview", cols, 12 + (cols * 7 + n) % 49, None, ("dark", "light", "plain", "none")[cols % 4]) for cols in range(90, 241)]
+        else:
+            cases = [(view, cols, rows, ids[(cols + k) % len(ids)] if ids and k else None, ("dark", "dark", "light", "plain", "none")[(cols + k) % 5])
+                     for view, ids in (("overview", shown), ("list", things), ("foryou", mine))
+                     for cols in range(20, 90) for k in range(3) for rows in [6 + (cols * 5 + k * 19 + n) % 55]]
+            cases += [(view, 34, rows, ids[rows % len(ids)] if ids else None, "dark") for view, ids in (("overview", shown), ("list", things), ("foryou", mine)) for rows in range(6, 61)]
+        for view, cols, rows, cursor, theme in cases:
+            drawn += 1
+            try:
+                c = v.picture(data, cols, rows, view, theme, "lively", cols % 8, cursor)
+                broken = faults(v, theme, [cells(line) for line in c.lines()], cols, rows, c.spans, cursor)
+            except Exception as error:
+                broken = ["error: %s: %s" % (type(error).__name__, error)]
+            if broken:
+                found.append(("%d Claudes, %s, %dx%d, %s, on %s" % (n, view, cols, rows, theme, cursor), broken))
+    return found, drawn
+
+
+def pictures(w):
+    """The new look. The installed program draws made-up moments once, without tmux; the pictures are compared with the stored ones, which
+    were compared with the approved pictures cell by cell before they were written."""
+    v = load_views(w)
+    draw = lambda data, *options, program=w.program: draw_once(program, data, *options)
+    kept = lambda name: json.loads((MOMENTS / (name + ".json")).read_text())
+    claude = lambda data, pane: next(a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"] if a["target"] == pane)
+    grid_of = lambda lines: [cells(line) for line in lines]
+
+    def with_(which, pane=None, /, **facts):
+        data = kept(which)
+        if pane:
+            claude(data, pane).update(facts)
+        else:
+            data.update(facts)
+        return data
+
+    # against the stored pictures
+    wrong, seen = {}, set()
+    for name, entry, data, options in stored_pictures():
+        grid = grid_of(draw(data, *options))
+        seen |= {name + ".txt", name + ".look"}
+        for ending, got in ((".txt", words_of(grid)), (".look", look_of(grid))):
+            file = EXPECTED / (name + ending)
+            want = file.read_text(encoding="utf-8").split("\n")[:-1] if file.exists() else ["(no such file)"]
+            row = next((i for i, (a, b) in enumerate(zip(got + [None] * len(want), want + [None] * len(got))) if a != b), None)
+            if row is not None:
+                wrong.setdefault(entry, f"{name}{ending}, row {row}:\n      got  {got[row] if row < len(got) else None!r}\n      want {want[row] if row < len(want) else None!r}")
+        wrong.update({entry: name + " is the picture that says that an update is not complete"} if "Update not complete" in " ".join(words_of(grid)) else {})
+    table = json.loads((HERE / "pictures.json").read_text())
+    for entry in list(table["stills"]) + list(table["frames"]):
+        w.record(entry not in wrong, f"the picture {entry} is drawn as it is stored, words and look", wrong.get(entry, ""))
+    w.same("and expected/ holds no picture that is not drawn any more", sorted(file.name for file in EXPECTED.iterdir() if file.name not in seen), ["DIFFERENCES.md"])
+    differences = (EXPECTED / "DIFFERENCES.md").read_text()
+    from_mock = [name for name in list(table["stills"]) + list(table["frames"]) if not name.startswith("own-")]
+    w.same("every picture that the design has is named in DIFFERENCES.md, with its rows or as equal", [name for name in from_mock if f"`{name}`" not in differences], [])
+
+    # the rules that hold for every picture
+    good = v.picture(kept("ordinary"), 34, 47, "overview", "dark", "lively", 4, "%6")
+    grid = grid_of(good.lines())
+    w.same("a picture as it should be breaks none of the rules for every picture", faults(v, "dark", grid, 34, 47, good.spans, "%6"), [])
+    paint = lambda word, fg: [[(sign, fg if word in "".join(c[0] for c in row) and "".join(c[0] for c in row).find(word) <= x < "".join(c[0] for c in row).find(word) + len(word) else was, bg, on)
+                               for x, (sign, was, bg, on) in enumerate(row)] for row in grid]
+
+    class Broken:
+        LOOKS, PLAIN, WORDS, wide = v.LOOKS, v.PLAIN, v.WORDS, staticmethod(v.wide)
+
+        @staticmethod
+        def picture(*args):
+            raise ValueError("drawn wrong")
+
+    spoiled = [("a row that is wider than the pane", faults(v, "dark", [grid[0] + [(" ", "", "", "")]] + grid[1:], 34, 47, good.spans, "%6"), ["size"]),
+               ("blue on another word than here", faults(v, "dark", paint("31m", "#89b4fa"), 34, 47, good.spans, "%6"), ["blue"]),
+               ("red", faults(v, "dark", paint("31m", "#f38ba8"), 34, 47, good.spans, "%6"), ["red"]),
+               ("a status word in the colour of another status", faults(v, "dark", paint("Working", "#a6e3a1"), 34, 47, good.spans, "%6"), ["word"]),
+               ("the row that the keyboard is on out of sight", faults(v, "dark", grid, 34, 47, [(y0 + 40, y1 + 40, what) for y0, y1, what in good.spans], "%6"), ["selected"]),
+               ("and the same in the terminal's own colours", faults(v, "plain", grid_of(v.picture(kept("ordinary"), 34, 47, "overview", "plain").lines()[:8]) + [[("x", "blue", "", "")] * 34] * 39, 34, 47), ["blue"])]
+    for label, got, want in spoiled:
+        w.same(f"the rules notice a spoiled picture: {label}", got, want)
+    w.same("and a picture that cannot be drawn at all", [broken[0][:5] for _, broken in sweep(Broken, "wide")[0][:1]], ["error"])
+    runs = [subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--sweep", str(Path(w.program).parent / "claude-sidebar-views.py"), part], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=dict(ENV))
+            for part in ("columns", "wide")]
+    for part, run in zip(("20 to 89 columns, 6 to 60 rows, three views", "the whole window, 90 to 240 columns"), runs):
+        out, err = run.communicate(timeout=300)
+        found, drawn = json.loads(out) if not run.returncode else ([["the sweep stopped", err[-2000:]]], 0)
+        w.record(not found and drawn > 700, f"{drawn} pictures of 0, 1, 5, 12 and 20 Claudes break none of them: {part}", "\n      ".join(f"{what}: {broken}" for what, broken in found[:12]))
+
+    # levels of giving way
+    level = lambda name, rows=47, cursor=None: v.picture(kept(name), 34, rows, "overview", "dark", "lively", 4, cursor).level
+    w.same("the ordinary moment is drawn in full, coming back, a limit and an opened row give way once, the busy one as far as it goes",
+           [level("ordinary"), level("back"), level("limit"), level("ordinary", cursor="%6"), level("busy")], [0, 1, 1, 1, 5])
+    tall, short = (draw(kept("busy"), "--size", f"34x{rows}", "--text") for rows in (47, 40))
+    w.record(short[-2:] == tall[-2:] and short[-2].strip().startswith("n ") and re.search(r"↓ \d+ Claudes? below", short[-4]) and len(short) == 40,
+             "the busy moment on 40 rows keeps its foot, and the row above it says how much is below", "\n".join(short))
+
+    # the card of one that needs you
+    def card(rows, cursor=None, which="ordinary", pane="%2", **facts):
+        c = v.picture(with_(which, pane, **facts), 34, rows, "overview", "dark", "lively", 4, cursor)
+        y0, y1 = next((y0, y1) for y0, y1, what in c.spans if what == pane)
+        return c.level, grid_of(c.lines())[y0:y1], c.text()
+    request = lambda grid: [text.strip() for row, text in zip(grid, words_of(grid)) if any("i" in cell[3] for cell in row)]
+    rest = lambda grid: [text for row, text in zip(grid, words_of(grid)) if not any("i" in cell[3] for cell in row)]
+    for which, pane, high, low in (("ordinary", "%2", 47, next(rows for rows in range(46, 10, -1) if card(rows)[0] == 5)), ("busy", "%6", 120, 47)):
+        full, tight = card(high, None, which, pane), card(low, None, which, pane)
+        w.same(f"a card of one that needs you has the same rows when everything else has given way as far as it goes, except its request: {which}",
+               (full[0], tight[0], rest(tight[1]) == rest(full[1]), len(rest(full[1])) >= 5, len(request(full[1])), request(tight[1]) == request(full[1]) or len(request(tight[1])) == 1 and request(tight[1])[0].endswith("…”")),
+               (0, 5, True, True, 2, True))
+    _, on, text = card(47, "%2", did=["Read the retry code", "Add the counter"], step="Write the test", branch="retry-fix")
+    w.same("with the keyboard on it, a bar in the bright text colour stands at its left on every row, and the card keeps its tint",
+           ({(row[0][0], row[0][1]) for row in on}, {row[20][2] for row in on[1:-1]}), ({("▌", "#cdd6f4")}, {"#433e4a"}))
+    under = [line for line in words_of(on) if re.search(r"^▌ ?(It did|Open|Branch) ", line)]
+    w.same("under its request stand what it did, what is open and its branch", [re.search(r"^▌ ?(It did|Open|Branch) ", line)[1] for line in under], ["It did", "Open", "Branch"])
+    w.record("Read the retry code" in " ".join(words_of(on)) and "Write the test" in " ".join(words_of(on)) and "retry-fix" in " ".join(words_of(on)), "with what is stored about them", "\n".join(words_of(on)))
+    w.same("and the foot offers no key that would put it away", [line.strip() for line in text[-2:]], ["n next who needs you", "f whole window"])
+    w.same("while on a row of finished work it does", [line.strip() for line in card(47, "%4")[2][-2:]], ["n next who needs you  d changes", "x checked  f whole window"])
+
+    # long things
+    path = "src/payments/webhooks/retry_policy_tables.py"
+    long_ = with_("ordinary", "%2", why=f"Allow the edit to {path}?")
+    claude(long_, "%1")["steps"], claude(long_, "%6")["steps"] = [3, 8], [7, 20]
+    text = draw(long_, "--size", "34x47", "--text")
+    asked = "".join(line[11:].strip() for line in text[4:9])
+    w.record(len(path) >= 40 and path + "?" in asked and "…" not in asked and all(len(line) <= 34 for line in text), "a path of 40 letters in a question is broken over lines and is all there", "\n".join(text[:12]))
+    listed = draw(long_, "--size", "34x47", "--view", "list", "--text")
+    steps = {count: next(line for line in listed if f"of {count}" in line) for count in (8, 20)}
+    w.same("8 steps take a cell each, and 20 only their number, so both stay inside 34 columns", ([sum(line.count(sign) for sign in "━─") for line in steps.values()], [len(line) <= 34 for line in listed if line] == [True] * len([line for line in listed if line]),
+                                                                                           any("3 of 8 done" in line for line in text), any("7 of 20 done" in line for line in text)), ([8, 0], True, True, True))
+    for label, facts, view in (("a name", {"name": "x" * 1500}, "overview"), ("a request", {"task": "y" * 1500}, "list"), ("a question", {"why": "z" * 1500}, "overview")):
+        took = []
+        for n in range(5):
+            data = with_("busy", "%2", **{key: str(n) + value for key, value in facts.items()})
+            started = time.perf_counter()
+            v.picture(data, 34, 47, view).lines()
+            took.append(time.perf_counter() - started)
+        w.record(statistics.median(took) < 0.1, f"{label} of 1500 letters without a space is laid out in {statistics.median(took) * 1000:.0f} ms", str(took))
+    signs = "a\x1b[2J\x07b\u202ec\r\nd\u200be\x9b31mf\x00"
+    nasty = with_("ordinary", "%2", name=signs, why=signs, task=signs, command=signs, said=signs, branch=signs, doing=signs, window=signs, session=signs)
+    nasty["store"]["notes"][0]["text"] = nasty["store"]["left"][0]["text"] = nasty["store"]["work"][0]["title"] = signs
+    out = "\n".join(line for view in ("overview", "list", "foryou") for line in draw(nasty, "--size", "34x47", "--view", view, "--cursor", "%2") + draw(nasty, "--bar", "--size", "120x1"))
+    w.record("[2J" in out and "Update not complete" not in out and not re.search("[\x00-\x09\x0b-\x1a\x1c-\x1f\x7f-\x9f\u202e\u200b]|\x1b(?!\\[[0-9;]*m)", out),
+             "signs that would change your screen reach the terminal from no text of a Claude", repr(out[:600]))
+    odd = with_("ordinary", "%2", name=["x"], why={"a": 1}, task=7, command=None, steps="many", changed="few", asks="one", did="this", quiet="long", until=[], since="then")
+    odd["store"]["notes"][0].update(text=None, due=5)
+    odd["usage"], odd["away"], odd["flourish"] = {"5h": "full", "week": [None, "soon"]}, "long", {"%2": "stand"}
+    text = [line for view in ("overview", "list", "foryou") for line in draw(odd, "--size", "34x47", "--view", view, "--text")] + draw(odd, "--view", "wide", "--size", "163x47", "--text")
+    w.record("Update not complete" not in " ".join(text) and sum("checkout-tests" in line for line in text) >= 3 and sum("signup-form" in line for line in text) >= 3,
+             "a fact of another shape costs only that fact: everything else is drawn", "\n".join(text[:50]))
+
+    # the looks
+    every = moment(["needs", "done", "paused", "work", "turn", "idle"], here=3)
+    every["agents"][2].update(state="work", stored="work", paused=True, waits=True, until=every["now"] + 3600, why="usage limit")
+    every.update(zone=0, keyboard=True)
+    plain_, none = ("\n".join(draw(every, "--size", "34x60", "--theme", theme)) for theme in ("plain", "none"))
+    w.record("38;2" not in plain_ and "48;2" not in plain_ and re.search(r"\x1b\[[0-9;]*\b3[1-7]\b", plain_), "the plain look uses the terminal's own colours and no 24-bit colour", repr(plain_[:300]))
+    used = {int(code or 0) for codes in re.findall(r"\x1b\[([0-9;]*)m", none) for code in codes.split(";")}
+    w.same("without colour there is no colour code at all, only bold, italic, underline and reverse, and every status is still there as a word",
+           (sorted(used - {0, 1, 3, 4, 7}), [word for word in v.WORDS.values() if word not in plain(none)]), ([], []))
+    blue = {}
+    for theme, colour in (("dark", "#89b4fa"), ("light", "#1c5ee1"), ("plain", "blue")):
+        for view, size in (("overview", "34x47"), ("list", "34x47"), ("foryou", "34x47"), ("wide", "163x47")):
+            for row in grid_of(draw(kept("busy"), "--view", view, "--size", size, "--theme", theme)):
+                blue.setdefault(theme, set()).update(re.findall(r"\S+", "".join(sign if fg == colour else " " for sign, fg, _, _ in row)))
+    w.same("in every look, blue is the word here and nothing else", blue, {"dark": {"here"}, "light": {"here"}, "plain": {"here"}})
+    for theme in ("dark", "light", "plain", "none"):
+        rows = [row for row in grid_of(draw(kept("ordinary"), "--size", "34x47", "--theme", theme)) if "“" in "".join(c[0] for c in row) or "”" in "".join(c[0] for c in row)]
+        slanted = {("i" in on) for row in rows for sign, _, _, on in row[1:] if sign.strip()}           # not the first cell: a mark beside a card stands there
+        w.same(f"what you asked is written in italics, in quotes: {theme}", (len(rows) >= 8, slanted), (True, {True}))
+    for theme, want in (("plain", {"bu"}), ("none", {"bu"}), ("dark", {"b"})):
+        top = grid_of(draw(kept("ordinary"), "--size", "34x47", "--view", "list", "--theme", theme))[0]
+        at = "".join(c[0] for c in top).index("List")
+        w.same(f"the open view is {'bold and underlined, the others are not' if 'u' in ''.join(want) else 'a label, not underlined'}: {theme}",
+               ({on for _, _, _, on in top[at:at + 4]}, any("u" in on for _, _, _, on in top[:at] + top[at + 4:])), (want, False))
+
+    # movement
+    def frames(data, *options, count=8, first=0):
+        return [grid_of(draw(data, *options, "--frame", str(k))) for k in range(first, first + count)]
+
+    def once(kind, pane, count, **facts):
+        out = []
+        for k in range(1, count + 1):
+            data = with_("ordinary", pane, **facts)
+            data["flourish"] = {pane: [kind, k]}
+            out.append(draw(data, "--size", "34x47", "--frame", "2"))
+        return [out.index(one) for one in out]
+    w.same("standing up: it leaves the desk, rises, and waves three times before it stands still", once("stand", "%2", 10), [0, 1, 2, 3, 2, 3, 2, 3, 2, 2])
+    finish = lambda: once("finish", "%4", 6)
+    w.same("finishing: it stands up, cheers for two frames and then holds out its work", finish(), [0, 1, 2, 2, 4, 4])
+    kinds = {}
+    for kind in ("read", "edit", "test", "think"):
+        moving = frames(with_("one", "%1", work=kind), "--view", "wide", "--size", "100x30")
+        kinds[kind] = [words_of(grid) for grid in moving]
+    w.same("on the whole window, each kind of work moves in its own way through 8 frames, and reading is not editing",
+           ([len({"\n".join(one) for one in kinds[kind]}) > 1 for kind in kinds], len({"\n".join("\n".join(one) for one in kinds[kind]) for kind in kinds})), ([True] * 4, 4))
+    w.same("with the movement switched off, 8 frames are the same picture", len({"\n".join(draw(with_("one", "%1", work="test"), "--view", "wide", "--size", "100x30", "--motion", "still", "--frame", str(k))) for k in range(8)}), 1)
+    for label, data, options, columns in (("in the sidebar", with_("ordinary", "%6", quiet=900), ("--size", "34x47"), range(1, 10)),
+                                          ("with calm on the whole window", kept("busy"), ("--view", "wide", "--size", "163x47", "--motion", "calm"), None)):
+        c = v.picture(data, 163 if columns is None else 34, 47, "overview", "dark", "calm")
+        working = {a["target"]: (a["quiet"] or 0) for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"] if a["status"] == "work"}
+        rows_of = {what: (range(y0, y1), next((range(x0, x1) for _, x0, x1, desk in c.spots if desk == "desk-" + what), columns)) for y0, y1, what in c.spans if what in working}
+        moving, changed = frames(data, *options), {}
+        for a, b in zip(moving, moving[1:] + moving[:1]):
+            for y, (one, two) in enumerate(zip(a, b)):
+                for x, (cell, other) in enumerate(zip(one, two)):
+                    if cell != other:
+                        owner = next((what for what, (rows, across) in rows_of.items() if y in rows and x in across), None)
+                        changed.setdefault(owner, set()).add((x, y))
+        quiet = [pane for pane, seconds in working.items() if seconds]
+        w.record(changed and None not in changed and not set(quiet) & set(changed) and quiet and all(len(places) <= 4 for places in changed.values()),
+                 f"{label}, frames differ only in a few cells of the screens of working figures, and one that has gone quiet does not move", str({k: sorted(val)[:8] for k, val in changed.items()}))
+    for name, options in (("quiet", ("--size", "34x47")), ("quiet", ("--view", "wide", "--size", "163x47")), ("limit", ("--size", "34x47"))):
+        w.same(f"with nobody at work all frames are the same picture: {name} {options[-1]}", len({"\n".join(draw(kept(name), *options, "--frame", str(k))) for k in range(8)}), 1)
+
+    # the whole window
+    def desks(cols, name="busy", rows=47):
+        c = v.picture(kept(name), cols, rows, "overview", "dark", "lively", 4)
+        found = [(y, x1 - x0) for y, x0, x1, what in c.spots if what.startswith("desk-")]
+        return max((sum(1 for y, _ in found if y == row) for row, _ in found), default=0), min((width for _, width in found), default=0), c.text()
+    w.same("the whole window has 3 desks in a row from 142 columns, and 2 at 141 and at 110", [desks(cols)[0] for cols in (163, 142, 141, 110)], [3, 3, 2, 2])
+    w.same("the list at its right is there from 110 columns", ["To check" in "\n".join(desks(cols)[2]) for cols in (109, 110)], [False, True])
+    narrow = desks(100, "ordinary", 40)[2]
+    w.record("n next who needs you" in narrow[-1] and "5 hours 15%" in narrow[-2] and "week 33%" in narrow[-2], "at 100 columns usage stands on the row above the keys", "\n".join(narrow[-8:]))
+    w.same("and no desk is ever narrower than 30 columns", [cols for cols in range(90, 241) for name in ("busy", "one") if desks(cols, name)[1] < 30], [])
+
+    # rules of the statuses and of "For you"
+    w.session("alpha", "home", "one")
+    one = w.inner("display", "-p", "-t", "alpha:one", "#{pane_id}")
+    about = dict(session_id="33333333-cccc", transcript_path=str(w.home / "talk-pictures.jsonl"), cwd=str(w.home / "work"))
+    w.fire(one, "UserPromptSubmit", prompt="Tidy the fixtures", **about)
+    w.fire(one, "Stop", last_assistant_message="All fixtures are tidy.", **about)
+    told = lambda ahead, then="None": json.loads(w.ask_program(f"json.dumps((lambda data, now: (m.facts(data, now), {then}, data)[2])(m.load(), time.time() + {ahead}))"))
+    was = told(0)
+    told(0, f"m.check_work(data, '{one}', now)")            # what x does on finished work
+    text = ["\n".join(draw(dict(data, zone=0, keyboard=True, client="/dev/pts/9"), "--size", "34x40", "--text")) for data in (was, told(60), told(13 * 3600))]
+    asleep = lambda picture: "z" in picture.split("\n")[2] and "Idle" in picture and "Nothing needs you." in picture
+    w.same("a moment made by the program from a finish, a check of it and thirteen hours draws everyone asleep, and not before",
+           [("Finished" in picture, "Your turn" in picture, asleep(picture)) for picture in text], [(True, False, False), (False, True, False), (False, False, True)])
+    again = with_("ordinary", "%4", state="work", status="work", stored="work", doing="editing files", said="", changed=[])
+    again["store"]["work"][-1]["where"] = "working"
+    text = draw(again, "--size", "34x47", "--text")
+    block = text[next(i for i, line in enumerate(text) if line.startswith(" For you ─")):]
+    block = block[:block.index("")]
+    counted = sum(line.startswith((" ask", " check")) for line in block) + sum(int(n) for line in block for n in re.findall(r"(\d+) (?:more to check|notes?\b|of your own|waiting)", line))
+    w.record(any("signup-form" in line for line in block[1:]) and any("working again" in line for line in block) and not any("to check below" in line for line in block),
+             "work to check whose Claude works again is written out, with whose it is and that it works again", "\n".join(block))
+    w.same("and what the block shows and counts adds up to the number on the tab", (counted, re.search(r"For you (\d+)", text[0])[1]), (8, "8"))
+    for where, words in (("needs", "signup-form · asking you"), ("open", "signup-form · open"), ("away", "signup-form · put away")):
+        again["store"]["work"][-1]["where"] = where
+        claude(again, "%4").update(dict(state="needs", status="needs", stored="needs", why="Which one?") if where == "needs" else dict(status="unknown") if where == "open" else dict(away=True, state="done", status="done", stored="done"))
+        text = " ".join(" ".join(draw(again, "--size", "40x47", "--view", "foryou", "--text")).split())
+        w.record(words in text and "Needs you" not in text.replace("1 needs you", ""), f"work to check whose Claude is somewhere else says where in quiet words: {words}", text)
+
+    # speed, half an update, the installer
+    twelve = crowd(12)
+    took = []
+    for n in range(9):
+        twelve["now"] += 1
+        started = time.perf_counter()
+        v.picture(twelve, 34, 47, "overview", "dark", "lively", n).lines()
+        took.append(time.perf_counter() - started)
+    w.record(statistics.median(took) < 0.05, f"12 Claudes in 47 rows are laid out and drawn in {statistics.median(took) * 1000:.1f} ms", str(took))
+    half = w.home / "half-an-update"
+    names = [a["name"] for a in twelve["agents"]]
+    for case, change in (("without the file that draws", None), ("with one of another version", lambda text: text.replace("VIEWS = 1 ", "VIEWS = 2 ", 1)),
+                         ("with one that fails when it is loaded", lambda text: "1 / 0\n" + text), ("with one that fails when it draws", lambda text: text + "\ndef picture(*args, **more):\n    raise KeyError('x')\n")):
+        folder = half / case.replace(" ", "-")
+        folder.mkdir(parents=True)
+        shutil.copy2(w.program, folder / "claude-sidebar")
+        if change:
+            (folder / "claude-sidebar-views.py").write_text(change((Path(w.program).parent / "claude-sidebar-views.py").read_text()))
+        text = draw(twelve, "--size", "34x47", "--text", program=folder / "claude-sidebar")
+        w.record("Update not complete." in " ".join(text) and "Run the installer again." in " ".join(text) and all(any(name[:20] in line for line in text) for name in names) and len(text) == 47
+                 and [line.split()[0] for line in text if "refund-mails" in line] == ["Finished"],
+                 f"{case}, the list says that the update is not complete, and names every Claude with its status", "\n".join(text[:20]))
+        w.same("and nothing is left behind beside the program", sorted(file.name for file in folder.iterdir()), ["claude-sidebar"] + ["claude-sidebar-views.py"] * bool(change))
+    w.same("the installed one draws the same moment itself", "Update not complete." in " ".join(draw(twelve, "--size", "34x47", "--text")), False)
+    empty = w.home / "homes/pictures-empty"
+    empty.mkdir(parents=True)
+    link_tmux_files(empty)
+    said = subprocess.run([sys.executable, str(TOOL / "install.py"), "--dry-run"], env=dict(ENV, HOME=str(empty), SETUP_SYSTEM="Linux"), capture_output=True, text=True).stdout
+    w.record("~/.local/bin/claude-sidebar-views.py" in said and "def picture" not in said and "CREATURE" not in said and not [f for f in empty.rglob("*") if f.is_file()],
+             "the installer's dry run in an empty home names the file that draws, and prints none of its text", said[:3000])
+
+
 GROUPS = {"hooks": (hooks, "map"), "map": (map_, "map"), "manage": (manage, "map"), "cards": (cards, "map"), "notify": (notify, "map"),
           "turns": (turns, "map"), "next": (next_, "map"), "outside": (outside, "map"), "size": (size_, "map"), "alive": (alive_, "map"),
           "names": (names, "map"), "poke": (poke, "map"), "leave": (leave, "map"), "tabs": (tabs, "map"), "rows": (rows_, "map"), "facts": (facts_, "map"), "limit": (limit_, "map"), "store": (store_, "map"), "change": (change, "map"),
-          "frame": (frame, "urgent"), "ghostty": (ghostty, "urgent"), "install": (install, "map")}
+          "frame": (frame, "urgent"), "ghostty": (ghostty, "urgent"), "install": (install, "map"), "pictures": (pictures, "map")}
 
 
 def run_group(name):
@@ -3189,6 +3657,13 @@ def detached(names):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--write-expected"]:
+        sys.exit(write_expected())
+    if sys.argv[1:2] == ["--sweep"]:                # started by the group pictures, as a program of its own so that it does not slow the other groups down
+        loader = importlib.machinery.SourceFileLoader("claude_sidebar_views_swept", sys.argv[2])
+        views_ = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(views_)
+        sys.exit(print(json.dumps(sweep(views_, sys.argv[3]))))
     asked = sys.argv[1:] or list(GROUPS)
     if [name for name in asked if name not in GROUPS]:
         sys.exit(f"{__doc__}\nGroups: {', '.join(GROUPS)}")

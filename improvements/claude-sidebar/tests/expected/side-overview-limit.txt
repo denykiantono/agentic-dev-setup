@@ -1,0 +1,47 @@
+Overview  List   For you 8
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+  █       Needs you permission
+  █▐▛███▜▌ retry-webhooks      2m
+  ▀▜█████▛ Allow the edit to
+    ▌▌ ▐▐  config/retry.yml?
+ “retry failed webhooks three
+ times, then give up”
+ webshop-api
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ For you ────────────────────────
+ ask   Say when it may go live
+       signup-form
+ check Dark mode for the portal
+       dark-mode · tab closed
+ 1 more to check below · 2 notes
+ 2 of your own · 1 waiting above
+
+ ▗▀▀▀▀▀▖   Finished · not checked
+ ▟▙███▟▙██ signup-form         4m
+ ▝▛▛▀▜▜▘▀▀ 4 files  +120 −31
+ “check the email before the form
+ is sent”
+
+           Paused · usage limit
+ ▐█▜█▜ ▜█▛ checkout-tests    here
+ ▜████ ▀█▀ goes on at 17:30
+ “add tests for refunds and
+ partial captures”
+
+           Paused · usage limit
+ ▐█▜█▜ ▜█▛ changelog-script
+ ▜████ ▀█▀ goes on at 17:30
+ “try the script on the last
+ three releases”
+
+ Idle      architecture-overv… 3d
+   “one page that explains the…”
+
+ Usage ──────────────────────────
+ 5 hours  ━━━━━━━━━━━━━━━━━  100%
+          starts again at 17:30
+ week     ━━━━━━━━━━━━━━━━━   44%
+
+
+ n next who needs you
+ v next view  f whole window

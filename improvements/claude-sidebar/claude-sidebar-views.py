@@ -1,0 +1,1786 @@
+"""Everything of claude-sidebar that draws. The program loads this file only for its list and for "draw": a hook never pays for it.
+
+A moment (what the program knows, with the time it is in it as "now") goes in, a grid of cells comes out, and the grid becomes text for
+the terminal. A cell names what it is (PANEL, NAME, w_needs: a role), never a colour: each look has one table that gives the codes.
+
+  picture(moment, cols, rows, view, ...)   one whole screen: Overview, List or For you, and from 90 columns the desks of the whole window
+  bar(moment, cols, view, ...)             the row of view names, as cells;  bar_tmux(...)  the same as text for a tmux status line
+
+Nothing here reads a file, tmux or the clock.
+"""
+import functools, time, unicodedata
+
+VIEWS = 1                   # the program carries the same number. With another one here, half an update is on this computer
+NAMES = (("overview", "Overview"), ("list", "List"), ("foryou", "For you"))
+WORDS = {"needs": "Needs you", "done": "Finished", "paused": "Paused", "work": "Working", "turn": "Your turn", "idle": "Idle"}
+ORDER = {state: i for i, state in enumerate(list(WORDS) + ["unknown"])}          # the order of need
+NOT_KNOWN = "status not known"
+CAP_L, CAP_R = "\ue0b6", "\ue0b4"
+TX = 11                     # the text column beside a figure
+WIDE = 90                   # from this many columns on it draws the desks of the whole window
+LEVELS = 6
+COMMAND = 8                 # the most lines of a card for the command that you decide on
+SOURCE = {"working": "working again", "away": "put away", "needs": "asking you", "open": "open", "closed": "tab closed", "ended": "conversation ended"}
+DAYS, MONTHS = "Mon Tue Wed Thu Fri Sat Sun".split(), "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+
+# ---- the looks: every role and its colour ------------------------------------------------------------
+STATES = ("needs", "done", "paused", "work", "turn", "idle")
+ROLES = ("PANEL PAGE RAISED PICKED BAR NAME BODY ASKED QUIET_TEXT FAINT LINE WARM ON_WARM ASKED_WARM INK VIEW VIEW_INK FIGURE_GREY WARN HERE DESK GLASS "
+         "KEYBOARD LIT PAPER HOUR SAND WALL FLOOR PANE AWAY").split() + ["c_" + s for s in STATES] + ["w_" + s for s in STATES]
+# c_ is the colour of a figure, w_ that of its word: on a light ground the word is darker, so that it can be read.
+DARK = dict(zip(ROLES, ("#181825 #1e1e2e #313244 #3a3b4e #11111b #cdd6f4 #a6adc8 #a6adc8 #7f849c #6c7086 #45475a #433e4a #9399b2 #a6adc8 #11111b #45475a #cdd6f4 "
+                        "#7f849c #f9e2af #89b4fa #585b70 #45475a #7f849c #cdd6f4 #cdd6f4 #6c7086 #bac2de #232433 #38394a #323445 #222231 "
+                        "#fab387 #a6e3a1 #f9e2af #cba6f7 #94e2d5 #7f849c #fab387 #a6e3a1 #f9e2af #cba6f7 #94e2d5 #7f849c").split()))
+LIGHT = dict(zip(ROLES, ("#e6e9ef #eff1f5 #eff1f5 #fbfcfd #dce0e8 #4c4f69 #4c4f69 #6c6f85 #6c6f85 #6c6f85 #bcc0cc #f1dfd7 #6c6f85 #6c6f85 #1b1c25 #bcc0cc #4c4f69 "
+                         "#9ca0b0 #8f5b13 #1c5ee1 #9ca0b0 #5c5f77 #6c6f85 #eff1f5 #9ca0b0 #9ca0b0 #6c6f85 #eaedf2 #c9ccd6 #d5d9e1 #eaecf1 "
+                         "#fe640b #40a02b #df8e1d #8839ef #179299 #9ca0b0 #b24608 #2f7620 #8f5b13 #8538ea #127277 #6c6f85").split()))
+# The terminal's own 16 colours. "ground" and "text" are its own background and text; "dim" is white with the dim switch: bright black is too
+# dark to read. Solid yellow is Needs you and nothing else; Paused is white, and its hourglass tells it from the rest.
+PLAIN = dict(zip(ROLES, ("ground ground ground black ground text text white dim dim bright ground dim white black white black "
+                         "bright yellow blue bright black white text text bright white ground bright black ground "
+                         "yellow green white magenta cyan bright yellow green white magenta cyan white").split()))
+CODES = {"black": 30, "red": 31, "green": 32, "yellow": 33, "blue": 34, "magenta": 35, "cyan": 36, "white": 37, "dim": 37, "bright": 90}
+TMUX_NAMES = {"dim": "white", "bright": "brightblack", "text": "default", "ground": "default"}
+LOOKS = {"dark": DARK, "light": LIGHT, "plain": PLAIN, "none": PLAIN}
+
+
+def rgb(colour):
+    return "%d;%d;%d" % tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def codes(look, fg, bg, style):
+    """How the terminal is told to draw a cell of these two roles: (the numbers, whether nothing of the sign can be seen).
+
+    With the terminal's own colours a sign in the colour of the background has no number of its own, so the two are exchanged with "reverse".
+    """
+    out = [n for flag, n in (("b", "1"), ("i", "3"), ("u", "4")) if flag in style]
+    if look in ("dark", "light"):
+        table = LOOKS[look]
+        return ["38;2;" + rgb(table[fg]), "48;2;" + rgb(table[bg])] + out, False
+    ink, ground = PLAIN[fg], PLAIN[bg]
+    if look == "none":
+        if ink == ground:
+            return ["7"] * (ground != "ground"), True
+        return out + ["7"] * (ground != "ground" and (ink == "ground" or (ink == "black" and ground != "black"))), False
+    if ink == ground:
+        return ([] if ground == "ground" else ["7"] if ground == "text" else [str(CODES[ground] + 10)]), True
+    if ground == "ground":
+        return ([str(CODES[ink])] if ink != "text" else []) + ["2"] * (ink == "dim") + out, False
+    if ink == "ground":
+        return ["7"] + ([str(CODES[ground])] if ground != "text" else []) + out, False
+    if ground == "text":
+        return ["7", str(CODES[ink] + 10)] + out, False
+    return ([str(CODES[ink])] if ink != "text" else []) + [str(CODES[ground] + 10)] + ["2"] * (ink == "dim") + out, False
+
+
+# ---- text --------------------------------------------------------------------------------------------
+def wide(sign):
+    """The columns that one sign takes: none for one that sits on the sign before it, two for a wide one."""
+    if sign < "\u0300":
+        return 1
+    return 0 if unicodedata.category(sign) in ("Mn", "Me") else 2 if unicodedata.east_asian_width(sign) in "WF" else 1
+
+
+def width(text):
+    return len(text) if text.isascii() else sum(wide(sign) for sign in text)
+
+
+def said(value, most=2000):
+    """A text from outside as it can be drawn: no sign that the terminal would act on, and not longer than anything here shows.
+    Whatever is not a text is no text: a field of another shape costs only that fact."""
+    if not isinstance(value, str):
+        return ""
+    value = value[:most]
+    if value.isascii() and value.isprintable():
+        return value
+    return "".join(" " if sign in "\n\t\r" else sign for sign in value if sign in "\n\t\r" or unicodedata.category(sign) not in ("Cc", "Cf", "Cs", "Zl", "Zp"))
+
+
+def number(value):
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value == value and abs(value) < 1e15 else 0
+
+
+def fitting(text, room):
+    """How many signs from the start of this text fit in this many columns."""
+    if text.isascii():
+        return min(len(text), max(room, 0))
+    used = 0
+    for at, sign in enumerate(text):
+        used += wide(sign)
+        if used > room:
+            return at
+    return len(text)
+
+
+def cut(text, room):
+    return text if width(text) <= room else text[:fitting(text, max(room - 1, 0))].rstrip() + "…"
+
+
+def first_words(text, room):
+    """The first whole words of a text that fit, then an ellipsis."""
+    if width(text) <= room:
+        return text
+    out = ""
+    for word in text.split():
+        if width(out) + width(word) + 2 > room:
+            break
+        out = (out + " " + word).strip()
+    return out.rstrip(",.:;") + "…"
+
+
+def pieces(word, room):
+    """A word that is wider than a line, in parts that fit: broken, not cut, so that all of it can be read."""
+    parts = []
+    while word:
+        at = max(fitting(word, room), 1)
+        parts.append(word[:at])
+        word = word[at:]
+    return parts
+
+
+def wrap(text, room, most=None, whole=False):
+    """Whole words per line. A last line of one or two signs takes a word from the line above. A word that is longer than a line is cut
+    with an ellipsis, or with whole=True broken over lines. most: the last line allowed takes the rest, cut. One pass over the text."""
+    room = max(room, 1)
+    lines, line, used = [], "", 0
+    for word in text.split():
+        for part in (pieces(word, room) if whole and width(word) > room else (word,)):
+            size = width(part)
+            if line and used + 1 + size > room:
+                lines.append(line)
+                line, used = part, size
+            else:
+                line, used = (line + " " + part, used + 1 + size) if line else (part, size)
+    if line:
+        lines.append(line)
+    if len(lines) > 1 and width(lines[-1]) <= 2 and " " in lines[-2]:
+        head, tail = lines[-2].rsplit(" ", 1)
+        lines[-2:] = [head, tail + " " + lines[-1]]
+    if most and len(lines) > most:
+        lines = lines[:most - 1] + [cut(" ".join(lines[most - 1:]), room)]
+    return [cut(one, room) for one in lines]
+
+
+def split_name(name, first, later=None):
+    """A long name on as many lines as it needs, broken after a hyphen: wrapped, not cut."""
+    lines, room = [], first
+    while width(name) > room and len(lines) < 4:
+        at = name.rfind("-", 0, fitting(name, room))
+        if at <= 0:
+            break
+        lines.append(name[:at + 1])
+        name, room = name[at + 1:], later or first
+    return lines + [cut(name, room)]
+
+
+def plural(n, word):
+    return "%d %s%s" % (n, word, "" if n == 1 else "s")
+
+
+def size_text(changed, gap="  "):
+    """The size of a change: files, lines added, lines removed. No colour: it is a size, not a verdict."""
+    return "%s%s+%d −%d" % (plural(changed[0], "file"), gap, changed[1], changed[2])
+
+
+@functools.lru_cache(maxsize=1024)
+def asked_lines(asked, room, most=1):
+    """What the person asked for, in their words, in quotation marks, on at most this many lines: all of it when it fits, else its first
+    whole words. Only as many words of a long request are tried as these lines can hold."""
+    if not asked or most < 1:
+        return ()
+    room = max(room, 4)
+    lines = wrap("“" + asked + "”", room) if width(asked) <= (most + 1) * room else None
+    if lines and len(lines) <= most:
+        return tuple(lines)
+    words, count, used = asked.split(), 0, 0
+    while count < len(words) - 1 and used <= most * room:
+        used += width(words[count]) + 1
+        count += 1
+    for count in range(count, -1, -1):
+        lines = wrap("“" + " ".join(words[:count]).rstrip(",.:;") + "…”", room)
+        if len(lines) <= most or not count:
+            return tuple(lines[:most])
+
+
+def age(since, now):
+    if not since:
+        return ""
+    s = max(0, int(now) - since)
+    return "now" if s < 60 else "%dm" % (s // 60) if s < 3600 else "%dh" % (s // 3600) if s < 86400 else "%dd" % (s // 86400)
+
+
+def length(seconds):
+    """How long something took: 12m, 1h, 1h 10m."""
+    hours, minutes = seconds // 3600, seconds % 3600 // 60
+    return ("%dh %dm" % (hours, minutes) if minutes else "%dh" % hours) if hours else "%dm" % minutes
+
+
+# ---- the grid ----------------------------------------------------------------------------------------
+class Screen:
+    """A grid of cells: (sign, role of the text, role of the background, style), where style holds b, i and u. Rows are added as they are
+    written to, so a list that is longer than the window can be drawn whole and then shown in part. Writing beside the grid is dropped."""
+    dry, MOST = False, 3000
+
+    def __init__(self, cols, rows, look="dark", motion="lively", round_labels=True, bg="PANEL"):
+        self.cols, self.rows, self.bg, self.look, self.motion = max(cols, 1), max(rows, 1), bg, look, motion
+        self.round = round_labels and look in ("dark", "light")
+        self.tinted = look in ("dark", "light")          # areas have a colour of their own. Without it a thin bar marks them
+        self.cells = [self.blank() for _ in range(self.rows)]
+        self.spans, self.spots = [], []                  # rows and what they are about: (first, after, id); places to click: (row, first, after, what)
+        self.level = self.end = self.top = self.most = 0
+
+    def blank(self):
+        return [(" ", "NAME", self.bg, "")] * self.cols
+
+    def row(self, y):
+        while y >= len(self.cells) and len(self.cells) < self.MOST:
+            self.cells.append(self.blank())
+        return self.cells[y] if 0 <= y < len(self.cells) else None
+
+    def put(self, x, y, text, fg=None, bg=None, bold=False, italic=False, under=False):
+        """Write text at column x, row y. Without bg the background that is there stays. Returns the column after it."""
+        line = self.row(y)
+        if line is None:
+            return x + width(text)
+        style, cols, fg = ("b" if bold else "") + ("i" if italic else "") + ("u" if under else ""), self.cols, fg or "NAME"
+        for sign in text:
+            size = wide(sign)
+            if not size:                                 # it sits on the sign before it
+                if 0 < x <= cols and line[x - 1][0].strip():
+                    line[x - 1] = (line[x - 1][0] + sign,) + line[x - 1][1:]
+                continue
+            if 0 <= x and x + size <= cols:
+                line[x] = (sign, fg, bg or line[x][2], style)
+                if size == 2:
+                    line[x + 1] = ("", fg, bg or line[x + 1][2], style)
+            x += size
+        return x
+
+    def right(self, x_end, y, text, **style):
+        """Write text so that it ends just before column x_end."""
+        return self.put(x_end - width(text), y, text, **style)
+
+    def fill(self, x, y, w, h, bg):
+        for yy in range(y, y + h):
+            line = self.row(yy)
+            for xx in range(max(x, 0), min(x + w, self.cols)) if line is not None else ():
+                line[xx] = (" ", "NAME", bg, "")
+
+    def at(self, x, y):
+        """The background that is at a cell now."""
+        return self.cells[y][x][2] if 0 <= y < len(self.cells) and 0 <= x < self.cols else self.bg
+
+    def sprite(self, x, y, pixels, colours):
+        """A small picture, two pixels per cell in height. A sign that is not in colours lets the background show."""
+        rows = list(pixels) + ([""] if len(pixels) % 2 else [])
+        for r in range(0, len(rows), 2):
+            top, bottom, line = rows[r], rows[r + 1], self.row(y + r // 2)
+            for i in range(max(len(top), len(bottom))) if line is not None else ():
+                t, b = colours.get(top[i]) if i < len(top) else None, colours.get(bottom[i]) if i < len(bottom) else None
+                if 0 <= x + i < self.cols and (t or b):
+                    line[x + i] = ("▀", t, b, "") if t and b else ("▀", t, line[x + i][2], "") if t else ("▄", b, line[x + i][2], "")
+
+    def tint(self, y0, y1, colour, x=0, w=None):
+        """Give the rows y0 .. y1-1, drawn already, another background wherever the panel still shows."""
+        for yy in range(y0, y1):
+            line = self.row(yy)
+            for xx in range(max(x, 0), min(x + (self.cols if w is None else w), self.cols)) if line is not None else ():
+                if line[xx][2] == self.bg:
+                    line[xx] = line[xx][:2] + (colour,) + line[xx][3:]
+                if line[xx][1] == self.bg and line[xx][0] == "▀" and line[xx][2] != colour:
+                    line[xx] = (line[xx][0], colour) + line[xx][2:]         # half a cell of a figure, drawn with the two colours exchanged
+
+    def mark(self, y0, y1, what):
+        self.spans.append((y0, y1, what))
+
+    def window(self, rows):
+        """Exactly this many rows, from the top."""
+        self.cells = [self.row(y) or self.blank() for y in range(rows)]
+        self.rows = rows
+        return self
+
+    # ---- output
+    def lines(self):
+        """Every row as text for the terminal, with the codes of this look."""
+        out, known, look = [], {}, self.look
+        for line in self.cells[:self.rows]:
+            parts, last = [], None
+            for sign, fg, bg, style in line:
+                key = (fg, bg, style)
+                if key not in known:
+                    known[key] = codes(look, fg, bg, style)
+                if key != last:
+                    parts.append("\x1b[" + ";".join(["0"] + known[key][0]) + "m")
+                    last = key
+                parts.append(" " * bool(sign) if known[key][1] else sign)
+            out.append("".join(parts) + "\x1b[0m")
+        return out
+
+    def text(self):
+        """Every row as words only. A sign in the colour of its own background is not seen on screen, so it is not written here either."""
+        table = LOOKS[self.look]
+        return ["".join(sign if table[fg] != table[bg] else " " * bool(sign) for sign, fg, bg, _ in line).rstrip() for line in self.cells[:self.rows]]
+
+
+class Dry(Screen):
+    """A screen that keeps nothing: the same code that draws a list also measures how many rows it takes."""
+    dry = True
+
+    def __init__(self, like):
+        self.cols, self.rows, self.bg, self.look, self.motion, self.round, self.tinted = like.cols, like.rows, like.bg, like.look, like.motion, like.round, like.tinted
+        self.cells, self.spans, self.spots = [], [], []
+
+    def put(self, x, y, text, fg=None, bg=None, bold=False, italic=False, under=False):
+        return x + width(text)
+
+    def fill(self, *args, **more): pass
+    def sprite(self, *args, **more): pass
+    def tint(self, *args, **more): pass
+    def mark(self, *args): pass
+    def at(self, x, y): return self.bg
+
+
+# ---- CREATURE ----------------------------------------------------------------------------------------
+# The one place that knows what the figure looks like: its poses for each status at both sizes, how it moves, and which part has which
+# role. Another character replaces this block, up to the line that ends it. No other code names a pixel.
+#
+# Claude Code's own creature, drawn in quarter cells (two "pixels" a cell each way) in one flat colour.
+# X = the creature, g = the desk, k = the keys on it, s = the screen, p = the sheet a finished one holds out, h = the glass of the
+# hourglass, n = the sand in it, . = nothing. Every pose is 9 cells wide.
+QUARTERS = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█"
+POSES = {
+    "needs": ["..XX..............",          # on its feet, taller than everyone, one arm straight up; holds still. 4 rows.
+              "..XX..............",
+              "..XX.XXXXXXXXXXXX.",
+              "..XX.XX.XXXXXX.XX.",
+              "..XXXXXXXXXXXXXXXX",
+              ".....XXXXXXXXXXXX.",
+              "......X.X....X.X..",
+              "......X.X....X.X.."],
+    "wave": ["..................",           # only while it waves: the whole arm out to the side, the hand up
+             "..................",
+             ".....XXXXXXXXXXXX.",
+             "XX...XX.XXXXXX.XX.",
+             "XXXXXXXXXXXXXXXXXX",
+             ".....XXXXXXXXXXXX.",
+             "......X.X....X.X..",
+             "......X.X....X.X.."],
+    "done": ["..................",           # on its feet, arms down, holds out a sheet: its work, not checked yet
+             ".XXXXXXXXXXXX.....",
+             ".XX.XXXXXX.XX.pppp",
+             "XXXXXXXXXXXXXXpppp",
+             ".XXXXXXXXXXXX.pppp",
+             "..X.X....X.X......"],
+    "cheer": ["XX..............XX",          # only when it finishes, for two frames: both arms up
+              "XX.XXXXXXXXXXXX.XX",
+              "XX.XX.XXXXXX.XX.XX",
+              ".XXXXXXXXXXXXXXXX.",
+              "...XXXXXXXXXXXX...",
+              "....X.X....X.X...."],
+    "turn": ["..................",           # sits on the floor (no legs), looks over to your side
+             "..................",
+             "...XXXXXXXXXXXX...",
+             "...XXXX.XXXXX.X...",
+             ".XXXXXXXXXXXXXXXX.",
+             "...XXXXXXXXXXXX..."],
+    "idle": ["..................",           # asleep: sunk half a row lower, eyes shut (two short dark lines)
+             "..................",
+             "..................",
+             "...XXXXXXXXXXXX...",
+             ".XXXXXXXXXXXXXXXX.",
+             "...XXXXXXXXXXXX..."],
+    "paused": ["..................",         # sits on the floor beside a small hourglass, one empty cell between them:
+               "..................",         # it waits for the usage limit. The sand at the foot of the glass has a second tone.
+               ".XXXXXXXXX..hhhhhh",
+               ".XXX.XXX.X...hhhh.",
+               "XXXXXXXXXX....nn..",
+               ".XXXXXXXXX..nnnnnn"],
+    "stand": ["..................",          # only when it finishes: on its feet, arms down
+              "...XXXXXXXXXXXX...",
+              "...XX.XXXXXX.XX...",
+              ".XXXXXXXXXXXXXXXX.",
+              "...XXXXXXXXXXXX...",
+              "....X.X....X.X...."],
+    "rise": ["..................",           # only when it starts to need you: on its feet, arm still down. 4 rows.
+             "..................",
+             ".....XXXXXXXXXXXX.",
+             ".....XX.XXXXXX.XX.",
+             "...XXXXXXXXXXXXXXX",
+             ".....XXXXXXXXXXXX.",
+             "......X.X....X.X..",
+             "......X.X....X.X.."],
+}
+SHUT_EYES = (2, 6)                                         # the cells (from the left) that hold a shut eye
+PARTS = {"g": "DESK", "k": "KEYBOARD", "s": "GLASS", "l": "LIT", "p": "PAPER", "h": "HOUR", "n": "SAND"}     # which part has which role
+# The calm loop: only the text on the small screen changes, one cell at a time, on every second frame (frames are 500 ms, so about once
+# a second). (cells on line 1, on line 2) and, at double size, three lines.
+CALM_SMALL = [(2, 1), (3, 1), (3, 2), (2, 2)]
+CALM_BIG = [(3, 2, 0), (4, 2, 0), (4, 3, 0), (3, 3, 0)]
+# The lively loops of the whole window, 8 frames of 350 ms; the kind of work shows.
+TYPE_HAND = ["up", "down", "up", "up", "down", "up", "down", "up"]            # typing: an uneven rhythm
+TYPE_SMALL = [(0, 0), (1, 0), (2, 0), (3, 0), (3, 1), (3, 2), (3, 3), (3, 3)]
+TYPE_BIG = [(0, 0, 0), (2, 0, 0), (4, 0, 0), (4, 1, 0), (4, 3, 0), (4, 3, 2), (4, 3, 4), (4, 3, 4)]
+READ_SMALL, READ_BIG = [3, 1, 2, 3], [4, 2, 3, 1]                             # reading: the page scrolls, the eyes go along
+TEST_SMALL, TEST_BIG = [0, 1, 1, 2, 2, 3, 3, 3], [0, 1, 1, 2, 3, 3, 4, 4]     # running tests: one thick bar fills
+# What it does once: it stands up when it starts to need you, and gets up when it finishes. One pose for each frame after the first.
+ONCE = {"stand": ["desk", "rise", "needs", "wave", "needs", "wave", "needs", "wave", "needs", "needs"],
+        "finish": ["desk", "stand", "cheer", "cheer", "done", "done"]}
+FRAME = {"calm": 0.5, "lively": 0.35, "once": 0.16}        # seconds that one frame of each movement lasts
+
+
+def work_state(t=0, kind="edit", mode="calm", phase=0, still=False):
+    """What a Working figure shows at frame t: where its hand is, whether its eyes moved, and the cells of text on its screen (small: two
+    lines of up to 3; double size: three lines of up to 4). phase keeps two figures out of step. still: it does not move."""
+    if mode == "calm":
+        s = 0 if still else ((t + phase) // 2 + phase) % 4
+        return {"hand": "down", "eyes": 0, "small": CALM_SMALL[s], "big": CALM_BIG[s], "bar": False}
+    f = 0 if still else (t + 3 * phase) % 8
+    if kind == "read":
+        k = f // 2
+        return {"hand": "down", "eyes": f % 2, "small": (READ_SMALL[k % 4], READ_SMALL[(k + 1) % 4]), "big": tuple(READ_BIG[(k + i) % 4] for i in range(3)), "bar": False}
+    if kind == "test":
+        return {"hand": "up" if f == 0 else "down", "eyes": 0, "small": (TEST_SMALL[f], 0), "big": (0, TEST_BIG[f], 0), "bar": True}
+    if kind == "think":
+        return {"hand": "down", "eyes": (f // 2) % 2, "small": (f // 4 % 2, 0), "big": (f // 4 % 2, 0, 0), "bar": False}
+    return {"hand": TYPE_HAND[f], "eyes": 0, "small": TYPE_SMALL[f], "big": TYPE_BIG[f], "bar": False}
+
+
+def work_pixels(hand="down", eyes=0):
+    """A Working creature at a very small desk: a screen three cells wide stands on the desk, the keys lie before it, both eyes look at
+    the screen and one hand is on the keys (down) or above them (up)."""
+    up = hand == "up"
+    h = lambda on: "XX" if on else ".."
+    return [".XXXXXXXXX.." + "ssssss",
+            (".XX.XXX.XX.." if eyes else ".XXX.XXX.X..") + "ssssss",
+            "XXXXXXXXXX" + h(up) + "ssssss",
+            ".XXXXXXXXX" + h(not up) + "ssssss",
+            "ggggggggkkkkgggggg",
+            ".g..............g."]
+
+
+def quarters(c, x, y, rows, colours, bg=None):
+    """Draw quarter-cell pixels. A cell may hold one colour on the background, or two colours and no gap."""
+    rows = list(rows) + ([""] if len(rows) % 2 else [])
+    span = max(len(r) for r in rows)
+    rows = [r.ljust(span + span % 2, ".") for r in rows]
+    for cy in range(len(rows) // 2):
+        for cx in range(len(rows[0]) // 2):
+            px = [rows[2 * cy][2 * cx], rows[2 * cy][2 * cx + 1], rows[2 * cy + 1][2 * cx], rows[2 * cy + 1][2 * cx + 1]]
+            kinds = [k for k in dict.fromkeys(px) if k in colours]
+            if not kinds or len(kinds) > 2:
+                continue
+            mask = sum(1 << i for i, k in enumerate(px) if k == kinds[0])
+            under = colours[kinds[1]] if len(kinds) == 2 else bg
+            if mask == 12:                                   # a lower half: drawn as an upper half with the colours exchanged, which
+                under = under or c.at(x + cx, y + cy)        # ends on the same pixel as the quarter blocks beside it
+                c.put(x + cx, y + cy, "▀", fg=under, bg=colours[kinds[0]])
+            else:
+                c.put(x + cx, y + cy, QUARTERS[mask], fg=colours[kinds[0]], bg=under)
+
+
+def figure(c, x, y, state, t=0, bg=None, size="side", colour=None, screen=True, kind="edit", mode="calm", phase=0, still=False):
+    """Draw the creature in the flat colour of its status. state may also be a pose that it has only while it moves. size: 'side' (Needs
+    you 4 rows, the others 3) or 'big' (double size). mode: 'calm' or 'lively'. screen=False: the screen of a Working one is off.
+    Returns the rows it takes."""
+    if state not in POSES and state != "work":
+        state = "idle"
+    colour = colour or ("FIGURE_GREY" if state == "idle" else "c_" + state)
+    still, mode = still or c.motion == "still", "calm" if c.motion == "calm" else mode
+    st = work_state(t, kind, mode, phase, still) if state == "work" else None
+    rows = work_pixels(st["hand"], st["eyes"]) if st else POSES[state]
+    if c.dry:
+        return len(rows) if size == "big" else (len(rows) + 1) // 2
+    under = bg or c.at(x, y)
+    palette = dict(PARTS, X=colour, e=under)
+    if size == "big":
+        return big_figure(c, x, y, state, rows, palette, st if screen else None)
+    quarters(c, x, y, rows, palette, bg=bg)
+    if st and screen:
+        if st["bar"]:                                        # a thick bar: tests run
+            c.put(x + 6, y, "▄" * st["small"][0], fg="LIT", bg="GLASS")
+        else:                                                # thin light lines: text
+            for line, cells in enumerate(st["small"]):
+                c.put(x + 6, y + line, "━" * cells, fg="LIT", bg="GLASS")
+    if state == "idle":
+        for cell in SHUT_EYES:                               # a shut eye: a short dark line across one cell
+            c.put(x + cell, y + 2, "▆", fg=colour, bg=under)
+        c.put(x + 5, y, "z", fg="QUIET_TEXT", bg=bg)
+        c.put(x + 7, y, "z", fg="FAINT", bg=bg)
+    return (len(rows) + 1) // 2
+
+
+def big_figure(c, x, y, state, rows, palette, st=None):
+    """The same creature at double size: every quarter-cell pixel becomes a whole cell (18 cells wide, 6 rows; Needs you 8). Half blocks
+    give the screen three lines of text and the sleeper its shut eyes."""
+    px = [list(r.ljust(18, ".")) for r in rows for _ in (0, 1)]
+    if st:
+        for line, cells in enumerate(st["big"]):
+            for k in range(cells):
+                px[1 + 2 * line][13 + k] = "l"
+                if st["bar"]:
+                    px[2 + 2 * line][13 + k] = "l"
+    if state == "idle":
+        for cell in SHUT_EYES:
+            px[8][2 * cell] = px[8][2 * cell + 1] = "e"
+    c.sprite(x, y, ["".join(r) for r in px], palette)
+    if state == "done":                                      # the sheet it holds out: two lines of writing on it
+        c.put(x + 15, y + 2, "━━", fg=palette["s"], bg=palette["p"])
+        c.put(x + 15, y + 3, "━", fg=palette["s"], bg=palette["p"])
+    if state == "idle":
+        c.put(x + 10, y + 2, "z", fg="QUIET_TEXT")
+        c.put(x + 13, y + 1, "z", fg="FAINT")
+    return len(rows)
+
+
+def scene(c, y, night):
+    """Nobody is working: a small still scene in greys only (a status colour here would say that something needs the person). The
+    creature sleeps at its desk, eyes shut, the screen off; the window is dark with a pale moon at night and pale without one by day.
+    Nothing moves. y is its upper half row. Returns the row after the floor."""
+    cols = c.cols
+    c.put(0, y, "▄" * cols, fg="WALL", bg="PANEL")
+    c.fill(0, y + 1, cols, 5, bg="WALL")
+    c.put(0, y + 6, "▀" * cols, fg="FLOOR", bg="PANEL")
+    if c.dry:
+        return y + 7
+    sleeper = ["........................",
+               "..XXXXXXXXXXXX....ssssss",
+               "..XXXXXXXXXXXX....ssssss",
+               "XXXXXXXXXXXXXXXXX.ssssss",
+               "gggggggggggggggggggggggg",
+               ".g....................g."]
+    quarters(c, 3, y + 3, sleeper, {"X": "FIGURE_GREY", "g": "DESK", "s": "GLASS"}, bg="WALL")
+    for cell in (2, 5):                                      # shut eyes: two short dark lines
+        c.put(3 + cell, y + 4, "▆", fg="FIGURE_GREY", bg="WALL")
+    c.put(8, y + 2, "z", fg="QUIET_TEXT", bg="WALL")
+    c.put(10, y + 1, "z", fg="FAINT", bg="WALL")
+    panes = [list(row) for row in ("FFFFFFFFF", "FkkkFkkkF", "FkkkFkkkF", "FFFFFFFFF", "FkkkFkkkF", "FkkkFkkkF", "FkkkFkkkF", "SSSSSSSSS")]
+    if night:
+        panes[1][6] = "m"                                    # the moon, high
+    c.sprite(21, y + 1, ["".join(row) for row in panes], {"F": "LINE", "k": "BAR" if night else "PANE", "S": "DESK", "m": "SAND"})
+    return y + 7
+# ---- end of CREATURE ---------------------------------------------------------------------------------
+
+
+# ---- the moment, as the views use it -------------------------------------------------------------------
+class Facts:
+    """A moment in the words of the views. Every text in it is safe to draw, and a field of another shape than expected is left out."""
+
+    def __init__(self, m):
+        m = m if isinstance(m, dict) else {}
+        self.now = number(m.get("now"))
+        zone = m.get("zone")
+        self.zone = number(zone) if zone is not None else time.localtime(self.now).tm_gmtoff
+        self.keyboard, self.prefix, self.menu, self.client = bool(m.get("keyboard")), said(m.get("prefix"), 20), bool(m.get("menu")), m.get("client")
+        home = said(m.get("home"), 400).rstrip("/")
+        self.sessions, self.all = [], []
+        sessions = m.get("sessions") if isinstance(m.get("sessions"), list) else []
+        for x in sessions:
+            windows = x.get("windows") if isinstance(x, dict) else None
+            tabs, project = [], said(x.get("name"), 200) if isinstance(x, dict) else ""
+            for w in (windows.values() if isinstance(windows, dict) else []):
+                if not isinstance(w, dict):
+                    continue
+                n, found = said(str(w.get("index", "")), 6), [a for a in w.get("agents") or [] if isinstance(a, dict)] if isinstance(w.get("agents"), list) else []
+                for a in found:
+                    one = self.person(a, project, n, home)
+                    tabs.append({"n": n, "name": one["name"], "here": one["here"], "id": one["id"], "claude": one})
+                    self.all.append(one)
+                if not found:
+                    tabs.append({"n": n, "name": said(w.get("name"), 200), "here": bool(w.get("here")), "id": said(w.get("target"), 80), "claude": None})
+            self.sessions.append({"name": project, "tabs": tabs})
+        self.shown = sorted((a for a in self.all if not a["away"]), key=self.need)
+        self.hidden = [a for a in self.all if a["away"]]
+        working = [a["id"] for a in self.shown if a["state"] == "work"]
+        for a in self.all:
+            a["phase"] = working.index(a["id"]) if a["id"] in working else 0
+        usage = m.get("usage") if isinstance(m.get("usage"), dict) else {}
+        pair = lambda key: usage[key] if isinstance(usage.get(key), list) and len(usage[key]) == 2 else None
+        self.usage = [(label, min(max(number(pair(key)[0]), 0), 100), self.clock(number(pair(key)[1])) if first else "")
+                      for label, key, first in (("5 hours", "5h", True), ("week", "week", False)) if pair(key)]
+        self.near_limit = any(label == "5 hours" and used >= 90 for label, used, _ in self.usage)
+        away = m.get("away") if isinstance(m.get("away"), list) and len(m["away"]) == 2 else None
+        self.left_at, self.away = (number(away[0]), max(0, number(away[1]) - number(away[0]))) if away else (0, 0)
+        once = m.get("flourish") if isinstance(m.get("flourish"), dict) else {}
+        self.once = {pane: (kind, number(frame)) for pane, found in once.items() if isinstance(found, list) and len(found) == 2 for kind, frame in [found] if kind in ONCE}
+        self.note, self.typing = said(m.get("note"), 400), said(m["typing"], 400) if isinstance(m.get("typing"), str) else None
+        asking = m.get("asking") if isinstance(m.get("asking"), dict) else None
+        self.asking = {"name": said(asking.get("name"), 200), "detail": said(asking.get("detail"), 400)} if asking else None
+        self.keep(m.get("store") if isinstance(m.get("store"), dict) else {})
+
+    def person(self, a, project, n, home):
+        state = a.get("status") or a.get("state")
+        state = state if state in ORDER else "idle"
+        steps, changed, since = a.get("steps"), a.get("changed"), number(a.get("since"))
+        pair = lambda found, size: [number(v) for v in found] if isinstance(found, list) and len(found) == size else None
+        folder = said(a.get("folder"), 400)
+        if home and (folder == home or folder.startswith(home + "/")):
+            folder = "~" + folder[len(home):]
+        command = said(" ⏎ ".join(part.strip() for part in a["command"].strip().split("\n")), 1600) if isinstance(a.get("command"), str) else ""
+        return {"id": said(a.get("target"), 40), "state": state, "name": said(a.get("name"), 200) or "?", "n": n, "session": project, "here": bool(a.get("here")),
+                "for": "" if state == "paused" else age(since, self.now), "since": since, "title": said(a.get("title"), 300),
+                "asked": said(a.get("task"), 600), "doing": said(a.get("doing"), 60), "kind": a.get("work") if a.get("work") in ("read", "edit", "test", "think") else "edit",
+                "steps": pair(steps, 2) if pair(steps, 2) and pair(steps, 2)[1] > 0 else None, "why": said(a.get("why"), 600), "command": command,
+                "word": a.get("kind") if a.get("kind") in ("permission", "question") else "",
+                "until": "goes on at " + self.clock(number(a.get("until"))) if number(a.get("until")) else "end not known",
+                "changed": pair(changed, 3), "said": said(a.get("said"), 600), "asks": [said(text, 300) for text in a.get("asks") or [] if said(text)] if isinstance(a.get("asks"), list) else [],
+                "folder": folder, "branch": said(a.get("branch"), 200), "shares": said(a.get("shares"), 200), "quiet": length(number(a.get("quiet"))) if number(a.get("quiet")) else "",
+                "context": number(a.get("context")) if a.get("context") is not None else None,
+                "did": [said(text, 300) for text in a.get("did") or [] if said(text)] if isinstance(a.get("did"), list) else [], "step": said(a.get("step"), 300),
+                "touched": pair(a.get("touched"), 2) or [0, 0], "away": bool(a.get("away")), "sid": said(a.get("sid"), 80), "pid": said(str(a.get("pid", "")), 20)}
+
+    @staticmethod
+    def need(a):
+        """Order of need. Needs you and Finished: the longest wait first. Working: the ones with a warning first. By seconds, never by text."""
+        state = a["state"]
+        if state in ("needs", "done"):
+            return (ORDER[state], a["since"] or 1e12)
+        if state == "work":
+            return (ORDER[state], 0 if a["quiet"] else 1 if a["shares"] else 2)
+        return (ORDER[state], 0)
+
+    def keep(self, store):
+        """The "For you" list: what is to check, what Claudes left (asks before notes) and the person's own notes."""
+        rows = lambda key: [one for one in store.get(key) or [] if isinstance(one, dict)] if isinstance(store.get(key), list) else []
+        living = {a["sid"]: a for a in self.all if a["sid"]}
+        self.work, gone = [], {}
+        for e in rows("work"):
+            size, shares, where = e.get("size"), e.get("shares"), e.get("where") if e.get("where") in SOURCE or e.get("where") == "finished" else "ended"
+            name = said(e.get("name"), 200) or "?"
+            self.work.append({"id": said(e.get("id"), 120), "what": said(e.get("title"), 300) or name, "from": name, "age": age(number(e.get("since")), self.now), "where": where,
+                              "changed": [number(v) for v in size] if isinstance(size, list) and len(size) == 3 else None, "pane": said(e.get("pane"), 40),
+                              "shares": said(shares[0], 200) if isinstance(shares, list) and shares else ""})
+            gone[self.work[-1]["id"]] = where
+        self.left = []
+        for e in rows("left"):
+            sid, kind = said(e.get("sid"), 120), "ask" if e.get("kind") == "ask" else "note"
+            where = "" if sid in living else next((w for w in (e.get("where"), gone.get(sid)) if w in ("closed", "ended")), "ended")
+            self.left.append({"id": said(e.get("id"), 80), "kind": kind, "text": said(e.get("text"), 300), "from": living[sid]["name"] if sid in living else said(e.get("name"), 200) or "?",
+                              "age": age(number(e.get("time")), self.now), "where": where})
+        self.left.sort(key=lambda it: it["kind"] != "ask")
+        today = self.date(self.now)
+        due = lambda day: "" if not day else "today" if day == today else "tomorrow" if day == self.date(self.now + 86400) else self.short_date(day)
+        self.own = [{"id": said(e.get("id"), 80), "text": said(e.get("text"), 300), "due": due(said(e.get("due"), 10))} for e in rows("notes")]
+        count = lambda day, key: number(day.get(key)) if isinstance(day, dict) else 0
+        self.done_today = count(store.get("today"), "checked") + count(store.get("today"), "closed")
+        past = store.get("yesterday")
+        self.yesterday = (count(past, "finished"), count(past, "checked"), count(past, "waited") // 60) if isinstance(past, dict) and any(count(past, key) for key in ("finished", "checked", "waited")) else None
+        self.waiting = sum(a["state"] == "needs" for a in self.all)
+        self.count = len(self.work) + len(self.left) + len(self.own) + self.waiting         # the number on the tab
+
+    def local(self, when):
+        return time.gmtime(max(0, when + self.zone))
+
+    def clock(self, when):
+        return time.strftime("%H:%M", self.local(when)) if when else ""
+
+    def date(self, when):
+        return time.strftime("%Y-%m-%d", self.local(when))
+
+    def day(self):
+        t = self.local(self.now)
+        return "%s %d %s" % (DAYS[t.tm_wday], t.tm_mday, MONTHS[t.tm_mon - 1])
+
+    @staticmethod
+    def short_date(day):
+        parts = day.split("-")
+        return "%d %s" % (int(parts[2]), MONTHS[int(parts[1]) - 1]) if len(parts) == 3 and all(p.isdigit() for p in parts) and 1 <= int(parts[1]) <= 12 else ""
+
+    def answer(self):
+        """The one-line answer to 'does anything need me', as (words, role, bold) pieces. "to check" is plain bright text: green there
+        would read as "correct"."""
+        count = lambda state: sum(a["state"] == state for a in self.all)
+        n = count("needs")
+        parts = [("%d need%s you" % (n, "s" if n == 1 else ""), "w_needs", True)] if n else [("Nothing needs you", "BODY", False)]
+        parts += [("%d %s" % (count(state), word), "w_" + state, False) for state, word in (("work", "working"), ("paused", "paused")) if count(state)]
+        return parts + [("%d to check" % len(self.work), "NAME", False)] * bool(self.work)
+
+    def pose(self, a):
+        """The pose of a figure that does something once, or nothing."""
+        kind, frame = self.once.get(a["id"], ("", 0))
+        return ONCE[kind][frame - 1] if kind and 1 <= frame <= len(ONCE[kind]) and (kind == "stand") == (a["state"] == "needs") and a["state"] in ("needs", "done") else None
+
+
+# ---- small parts -------------------------------------------------------------------------------------
+def pill(c, x, y, text, colour, under, ink="INK", bold=False):
+    """A label on a solid colour, with round ends (or square ones). The orange one is the only solid fill of a status colour. Returns the
+    column after it."""
+    if not c.round:
+        return c.put(x, y, " " + text + " ", fg=ink, bg=colour, bold=bold)
+    c.put(x, y, CAP_L, fg=colour, bg=under)
+    x = c.put(x + 1, y, text, fg=ink, bg=colour, bold=bold)
+    return c.put(x, y, CAP_R, fg=colour, bg=under)
+
+
+def surface(c, x, y, w, h, colour, under="PANEL"):
+    """A raised block with half a row of padding above and below. h counts the two half rows."""
+    c.put(x, y, "▄" * w, fg=colour, bg=under)
+    c.fill(x, y + 1, w, h - 2, bg=colour)
+    c.put(x, y + h - 1, "▀" * w, fg=colour, bg=under)
+
+
+def lift(c, x, y0, y1, w, colour="RAISED", edge=None):
+    """Put a raised band behind rows y0 .. y1-1 that are drawn already; half rows above and below. Where a look has no colour for it, a
+    thin bar down its left edge marks it instead."""
+    c.tint(y0, y1, colour, x, w)
+    c.put(x, y0 - 1, "▄" * w, fg=colour, bg="PANEL")
+    c.put(x, y1, "▀" * w, fg=colour, bg="PANEL")
+    if edge and not (c.tinted or (c.look == "plain" and colour == "PICKED")):
+        for yy in range(y0, y1):
+            c.put(x, yy, "▎", fg=edge)
+
+
+def rule(c, x, y, w, label, count=None, fg="BODY"):
+    """A section heading: the words, then a thin line to the right edge, then an optional count."""
+    end = c.put(x, y, cut(label, w), fg=fg)
+    tail = (" %s" % count) if count is not None else ""
+    c.put(end + 1, y, "─" * (w - (end - x) - 1 - len(tail)), fg="LINE")
+    if tail:
+        c.right(x + w, y, tail, fg="QUIET_TEXT")
+
+
+def steps_line(c, x, y, done, total, colour, room):
+    """Steps as one thin line, the done part in colour, and their number after it: two cells a step, one from 8 steps on, and only the
+    number from 17 on or where the line would not fit. Returns the column after it."""
+    words = "%d of %d" % (done, total)
+    each = next((n for n in ((2, 1) if total < 8 else (1,)) if total < 17 and n * total + 1 + len(words) <= room), 0)
+    if each:
+        c.put(x, y, "━" * (each * min(done, total)), fg=colour)
+        x = c.put(x + each * min(done, total), y, "━" * (each * (total - min(done, total))), fg="LINE") + 1
+    return c.put(x, y, words, fg="QUIET_TEXT")
+
+
+KEY = {k: (k, word) for k, word in (("n", "next who needs you"), ("d", "changes"), ("x", "done with it"), ("v", "next view"), ("f", "whole window"), ("t", "note"))}
+CHECKED, BACK, CLOSE = ("x", "checked"), ("x", "bring it back"), ("x", "done with it")
+
+
+def keys(c, y, pairs, x=1, gap=2, bright=True):
+    """A quiet line of keys: the key a little brighter than its word. Each is a place to click."""
+    for key, word in (KEY[k] if isinstance(k, str) else k for k in pairs):
+        first = x
+        x = c.put(x, y, key, fg="BODY" if bright else "QUIET_TEXT")
+        x = c.put(x + 1, y, word, fg="QUIET_TEXT")
+        c.spots.append((y, first, x, "key-" + key))
+        x += gap
+    return x
+
+
+def foot(c, f, first, second=(), right=""):
+    """The foot of the sidebar: at most two lines of keys. right: a quiet count at the right end of the last line. While the keyboard is
+    somewhere else a bare key would be typed into Claude, so then the keys are quiet and the row above them names the key to this list."""
+    last = c.rows - 1
+    if not f.keyboard and f.prefix:
+        words = ("Space", "menu") if f.menu else ("a", "keys to this list")
+        c.put(c.put(1, last - 2, cut("%s %s" % (f.prefix, words[0]), c.cols - 2), fg="QUIET_TEXT") + 2, last - 2, words[1], fg="QUIET_TEXT")
+        c.spots.append((last - 2, 0, c.cols, "keyboard"))
+    keys(c, last - 1 if second else last, first, bright=f.keyboard)
+    if second:
+        keys(c, last, second, bright=f.keyboard)
+    if right:
+        c.right(c.cols - 1, last, right, fg="QUIET_TEXT")
+        c.spots.append((last, c.cols - 1 - len(right), c.cols - 1, "put-away"))
+
+
+def instead(c, f):
+    """What stands in the foot's place, growing upwards, in bright text: a short note, the question before closing, or the line for
+    typing a note. True when one of them is there."""
+    cols, last, lines = c.cols, c.rows - 1, None
+    if f.asking:
+        lines = [("Close %s?" % cut(f.asking["name"], cols - 9), "NAME", True, ""), (cut(f.asking["detail"], cols - 2), "BODY", False, ""),
+                 ("y close it", "NAME", False, "yes"), ("n keep it", "NAME", False, "no")]
+    elif f.typing is not None:
+        text = wrap(f.typing + "▏", cols - 2, whole=True)[-6:] or ["▏"]
+        lines = [("Your note:", "QUIET_TEXT", False, "")] + [(line, "NAME", False, "") for line in text] + [("Enter keep   Esc drop", "QUIET_TEXT", False, "")]
+    elif f.note:
+        lines = [(line, "NAME", False, "") for line in wrap(f.note, cols - 2, 4, whole=True)]
+    if not lines:
+        return False
+    first = last - len(lines) + 1
+    c.fill(0, first - 1, cols, len(lines) + 1, bg="PANEL")
+    for i, (text, fg, bold, what) in enumerate(lines):
+        c.put(1, first + i, text, fg=fg, bold=bold)
+        if what:
+            c.spots.append((first + i, 0, cols, what))
+    return True
+
+
+def put_parts(c, x, y, parts, room, sep=" · "):
+    """Short facts on one line, joined by a middle dot (or by sep). A fact that does not fit is left out, so the most important comes
+    first. True if any was drawn."""
+    used = 0
+    for text, fg in parts:
+        need = width(text) + (len(sep) if used else 0)
+        if not text or used + need > room:
+            continue
+        if used:
+            c.put(x + used, y, sep, fg="QUIET_TEXT")
+        c.put(x + used + (len(sep) if used else 0), y, text, fg=fg)
+        used += need
+    return bool(used)
+
+
+def top_bar(c, f, view):
+    """The row of view names with a grey label around the open one (bold and underlined in a look without areas), "For you" with its
+    count, and where there is room the one-line answer in the status colours, then date and clock. The words do not move when another
+    view is opened."""
+    c.fill(0, 0, c.cols, 1, bg="BAR")
+    x, total = 0, f.count if f else 0
+    for key, name in NAMES:
+        count = total if key == "foryou" else 0
+        label = name + (" %d" % count if count else "")
+        c.spots.append((0, x, x + len(label) + 2, "view-" + key))
+        if key == view and c.tinted:
+            x = pill(c, x, 0, label, "VIEW", "BAR", ink="VIEW_INK", bold=True)
+        elif key == view:
+            c.put(x + 1, 0, label, fg="NAME", bg="BAR", bold=True, under=True)
+            x += len(label) + 2
+        else:
+            end = c.put(x + 1, 0, name, fg="BODY", bg="BAR")
+            if count:
+                c.put(end + 1, 0, str(count), fg="QUIET_TEXT", bg="BAR")
+            x += len(label) + 2
+        x += 1
+    if c.cols <= 40 or not f:
+        return
+    x = 36
+    for words, colour, bold in f.answer():
+        x = c.put(x, 0, words, fg=colour, bg="BAR", bold=bold) + 3
+    c.right(c.cols - 1, 0, f.clock(f.now), fg="NAME", bg="BAR")
+    c.right(c.cols - 8, 0, f.day(), fg="QUIET_TEXT", bg="BAR")
+
+
+def put_name(c, x, y, a, room, bg=None, most=2, later=None, number=False, bold=True):
+    """The name in bold. number=True puts the tab number before it: only where the project is in view, because numbers start again in
+    every project. A long name wraps after a hyphen; what still does not fit is cut. Returns the rows used."""
+    lead = a["n"] + " " if number and a["n"] else ""
+    lines = split_name(a["name"], room - len(lead), later) if most > 1 else [a["name"]]
+    if len(lines) > most:
+        lines = lines[:most - 1] + ["".join(lines[most - 1:])]
+    lines = [cut(line, (room - len(lead)) if i == 0 else (later or room - len(lead))) for i, line in enumerate(lines)]
+    if lead:
+        c.put(x, y, lead, fg="BODY", bg=bg)
+    for i, line in enumerate(lines):
+        c.put(x + len(lead), y + i, line, fg="NAME" if bold else "BODY", bg=bg, bold=bold)
+    return len(lines)
+
+
+def time_and_here(c, right, y, a, fg, bg=None):
+    """The time a Claude has been in its status, always at the right end of the name line, and before it the one blue word."""
+    when = a["for"]
+    c.right(right, y, when, fg=fg, bg=bg)
+    if a["here"]:
+        c.right(right - (len(when) + 1 if when else 0), y, "here", fg="HERE", bg=bg)
+    return tail_of(a)
+
+
+def tail_of(a):
+    return (len(a["for"]) + 1 if a["for"] else 0) + (5 if a["here"] else 0)
+
+
+def put_asked(c, x, y, a, room, bg=None, fg="ASKED", most=1):
+    """Write the request in italic. Returns the rows used."""
+    lines = asked_lines(a["asked"], room, most)
+    for i, line in enumerate(lines):
+        c.put(x, y + i, line, fg=fg, bg=bg, italic=True)
+    return len(lines)
+
+
+def word_of(c, x, y, a, bg=None):
+    """The status word in its colour. One whose status is not known says so in quiet text."""
+    return c.put(x, y, WORDS[a["state"]], fg="w_" + a["state"], bg=bg) if a["state"] in WORDS else c.put(x, y, NOT_KNOWN, fg="QUIET_TEXT", bg=bg)
+
+
+def facts(a):
+    """What a rich row says besides name and request: the short fact that stands after the status word, its role, the main fact (what it
+    does now, or the size of what it left), and the warnings (yellow)."""
+    state = a["state"]
+    warn = (["quiet for %s" % a["quiet"]] if a["quiet"] else []) + (["same folder as %s" % a["shares"]] if a["shares"] else [])
+    if state == "work":
+        return ("%d of %d done" % tuple(a["steps"]) if a["steps"] else ""), "BODY", a["doing"], warn
+    if state == "done":
+        return "not checked", "NAME", (size_text(a["changed"]) if a["changed"] else ""), warn
+    if state == "paused":
+        return "usage limit", "BODY", a["until"], warn
+    return "", "BODY", "", warn
+
+
+def caption_parts(a):
+    """The same facts on one line, for a row without a figure: the most important first."""
+    state = a["state"]
+    if state == "work":
+        return [("quiet for %s" % a["quiet"] if a["quiet"] else "", "WARN"), (a["doing"], "BODY"), ("%d of %d" % tuple(a["steps"]) if a["steps"] else "", "BODY")]
+    if state == "done":
+        return [("not checked", "NAME"), (size_text(a["changed"], " ") if a["changed"] else "", "BODY")]
+    if state == "paused":
+        return [("usage limit", "BODY"), (a["until"], "BODY")]
+    return []
+
+
+def stand_lines(c, y, a, bg=None, air=False, context=False, asked=True, quiet="QUIET_TEXT"):
+    """Where a Claude stands, read before going there: "You asked", "It did", "Open" (two short lines each), then its branch when that
+    is not the tab's name. Only what is stored: a label without a text is left out. Returns the row after it."""
+    room = c.cols - TX - 1
+    if a["state"] in ("needs", "work", "paused"):            # only what belongs to this request
+        files, commands = a["touched"]
+        did = ", ".join(a["did"]) or ", ".join(part for part in ("edited " + plural(files, "file") if files else "", "ran " + plural(commands, "command") if commands else "") if part)
+    else:
+        did = a["said"]
+    still = [line for text in a["asks"] + [a["step"]] if text for line in wrap(text, room)][:2]
+    branch = a["branch"] if a["branch"] != a["name"] else ""
+    pairs = [("You asked", wrap(a["asked"], room, 2) if asked else [], "NAME"), ("It did", wrap(did, room, 2), "BODY"), ("Open", still, "BODY"), ("Branch", [cut(branch, room)], "BODY")]
+    if context and a["context"] is not None:
+        pairs.append(("Context", ["%d%% used" % a["context"]], "BODY"))
+    first = True
+    for label, lines, fg in pairs:
+        if not any(lines):
+            continue
+        if air and not first:
+            y += 1
+        first = False
+        c.put(1, y, label, fg=quiet, bg=bg)
+        for line in lines:
+            c.put(TX, y, line, fg=fg, bg=bg)
+            y += 1
+    return y
+
+
+def usage_rows(f):
+    return 1 + sum(2 if reset else 1 for _, _, reset in f.usage) if f.usage else 0
+
+
+def usage_block(c, x, y, w, f):
+    """The usage limits as thin lines. When the 5 hours start again stands right under the 5 hours. Yellow from 90%. Returns the rows used."""
+    rule(c, x, y, w, "Usage")
+    row = y + 1
+    for label, used, reset in f.usage:
+        hot, line = used >= 90, max(w - 15, 1)
+        c.put(x, row, label, fg="BODY")
+        c.put(x + 9, row, "━" * line, fg="LINE")
+        c.put(x + 9, row, "━" * round(line * used / 100), fg="WARN" if hot else "BODY")
+        c.right(x + w, row, "%d%%" % used, fg="WARN" if hot else "NAME")
+        row += 1
+        if reset:
+            c.put(x + 9, row, "starts again at %s" % reset, fg="QUIET_TEXT")
+            row += 1
+    return row - y
+
+
+def usage_line(c, x, y, f):
+    """The same on one row, for a window with no room for the block."""
+    for label, used, reset in f.usage:
+        x = c.put(x, y, label + " ", fg="QUIET_TEXT")
+        x = c.put(x, y, "%d%%" % used, fg="WARN" if used >= 90 else "BODY")
+        x = (c.put(x, y, ", starts again at %s" % reset, fg="QUIET_TEXT") if reset else x) + 3
+
+
+# ---- view 1: Overview, in the sidebar ----------------------------------------------------------------
+def tray_card(c, y, a, f, asked=1, pose=None, bg=None, opened=False):
+    """A Claude that needs you: it stands (4 rows); beside it the orange label with "permission" or "question", the name with the wait,
+    and the whole question (a command on lines of its own). Under the figure, at the left edge: the request, then the project, always
+    on the last line. opened: the keyboard is on it, so it also says where it stands. Returns the rows used."""
+    cols = c.cols
+    room = cols - TX - 1
+    if pose == "desk":                                       # still in its seat, the screen off
+        figure(c, 1, y + 1, "work", bg=bg, colour="c_needs", screen=False)
+    else:
+        figure(c, 1, y, pose or "needs", bg=bg, colour="c_needs")
+    end = pill(c, TX - 1, y, WORDS["needs"], "c_needs", bg or "PANEL")
+    c.put(end + 1, y, a["word"], fg="ON_WARM", bg=bg)
+    used = put_name(c, TX, y + 1, a, room - tail_of(a), bg=bg, later=room)
+    time_and_here(c, cols - 1, y + 1, a, "ON_WARM", bg)
+    row = y + 1 + used
+    for text, fg, most in ((a["why"], "NAME", None), (a["command"], "BODY", COMMAND)):
+        for line in wrap(text, room, most, whole=True):
+            c.put(TX, row, line, fg=fg, bg=bg)
+            row += 1
+    row = max(row, y + 4)
+    if asked:
+        row += put_asked(c, 1, row, a, cols - 2, bg, fg="ASKED_WARM", most=asked)
+    if opened:
+        row = stand_lines(c, row, a, bg=bg, asked=False, quiet="ON_WARM")
+    c.put(1, row, cut(a["session"], cols - 2), fg="ON_WARM", bg=bg)
+    return row + 1 - y
+
+
+def tray(c, y, f, needs, asked, cursor=None):
+    """The warm tray with everyone who needs you, the longest wait first. y is its upper half row. In a look without tinted areas a thin
+    bar in the colour of the label runs down the left edge. asked: the lines each card may give to the request. The card that the
+    keyboard is on has a bright bar at its left. Returns the row after its lower half row."""
+    dry = Dry(c)
+    height = sum(tray_card(dry, 0, a, f, n, opened=a["id"] == cursor) for a, n in zip(needs, asked)) + len(needs) - 1
+    if c.tinted:
+        surface(c, 0, y, c.cols, height + 2, "WARM")
+    else:
+        for yy in range(y + 1, y + 1 + height):
+            c.put(0, yy, "▎", fg="c_needs")
+    y += 1
+    for a, n in zip(needs, asked):
+        used = tray_card(c, y, a, f, n, pose=f.pose(a), bg="WARM" if c.tinted else None, opened=a["id"] == cursor)
+        if a["id"] == cursor:
+            for yy in range(y, y + used):
+                c.put(0, yy, "▌", fg="NAME")
+        c.mark(y, y + used, a["id"])
+        y += used + 1
+    return y
+
+
+def rich_row(c, y, a, f, t=0, bg=None, asked=1, event=False):
+    """One Claude with its figure. Beside the figure, three lines: the status word and its short fact / the name, "here" and the time /
+    what it does now, or the size of what it left. Under the figure, at the left edge and so 32 columns wide: a warning in yellow,
+    (after a break: what it said), and the request on `asked` lines (0: none, the row is opened). Returns the rows used."""
+    cols, state, pose = c.cols, a["state"], f.pose(a)
+    room = cols - TX - 1
+    if pose == "desk":
+        figure(c, 1, y, "work", bg=bg, colour="c_" + state, screen=False)
+    elif pose:
+        figure(c, 1, y, pose, bg=bg, colour="c_" + state)
+    else:
+        figure(c, 1, y, state, t, bg=bg, kind=a["kind"], phase=a["phase"], still=bool(a["quiet"]))
+    head, head_fg, main, warn = facts(a)
+    x = word_of(c, TX, y, a, bg)
+    if head and x - TX + 3 + width(head) <= room:
+        c.put(x, y, " · ", fg="QUIET_TEXT", bg=bg)
+        c.put(x + 3, y, head, fg=head_fg, bg=bg)
+        head = ""
+    used = put_name(c, TX, y + 1, a, room - tail_of(a), bg=bg, later=room)
+    time_and_here(c, cols - 1, y + 1, a, "QUIET_TEXT", bg)
+    row = y + 1 + used
+    under = []                                               # what found no room beside the figure
+    for text in (head, main):
+        if text and row < y + 3 and width(text) <= room:
+            c.put(TX, row, text, fg="BODY", bg=bg)
+            row += 1
+        elif text:
+            under.append((text, "BODY"))
+    row = max(row, y + 3)
+    told = wrap(a["said"], cols - 2, 2) if event and state == "done" else []
+    if state == "turn" and a["said"]:
+        told = [first_words(a["said"], cols - 2)]
+    for text, fg in under + [(w, "WARN") for w in warn] + [(line, "BODY") for line in told]:
+        c.put(1, row, cut(text, cols - 2), fg=fg, bg=bg)
+        row += 1
+    if asked:
+        row += put_asked(c, 1, row, a, cols - 2, bg, most=asked)
+    return row - y
+
+
+def compact_row(c, y, a, f):
+    """One Claude without a figure, for when there are many. Line 1: the status word where the figure stood, the name in bold (cut when
+    long), "here" and the time. The lines under it are set in by two columns: what it does now (or what it left), a warning, and the
+    request on one line. Idle and Your turn: name line and request. Returns the rows used."""
+    cols, state = c.cols, a["state"]
+    if state in WORDS:
+        c.put(1, y, WORDS[state], fg="w_" + state)
+    else:
+        c.put(1, y, "not known", fg="QUIET_TEXT")
+    c.put(TX, y, cut(a["name"], cols - TX - 1 - tail_of(a)), fg="NAME", bold=True)
+    time_and_here(c, cols - 1, y, a, "QUIET_TEXT")
+    row, x, room = y + 1, 3, cols - 4
+    if put_parts(c, x, row, caption_parts(a), room, sep="  " if state == "done" else " · "):
+        row += 1
+    if a["shares"]:
+        c.put(x, row, cut("same folder as %s" % a["shares"], room), fg="WARN")
+        row += 1
+    row += put_asked(c, x, row, a, room)
+    return row - y
+
+
+def opened_row(c, y, a, f, t=0):
+    """The row under the cursor: its figure and facts, a blank row, then where it stands ("You asked", "It did", "Open"), all on a
+    raised band. y is the band's upper half row. Returns the row after its lower half row."""
+    y0 = y + 1
+    row = y0 + rich_row(c, y0, a, f, t, asked=0)
+    row = stand_lines(c, row + 1, a)
+    lift(c, 0, y0, row, c.cols, edge="NAME")
+    c.mark(y0, row, a["id"])
+    return row + 1
+
+
+def source_line(c, x, y, w, it, short=False):
+    """Where a thing in "For you" came from: the name of its tab, and what became of it when it has no row of its own to say so. Returns
+    the row after it."""
+    words = SOURCE.get(it["where"], "")
+    if not words:
+        c.put(x, y, cut(it["from"], w), fg="QUIET_TEXT")
+        return y + 1
+    kept = words + ", kept here" if it["where"] in ("closed", "ended") and not short else words
+    if width(it["from"]) + 3 + len(kept) <= w:
+        c.put(x, y, it["from"] + " · " + kept, fg="QUIET_TEXT")
+        return y + 1
+    c.put(x, y, cut(it["from"], w), fg="QUIET_TEXT")
+    c.put(x, y + 1, kept if len(kept) <= w else cut(words, w), fg="QUIET_TEXT")
+    return y + 2
+
+
+def for_you_block(c, y, f, full=True):
+    """The short "For you" block of the overview. Asks (what only the person can do or decide) are written out while there is room, and
+    so is work to check that has no Finished row below, because nothing else shows it. The rest is counted, and the counts add up to
+    the number on the tab: also what is to check in the rows below and who waits in the tray above. Returns the row after it."""
+    cols = c.cols
+    rule(c, 1, y, cols - 2, "For you", fg="NAME")
+    y += 1
+    if not f.count:
+        c.put(1, y, "Nothing needs you.", fg="NAME")
+        c.put(1, y + 1, "Nothing to check, no notes.", fg="QUIET_TEXT")
+        return y + 2
+    asks = [it for it in f.left if it["kind"] == "ask"]
+    apart = [it for it in f.work if it["where"] != "finished"]
+    closed = [it for it in apart if it["where"] == "closed"]
+    below, counts = len(f.work) - len(apart), []
+    if not f.waiting and sum(a["state"] in ("work", "paused") for a in f.shown) > 1:         # the tray is not there to say it
+        c.put(1, y, "Nothing needs you.", fg="NAME")
+        y += 1
+    if full:
+        for it in asks:
+            first = y
+            c.put(1, y, "ask", fg="NAME", bold=True)
+            for line in wrap(it["text"], cols - 8, whole=True) or [""]:
+                c.put(7, y, line, fg="NAME")
+                y += 1
+            y = source_line(c, 7, y, cols - 8, it)
+            c.mark(first, y, it["id"])
+        for it in apart:
+            c.put(1, y, "check", fg="NAME", bold=True)
+            c.put(7, y, cut(it["what"], cols - 8), fg="NAME")
+            c.mark(y, y + 1, it["id"])
+            y = source_line(c, 7, y + 1, cols - 8, it, short=True)
+    else:
+        counts += ([plural(len(asks), "ask")] if asks else []) + ([plural(len(closed), "closed tab") + " to check"] if closed else [])
+        counts += ["%d more to check" % (len(apart) - len(closed))] if len(apart) > len(closed) else []
+    if below:
+        counts.append("%d %sto check below" % (below, "more " if apart else ""))
+    if len(f.left) > len(asks):
+        counts.append(plural(len(f.left) - len(asks), "note"))
+    if f.own:
+        counts.append("%d of your own" % len(f.own))
+    if f.waiting:
+        counts.append("%d waiting above" % f.waiting)
+    line = ""
+    for part in counts + [None]:                             # whole counts per line, joined by a middle dot
+        if part is None or (line and len(line) + 3 + len(part) > cols - 2):
+            if line:
+                c.put(1, y, line, fg="BODY")
+                y += 1
+            line = part or ""
+        else:
+            line = (line + " · " + part) if line else part
+    return y
+
+
+def hero_card(c, y, a, f, t=0):
+    """One Claude alone gets the desk of the whole window: the figure at double size with its status beside it, its name with the time,
+    its folder, what it does now, and where it stands. y is the band's upper half row. Returns the row after its lower half row."""
+    cols, state = c.cols, a["state"]
+    y0 = y + 1
+    fig_rows = 8 if state == "needs" else 6
+    pose = f.pose(a) if f.pose(a) in POSES else None
+    figure(c, 1, y0 + 1, pose or state, t, size="big", colour="c_" + state if pose else None, kind=a["kind"], still=bool(a["quiet"]))
+    head, head_fg, main, warn = facts(a)
+    wy = y0 + 1 + fig_rows - 6
+    word_of(c, 21, wy, a)
+    c.put(21, wy + 1, head, fg=head_fg)
+    row = y0 + fig_rows + 2
+    used = put_name(c, 1, row, a, cols - 2 - tail_of(a), later=cols - 2)
+    time_and_here(c, cols - 1, row, a, "QUIET_TEXT")
+    row += used
+    c.put(1, row, cut(a["folder"], cols - 2), fg="QUIET_TEXT")
+    row += 2
+    for text, fg in [(main, "BODY")] + [(w, "WARN") for w in warn]:
+        if text:
+            c.put(1, row, cut(text, cols - 2), fg=fg)
+            row += 1
+    row = stand_lines(c, row + 1, a, air=True, context=True)
+    lift(c, 0, y0, row, cols)
+    c.mark(y0, row, a["id"])
+    return row + 1
+
+
+def lone_row(c, y, a, f):
+    """The only Claude of a quiet moment. The scene above is its figure, so this is text: status and time, name, folder, and where it
+    stands. Returns the row after it."""
+    cols = c.cols
+    word_of(c, 1, y, a)
+    used = put_name(c, 1, y + 1, a, cols - 2 - tail_of(a), later=cols - 2)
+    time_and_here(c, cols - 1, y + 1, a, "QUIET_TEXT")
+    c.put(1, y + 1 + used, cut(a["folder"], cols - 2), fg="QUIET_TEXT")
+    end = stand_lines(c, y + used + 3, a, air=True)
+    c.mark(y, end, a["id"])
+    return end
+
+
+def compose(c, f, level, second=99, t=0, cursor=None):
+    """Fill the sidebar overview in the order of need and return the row after the last one used.
+    How rows give way when rows run out (overview() takes the first that fits):
+      0  every row rich: figure, three lines beside it, the request whole under it; asks written out
+      1  Idle and Your turn without a figure: name line and request
+         then second lines of requests go, one row at a time from the bottom (`second` rows keep theirs)
+      2  asks are counted, not written out        3  Finished without a figure: three lines
+      4  Working and Paused without a figure      5  the "For you" block is only the count on its tab
+    A Needs you card keeps its figure, its whole question and its request at every level. The row under the cursor is always opened. A
+    band (tray, opened row, the one desk, the scene) brings its own half rows and nothing more: the next thing starts right after it.
+    Everything else is one blank row apart."""
+    cols, ag = c.cols, f.shown
+    of = lambda *states: [a for a in ag if a["state"] in states]
+    needs, done, busy, rest = of("needs"), of("done"), of("paused", "work"), of("turn", "idle", "unknown")
+    asleep = not (needs or done or busy or of("turn"))
+    if len(ag) == 1 and not needs and not asleep:            # one Claude: its desk, then what waits for the person
+        return for_you_block(c, hero_card(c, 1, ag[0], f, t), f)
+    y, blank, left = 1, True, [second]
+
+    def gap():                                               # a blank row, unless a band or a heading came last
+        nonlocal y, blank
+        y += 1 if blank else 0
+        blank = True
+
+    def request(a):                                          # the lines the request of this row may take
+        if left[0] > 0 and len(asked_lines(a["asked"], cols - 2, 2)) > 1:
+            left[0] -= 1
+            return 2
+        return 1
+
+    if asleep:                                               # nobody is awake: the still scene, then the answer
+        y = scene(c, 1, not 6 <= f.local(f.now).tm_hour < 19)
+        end = c.put(1, y, "Nothing needs you.", fg="NAME", bold=True)
+        if f.work:
+            c.put(end + 2, y, "%d to check" % len(f.work), fg="NAME")
+        y += 1
+    if f.away:                                               # after a break: the heading over the normal rows
+        gap()
+        rule(c, 1, y, cols - 2, "While you were away · %s" % length(f.away), fg="NAME")
+        y, blank = y + 1, False
+    if needs:                                                # (a) who needs you, with the whole question
+        y, blank = tray(c, y, f, needs, [request(a) for a in needs], cursor), False
+    if level < 5:                                            # (b) what waits for the person
+        gap()
+        y = for_you_block(c, y, f, full=level < 2)
+    if asleep and len(ag) == 1:                              # the only Claude: where it stands
+        gap()
+        y = lone_row(c, y, ag[0], f)
+        rest = []
+    if asleep and not ag:
+        gap()
+        c.put(1, y, "No Claude is running.", fg="QUIET_TEXT")
+        y += 1
+    news = [a for a in rest if f.away and a["since"] >= f.left_at]           # after a break: these changed while you were away
+    same = [a for a in rest if a not in news]
+    for group, small, heading in ((done, level >= 3, ""), (busy, level >= 4, ""), (news, level >= 1 or asleep, ""), (same, level >= 1 or asleep, "No change" if f.away else "")):   # (c) (d) (e)
+        if group and heading:
+            gap()
+            rule(c, 1, y, cols - 2, heading)
+            y, blank = y + 1, False
+        for i, a in enumerate(group):
+            if a["id"] == cursor:
+                y, blank = opened_row(c, y, a, f, t), False
+            elif small:
+                if i == 0 or not blank:
+                    gap()
+                used = compact_row(c, y, a, f)
+                c.mark(y, y + used, a["id"])
+                y += used
+            else:
+                gap()
+                used = rich_row(c, y, a, f, t, asked=request(a), event=bool(f.away))
+                c.mark(y, y + used, a["id"])
+                y += used
+    if asleep and f.yesterday:                               # yesterday, quietly, below everything
+        gap()
+        c.put(1, y, "Yesterday %d finished, %d checked," % f.yesterday[:2], fg="QUIET_TEXT")
+        c.put(1, y + 1, "and they waited %d min for you." % f.yesterday[2], fg="QUIET_TEXT")
+        y += 2
+    return y
+
+
+def overview_keys(f, cursor=None):
+    """The keys that fit the moment, at most two lines. "changes" and "done with it" act on one row, so they show only while a row is
+    under the cursor; on finished work the second one reads "checked", and a question cannot be put away."""
+    under = next((a for a in f.shown if a["id"] == cursor), None)
+    if under:
+        return (["n"], ["f"], "") if under["state"] == "needs" else (["n", "d"], [CHECKED if under["state"] == "done" else "x", "f"], "")
+    if f.hidden:                                             # the count of put-away rows needs the room of "next view"
+        return ["n"], ["f"], "%d put away" % len(f.hidden)
+    return (["n"], ["v", "f"], "") if any(a["state"] == "needs" for a in f.shown) else (["t", "v"], ["f"], "")
+
+
+def overview(c, f, t=0, cursor=None, top=0):
+    """The first view, in the order of need: (after a break: a heading), who needs you, the short "For you" block, finished and not
+    checked, working, the rest. The first way of giving way that fits is used; when none does, the rows scroll. Usage is drawn when
+    the limit is near or reached, or when a quarter of the column would stay empty; it follows the content after one blank row."""
+    rows = c.rows
+    reserve = 1 + usage_rows(f) if f.near_limit and rows >= 24 else 0
+    limit = max(rows - 3 - reserve, 2)
+    n, dry = len(f.shown), Dry(c)
+    for lv, second in [(0, n)] + [(lv, k) for lv in range(1, LEVELS) for k in range(n, -1, -1)]:
+        end = compose(dry, f, lv, second, t, cursor)
+        if end <= limit:
+            break
+    c.level = lv
+    end = scrolled(c, f, lambda page: compose(page, f, lv, second, t, cursor), 1, limit, cursor, top)
+    if f.usage and (reserve or rows - 3 - end >= 12) and end + 1 + usage_rows(f) <= rows - 3:
+        end += 1 + usage_block(c, 1, end + 1, c.cols - 2, f)
+    c.end = end
+    if not instead(c, f):
+        foot(c, f, *overview_keys(f, cursor))
+
+
+def scrolled(c, f, draw, first, limit, cursor=None, top=0):
+    """Draw rows that may be more than fit between the rows `first` and `limit`. Then only a part is shown, and its first or last row
+    says how much is out of sight on that side. The rows of whatever the keyboard is on stay in view. Returns the row after the last."""
+    end, room = draw(c), limit - first
+    if end <= limit:
+        return end
+    most = end - limit
+    span = next(((y0, y1) for y0, y1, what in c.spans if cursor and what == cursor), None)
+    if span:                                                 # as little as brings it into view, under the row that says what is above
+        edge = 1 if room >= 3 else 0                         # the rows that say what is out of sight; too little room has none
+        low, high = max(span[0] - first - edge, 0), span[1] - first - room + edge
+        top = low if top > low else min(high, low) if top < high else top
+    top = max(0, min(top, most))
+    page, spans = c.cells, c.spans
+    c.cells = page[:first] + page[first + top:first + top + room]
+    c.cells += [c.blank() for _ in range(c.rows - len(c.cells))]
+    c.spans = [(y0 - top, y1 - top, what) for y0, y1, what in spans if y1 - top > first and y0 - top < limit]
+    c.top, c.most = top, most
+    edges = [(first, "↑", "above")] * (top > 0) + [(limit - 1, "↓", "below")] * (top < most)
+    whole = {what for y0, y1, what in c.spans if y0 >= first + (top > 0) and y1 <= limit - (top < most)}
+    for edge, arrow, where in edges if room >= 3 else ():
+        out = {what for y0, y1, what in spans if (y0 - top <= edge if arrow == "↑" else y1 - top > edge)} - whole
+        states = [a["state"] for a in f.all if a["id"] in out]
+        word = next((state for state in ("needs", "done") if state in states), None)
+        c.fill(0, edge, c.cols, 1, bg="PANEL")
+        if word:
+            c.put(1, edge, "%s %s %d, %s" % (arrow, WORDS[word], states.count(word), where), fg="w_" + word, bold=True)
+        else:
+            c.put(1, edge, "%s %s %s" % (arrow, plural(len(states), "Claude") if states else "more", where), fg="BODY", bold=True)
+    return limit
+
+
+# ---- view 2: List ------------------------------------------------------------------------------------
+def list_entry(c, y, a, f, roomy, picked=False, asked=1):
+    """One Claude in the list, in its fixed place. Line 1: tab number, name, here, time. Line 2, always at the left: its status word
+    and the short fact after it; then the whole question, or what it does now. With room, and on the row under the cursor, also what
+    was asked, on `asked` lines. One that was put away: one quiet line of status."""
+    cols, state = c.cols, a["state"]
+    y0, room = y, cols - 4
+    tail = time_and_here(c, cols - 1, y, a, "QUIET_TEXT")
+    y += put_name(c, 1, y, a, cols - 2 - tail, later=cols - 4, number=True, bold=not a["away"])
+    if a["away"]:
+        c.put(word_of(c, 3, y, a), y, " · put away", fg="QUIET_TEXT")
+        return y + 1 - y0
+    if state == "needs":
+        c.put(pill(c, 2, y, WORDS[state], "c_needs", "PANEL") + 1, y, a["word"], fg="ON_WARM")
+        y += 1
+        for text, fg, most in ((a["why"], "NAME", None), (a["command"], "BODY", COMMAND)):
+            for line in wrap(text, room, most, whole=True):
+                c.put(3, y, line, fg=fg)
+                y += 1
+    else:
+        x = word_of(c, 3, y, a)
+        parts = caption_parts(a)
+        if state == "work" and a["steps"] and roomy and not a["quiet"]:
+            steps_line(c, x + 2, y, a["steps"][0], a["steps"][1], "w_work", cols - 1 - x - 2)
+            parts = parts[:2]
+        elif parts and parts[0][0]:                          # "quiet for 12m" or "not checked" beside the word
+            c.put(x, y, " · ", fg="QUIET_TEXT")
+            c.put(x + 3, y, cut(parts[0][0], cols - 4 - x), fg=parts[0][1])
+            parts = parts[1:]
+        elif not roomy and parts:                            # two lines: the shortest useful fact beside the word
+            c.put(x, y, " · ", fg="QUIET_TEXT")
+            put_parts(c, x + 3, y, parts[1:2] if state == "work" else parts[:1], room - (x - 3) - 3)
+            parts = []
+        y += 1
+        if put_parts(c, 3, y, [p for p in parts if p[0]], room):
+            y += 1
+    if roomy or picked:
+        y += put_asked(c, 3, y, a, room, fg="ASKED_WARM" if state == "needs" else "ASKED", most=2 if picked else asked)
+    if a["shares"]:                                          # its neighbour in the list
+        c.put(3, y, cut("same folder as %s" % a["shares"], room), fg="WARN")
+        y += 1
+    return y - y0
+
+
+def list_rows(c, f, air=1, cursor=None, asked=2):
+    """Every tab in its fixed place, under its project. With few Claudes the tabs of a project share a grey card and one that needs you
+    is a warm card of its own; with many, the cards go, a thin line follows each project name, and only the warm band and the band of
+    the row under the cursor stay. Returns the row after the last one."""
+    cols, roomy, y = c.cols, len(f.all) <= 6, 2
+    if not f.all:
+        c.put(1, y, "No Claude is running.", fg="NAME")
+        y += 2
+    for s in f.sessions:
+        if roomy:
+            c.put(1, y, cut(s["name"], cols - 2), fg="BODY")
+        else:
+            rule(c, 1, y, cols - 2, s["name"])
+        y += 2 if roomy else 1
+        cards = []                                           # [first row, row after, colour]
+        for i, tab in enumerate(s["tabs"]):
+            a = tab["claude"]
+            warm, picked = bool(a) and a["state"] == "needs" and not a["away"], bool(cursor) and tab["id"] == cursor
+            apart = bool(cards) and (warm or picked or cards[-1][2] != "RAISED")
+            if i and roomy:
+                y += 2 if apart else 1                       # a card ends and one begins, or the gap between two tabs
+            first = y
+            if a:
+                y += list_entry(c, y, a, f, roomy, picked, asked)
+            else:
+                c.put(1, y, tab["n"] + " ", fg="BODY")
+                c.put(3, y, cut(tab["name"], cols - 4 - (5 if tab["here"] else 0)), fg="BODY")
+                if tab["here"]:
+                    c.right(cols - 1, y, "here", fg="HERE")
+                y += 1
+            c.mark(first, y, tab["id"])
+            if cards and not apart:
+                cards[-1][1] = y
+            else:
+                cards.append([first, y, "WARM" if warm else "PICKED" if picked else "RAISED"])
+        for first, after, colour in cards:
+            edge = {"WARM": "c_needs", "PICKED": "NAME"}.get(colour)
+            if roomy:
+                lift(c, 0, first, after, cols, colour, edge=edge)
+            elif colour != "RAISED":                         # no room for half rows: the band is the rows themselves
+                c.tint(first, after, colour)
+                if not (c.tinted or (c.look == "plain" and colour == "PICKED")):
+                    for yy in range(first, after):
+                        c.put(0, yy, "▎", fg=edge)
+        y += 2 if roomy else air
+    return y - (2 if roomy else air) if f.sessions else y - 1
+
+
+def list_view(c, f, cursor=None, top=0):
+    """The List. When it is too long, requests go to one line, then the blank rows between the projects go, and then it scrolls."""
+    limit, dry = c.rows - 3, Dry(c)
+    for air, asked in ((1, 2), (1, 1), (0, 1)):
+        if list_rows(dry, f, air, cursor, asked) <= limit:
+            break
+    c.end = scrolled(c, f, lambda page: list_rows(page, f, air, cursor, asked), 2, limit, cursor, top)
+    if instead(c, f):
+        return
+    under = next((a for a in f.all if a["id"] == cursor), None)
+    needs = any(a["state"] == "needs" for a in f.all)
+    if under:
+        foot(c, f, *((["n"], ["v"]) if under["state"] == "needs" and not under["away"] else (["n", "d"], [BACK if under["away"] else CHECKED if under["state"] == "done" else "x", "v"])))
+    else:
+        foot(c, f, ["n"] if needs else ["t", "v"], ["v", "f"] if needs else ["f"])
+
+
+# ---- view 3: For you ---------------------------------------------------------------------------------
+def for_you_sections(c, x, y, w, f, gap=1, waiting=True, desks=False, cursor=None):
+    """The whole "For you" list in one column of width w: first who waits right now (they are counted here), then To check, the longest
+    wait first, Left for you (asks and notes, marked in words, with the tab they came from), Your notes, and how many were done today.
+    desks: beside the desks of the whole window only work without a Finished desk is written out; the rest is on its desk and is
+    counted. cursor: the thing under the cursor, on a raised band. Returns the row after it."""
+    needs = sorted((a for a in f.all if a["state"] == "needs"), key=f.need) if waiting else []
+    lead = "%d need%s you" % (len(needs), "s" if len(needs) == 1 else "")
+    for i, a in enumerate(needs):
+        if i == 0:
+            c.put(x, y, lead, fg="w_needs", bold=True)
+        c.put(x + len(lead), y, " · ", fg="QUIET_TEXT")
+        c.put(x + len(lead) + 3, y, cut(a["name"], w - len(lead) - 4 - len(a["for"])), fg="NAME")
+        c.right(x + w, y, a["for"], fg="QUIET_TEXT")
+        c.mark(y, y + 1, a["id"])
+        y += 1
+    y += gap if needs else 0
+    band = False
+
+    def item(i, id, draw, air=True):
+        """One thing of a section: a blank row before it, or the half rows of the band when the cursor is on it."""
+        nonlocal y, band
+        picked = bool(cursor) and id == cursor
+        y += 1 if picked or (air and i and not band) else 0
+        first = y
+        y = draw(y)
+        c.mark(first, y, id)
+        if picked:
+            lift(c, 0, first, y, c.cols, "PICKED", edge="NAME")
+            y += 1
+        band = picked
+
+    shown = [it for it in f.work if it["where"] != "finished" or not desks]
+    rule(c, x, y, w, "To check", len(f.work), fg="NAME")
+    y += 1
+
+    def check(it):
+        def draw(row):
+            c.put(x, row, cut(it["what"], w - len(it["age"]) - 1), fg="NAME")
+            c.right(x + w, row, it["age"], fg="QUIET_TEXT")
+            c.put(x, row + 1, "not checked", fg="BODY")
+            if it["changed"]:
+                c.put(x + 11, row + 1, " · ", fg="QUIET_TEXT")
+                c.put(x + 14, row + 1, size_text(it["changed"], " "), fg="BODY")
+            row += 2
+            if it["shares"]:
+                c.put(x, row, cut("same folder as %s" % it["shares"], w), fg="WARN")
+                row += 1
+            return source_line(c, x, row, w, it)
+        return draw
+    for i, it in enumerate(shown):
+        item(i, it["id"], check(it))
+    on_desks = len(f.work) - len(shown)
+    if on_desks:
+        y += 1 if shown and not band else 0
+        c.put(x, y, "%d on %s, at the left" % (on_desks, "its desk" if on_desks == 1 else "their desks"), fg="BODY")
+        y += 1
+    y += gap
+    band = False
+    rule(c, x, y, w, "Left for you", len(f.left), fg="NAME")
+    y += 1
+
+    def left(it):
+        def draw(row):
+            ask = it["kind"] == "ask"
+            c.put(x, row, it["kind"], fg="NAME" if ask else "QUIET_TEXT", bold=ask)
+            c.right(x + w, row, it["age"], fg="QUIET_TEXT")
+            lines = wrap(it["text"], w - 6 - len(it["age"]) - 1, whole=True)
+            if len(lines) > 1:                               # the time takes room on line one only
+                lines = [lines[0]] + wrap(" ".join(lines[1:]), w - 6, whole=True)
+            for line in lines or [""]:
+                c.put(x + 6, row, line, fg="NAME")
+                row += 1
+            return source_line(c, x + 6, row, w - 6, it)
+        return draw
+    for i, it in enumerate(f.left):
+        item(i, it["id"], left(it))
+    y += gap
+    band = False
+    rule(c, x, y, w, "Your notes", len(f.own), fg="NAME")
+    y += 1
+
+    def own(it):
+        def draw(row):
+            lines = wrap(it["text"], w - (len(it["due"]) + 1 if it["due"] else 0), whole=True)
+            if len(lines) > 1:
+                lines = [lines[0]] + wrap(" ".join(lines[1:]), w, whole=True)
+            c.right(x + w, row, it["due"], fg="BODY")
+            for line in lines or [""]:
+                c.put(x, row, line, fg="NAME")
+                row += 1
+            return row
+        return draw
+    for i, it in enumerate(f.own):
+        item(i, it["id"], own(it), air=False)                # notes follow each other
+    y += gap
+    c.put(x, y, "%d done today" % f.done_today, fg="QUIET_TEXT")
+    return y + 1
+
+
+def foryou_view(c, f, cursor=None, top=0):
+    """One list over all Claudes that outlives their tabs. The keys say what they act on."""
+    c.end = scrolled(c, f, lambda page: for_you_sections(page, 1, 2, c.cols - 2, f, cursor=cursor), 2, c.rows - 3, cursor, top)
+    if instead(c, f):
+        return
+    if cursor and any(it["id"] == cursor for it in f.work):
+        foot(c, f, ["d", CHECKED], ["t", "v"])
+    elif cursor and any(it["id"] == cursor for it in f.left + f.own):
+        foot(c, f, [CLOSE], ["t", "v"])
+    else:
+        foot(c, f, ["n"] if f.waiting else ["t", "v"], ["v", "f"] if f.waiting else ["f"])
+
+
+# ---- the overview on the whole window ----------------------------------------------------------------
+def place_text(a):
+    """Where a Claude works: its project, and its branch when that is not the tab's name."""
+    return a["session"] + (" · branch " + a["branch"] if a["branch"] and a["branch"] != a["name"] else "")
+
+
+def tile(c, x, y, w, h, a, f, t=0):
+    """One Claude as a desk; every desk has the same size. The figure stands on one floor line (so the one that needs you is visibly
+    taller) with its status word and short fact beside it; tab number and name, with "here" and the time at the right end of that line
+    on every desk; then the question or what it does now, a warning in yellow, and the request in the rows that are left. At the top
+    right, always: the project, and the branch when it is not the tab's name. A tall desk has the figure at double size. Figures move
+    in the lively way."""
+    state, needs, pose = a["state"], a["state"] == "needs", f.pose(a)
+    bg = "WARM" if needs else "RAISED"
+    quiet = "ON_WARM" if needs else "QUIET_TEXT"
+    surface(c, x, y, w, h, bg)
+    if needs and not c.tinted:
+        for yy in range(y + 1, y + h - 1):
+            c.put(x, yy, "▎", fg="c_needs")
+    c.mark(y, y + h, a["id"])
+    c.spots.append((y, x, x + w, "desk-" + a["id"]))
+    fx, right, inner = x + 2, x + w - 2, w - 4
+    big = h >= 19
+    look = dict(bg=bg, kind=a["kind"], mode="lively", phase=a["phase"], still=bool(a["quiet"]))
+    if pose:
+        look.update(colour="c_" + state, screen=False)
+    drawn = "work" if pose == "desk" else pose or state
+    tall = 4 if drawn in ("needs", "rise", "wave") else 3
+    head, head_fg, main, warn = facts(a)
+    under = []                                               # (text, role, italic) under the figure
+    if big:
+        floor, tx = y + 10, fx + 20
+        figure(c, fx, floor - 2 * tall, drawn, t, size="big", **look)
+        if needs:
+            pill(c, tx - 1, floor - 6, WORDS[state], "c_needs", bg)
+        else:
+            word_of(c, tx, floor - 6, a, bg)
+        c.put(tx, floor - 5, a["word"] if needs else cut(head, right - tx), fg=quiet if needs else head_fg, bg=bg)
+        name_y = floor + 1
+        yy = name_y + put_name(c, fx, name_y, a, inner - tail_of(a), bg=bg, later=inner, number=True) + 1
+        time_and_here(c, right, name_y, a, quiet, bg)
+        under += [(main, "BODY", False)] if main else []
+    else:
+        floor, tx = y + 5, fx + 11
+        span = right - tx
+        figure(c, fx, floor - tall, drawn, t, **look)
+        if needs:
+            c.put(pill(c, tx - 1, y + 2, WORDS[state], "c_needs", bg) + 1, y + 2, a["word"], fg=quiet, bg=bg)
+            head = ""
+        else:
+            end = word_of(c, tx, y + 2, a, bg)
+            if head and end - tx + 3 + width(head) <= span:
+                c.put(end, y + 2, " · ", fg=quiet, bg=bg)
+                c.put(end + 3, y + 2, head, fg=head_fg, bg=bg)
+                head = ""
+        name_y = y + 3
+        row = name_y + put_name(c, tx, name_y, a, span - tail_of(a), bg=bg, later=span - 2, number=True)
+        time_and_here(c, right, name_y, a, quiet, bg)
+        for text in (head, main):
+            if text and row < floor and width(text) <= span:
+                c.put(tx, row, text, fg="BODY", bg=bg)
+                row += 1
+            elif text:
+                under.append((text, "BODY", False))
+        yy = floor
+    if needs:
+        under += [(line, "NAME", False) for line in wrap(a["why"], inner, whole=True)] + [(line, "BODY", False) for line in wrap(a["command"], inner, COMMAND, whole=True)]
+    if state == "turn" and a["said"]:
+        under.append((first_words(a["said"], inner), "BODY", False))
+    under += [(cut(text, inner), "WARN", False) for text in warn]
+    last = y + h - 1                                         # the row after the last one for text
+    room = last - yy - len(under)
+    asked = asked_lines(a["asked"], inner, max(room, 0)) if room > 0 else []
+    if big and under and room > len(asked):
+        under.append(("", None, False))
+    under += [(line, "ASKED_WARM" if needs else "ASKED", True) for line in asked]
+    for text, fg, italic in under[:max(last - yy, 0)]:
+        if text:
+            c.put(fx, yy, cut(text, inner), fg=fg, bg=bg, italic=italic)
+        yy += 1
+    c.right(right, y + 1, cut(place_text(a), inner - 3 if needs else inner), fg=quiet, bg=bg)   # not over a raised arm
+
+
+def away_tile(c, x, y, w, h, f):
+    """The rows the person put away, on one quieter desk with the same outer edges as the others: nothing is deleted, each has its
+    status word."""
+    bg = "AWAY"
+    surface(c, x, y, w, h, bg)
+    c.put(x + 2, y + 2, "%d put away" % len(f.hidden), fg="BODY", bg=bg)
+    c.spots.append((y, x, x + w, "put-away"))
+    for i, a in enumerate(f.hidden[:max(h - 7, 0)]):
+        yy = y + 4 + i
+        word = WORDS.get(a["state"], "not known")
+        c.put(x + 2, yy, a["n"] + " ", fg="BODY", bg=bg)
+        c.put(x + 4, yy, cut(a["name"], w - 7 - len(word + " " + a["for"])), fg="BODY", bg=bg)
+        c.right(x + w - 2, yy, a["for"], fg="QUIET_TEXT", bg=bg)
+        c.right(x + w - 3 - len(a["for"]), yy, word, fg="w_" + a["state"] if a["state"] in WORDS else "QUIET_TEXT", bg=bg)
+    c.put(x + 2, y + h - 2, cut("Back by itself when it asks.", w - 4), fg="QUIET_TEXT", bg=bg)
+
+
+def desks_in_a_row(cols):
+    """How many desks stand beside each other, how wide each is, and whether the list at the right is there."""
+    listed = cols >= 110
+    room = cols - 48 if listed else cols - 4
+    per_row = max(1, min(3, (room + 2) // 32))
+    return per_row, (room - 2 * (per_row - 1)) // per_row, listed
+
+
+def whole_window(c, f, t=0, top=0, header=True):
+    """The overview on the whole window: a grid of equal desks in the order of need, and where there is room one column at the right
+    with the "For you" list and usage. What is on a desk is not written out again in the list. A place without a desk stays empty."""
+    cols, rows = c.cols, c.rows
+    per_row, tile_w, listed = desks_in_a_row(cols)
+    gap, x0, side_w, y = 2, 2, 39, 2
+    left_w = tile_w * per_row + gap * (per_row - 1)
+    cells = len(f.shown) + (1 if f.hidden else 0)
+    n_rows = max(2, -(-cells // per_row))
+    h = max(6, min(21, (rows - 5 - y) // n_rows))            # two rows of desks: tall desks, figures at double size
+    fit = max(1, (rows - 5 - y) // h)                        # rows of desks that fit
+    top = max(0, min(top, n_rows - fit))
+    c.top, c.most = top, max(0, n_rows - fit)
+    place = lambda i: (x0 + (i % per_row) * (tile_w + gap), y + (i // per_row - top) * h)
+    seen = lambda i: top <= i // per_row < top + fit
+    for i, a in enumerate(f.shown):
+        if seen(i):
+            tile(c, *place(i), tile_w, h, a, f, t=t)
+    if f.hidden and seen(len(f.shown)):
+        away_tile(c, *place(len(f.shown)), tile_w, h, f)
+    out = sum(not seen(i) for i in range(cells))
+    if out:
+        c.put(x0, rows - 3, "%s %s out of sight" % ("↑↓" if 0 < top < c.most else "↑" if top else "↓", plural(out, "desk")), fg="BODY", bold=True)
+    if listed:
+        sx = cols - side_w - 2
+        for yy in range(2, rows - 2):                        # a line between the desks and the list
+            c.put((x0 + left_w + sx - 1) // 2, yy, "│", fg="RAISED")
+        end = for_you_sections(c, sx, 2, side_w, f, waiting=False, desks=True)
+        c.window(rows)
+        if f.usage:
+            if end > rows - 7:
+                c.fill(sx, rows - 8, side_w, 8, bg="PANEL")
+            usage_block(c, sx, rows - 6, side_w, f)
+    elif f.usage:
+        usage_line(c, x0, rows - 2, f)                       # on the row above the keys
+    c.fill(0, rows - 1, cols, 1, bg="PANEL")
+    if not instead(c, f):
+        keys(c, rows - 1, [("f", "back to the sidebar")] + [KEY[k] for k in "ntv"], x=x0, gap=3, bright=f.keyboard)
+
+
+# ---- one screen --------------------------------------------------------------------------------------
+def picture(moment, cols, rows, view="overview", theme="dark", motion="lively", frame=0, cursor=None, header=True, round_labels=True, top=0):
+    """One whole screen as a Screen: its lines() are the text for the terminal. moment: what the program knows, or None when tmux is
+    not running. header=False: the row of view names stands in a bar above, so the first row here is the one after it. From 90
+    columns on, the desks of the whole window are drawn, whatever the view is."""
+    theme = theme if theme in LOOKS else "dark"
+    c = Screen(cols, rows + (0 if header else 1), theme, motion if motion in ("lively", "calm", "still") else "lively", round_labels)
+    f = Facts(moment)
+    whole = c.cols >= WIDE
+    view = "overview" if whole or view not in dict(NAMES) else view
+    words = ["tmux is not running."] if moment is None else ["tmux is not open in any window.", "Run: claude-sidebar"] if f.client == "" else []
+    if words:
+        for i, line in enumerate(words):
+            c.put(1, 2 + i, cut(line, c.cols - 2), fg="NAME")
+    elif whole:
+        whole_window(c, f, frame, top)
+    elif view == "list":
+        list_view(c, f, cursor, top)
+    elif view == "foryou":
+        foryou_view(c, f, cursor, top)
+    else:
+        overview(c, f, frame, cursor, top)
+    c.window(c.rows)
+    top_bar(c, f if moment is not None else None, view)
+    if not header:
+        c.cells, c.rows = c.cells[1:], c.rows - 1
+        c.spans = [(y0 - 1, y1 - 1, what) for y0, y1, what in c.spans]
+        c.spots = [(y - 1, x0, x1, what) for y, x0, x1, what in c.spots if y > 0]
+    return c
+
+
+def bar(moment, cols, view="overview", theme="dark", round_labels=True):
+    """The bar across the top of the window, as one row of cells: the same row that the list draws when no bar is above it."""
+    c = Screen(cols, 1, theme if theme in LOOKS else "dark", round_labels=round_labels)
+    top_bar(c, Facts(moment) if moment is not None else None, view)
+    return c
+
+
+def bar_tmux(moment, view="overview", theme="dark", round_labels=True):
+    """The same row as text for a tmux status line, without date and clock, which tmux writes itself. Each view name is a place to
+    click. It holds only fixed words and numbers, never a text from a Claude."""
+    c = bar(moment, 200, view, theme, round_labels)
+    used = max((x for x, cell in enumerate(c.cells[0][:180]) if cell[0].strip()), default=0) + 2
+    starts, ends = {x0: what[5:] for _, x0, _, what in c.spots}, {x1 for _, _, x1, _ in c.spots}
+    out, last = [], None
+    for x, (sign, fg, bg, style) in enumerate(c.cells[0][:used]):
+        if x in ends:
+            out.append("#[norange]")
+        if x in starts:
+            out.append("#[range=user|%s]" % starts[x])
+        if (fg, bg, style) != last:
+            last = (fg, bg, style)
+            if c.look in ("dark", "light"):
+                colours = "fg=%s,bg=%s" % (LOOKS[c.look][fg], LOOKS[c.look][bg])
+            else:
+                name = lambda role: TMUX_NAMES.get(PLAIN[role], PLAIN[role])
+                colours = "fg=default,bg=default" if c.look == "none" else "fg=%s,bg=%s" % (name(fg), name(bg))
+                style += "d" if PLAIN[fg] == "dim" and c.look == "plain" else ""
+            out.append("#[%s,none%s]" % (colours, "".join("," + word for flag, word in (("b", "bold"), ("d", "dim"), ("u", "underscore")) if flag in style)))
+        out.append(sign.replace("#", "##"))
+    return "".join(out) + "#[norange]#[default]"

@@ -1,0 +1,47 @@
+ Overview   List  For you 8
+
+ 1 needs you · retry-webhooks  2m
+
+ To check ───────────────────── 2
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ Dark mode for the portal      1h
+ not checked · 11 files +340 −85
+ dark-mode
+ tab closed, kept here
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ Signup form checks            4m
+ not checked · 4 files +120 −31
+ signup-form
+
+ Left for you ───────────────── 3
+ ask   Say when it may go live 4m
+       signup-form
+
+ note  The error messages are  4m
+       only in English
+       signup-form
+
+ note  Try the new retry       1h
+       settings on staging
+       retry-settings
+       conversation ended
+
+ Your notes ─────────────────── 2
+ Ask Sam about the staging  today
+ database
+ Read the pull request on caching
+
+ 3 done today
+
+
+
+
+
+
+
+
+
+
+
+ d changes  x checked
+ t note  v next view

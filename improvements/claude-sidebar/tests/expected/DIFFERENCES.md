@@ -1,0 +1,45 @@
+# Where the stored pictures differ from the design's pictures
+
+The pictures in this folder were written only after each was compared with the design's picture of the same name,
+cell by cell: sign, text colour, background, bold, italic and underline. This file names every row that differs,
+and why. Rows are counted from 0. A picture whose name starts with `own-` is not in the design.
+
+The comparison was made twice. First with the design's own sentences put into the moments, to prove places and
+colours: then every cell is equal, apart from the one cell named under `side-overview-selected`. Then with the
+moments as they are stored here, which hold only what the program can know: those are the rows below.
+
+## Equal in every cell
+
+`side-overview-ordinary`, `side-overview-busy`, `side-overview-back`, `side-overview-limit`, `side-list-ordinary`,
+`side-list-busy`, `side-overview-light`, `full-overview-busy`, `extra-side-overview-limit-light`,
+`extra-side-overview-busy-light`, and every frame of `side-overview-ordinary-anim` and `full-overview-busy-anim`.
+
+`side-overview-plain` and `extra-side-overview-limit-plain`: equal, once the design's colour values are read as
+the names of the terminal's 16 colours (the design draws this look with the values of one theme).
+
+`window-ordinary-bar`: equal to row 0 of the design's whole window.
+`window-ordinary-sidebar`: equal to rows 1 to 46 of it, columns 0 to 33. In a real window the sidebar is one row
+taller, because the bottom bar stands only under Claude's page.
+
+`extra-needs-you-stands-up` 1 to 10 and `extra-finished-flourish` 1 to 6: the rows of the card or the row are equal
+to the design's frames of the same number. The design draws them as a strip of their own, here they stand in a
+whole sidebar. Its frame 0, the picture before anything happens, is not stored: that is the ordinary picture.
+
+## Different, and why
+
+| Picture | Rows | What differs | Why |
+| --- | --- | --- | --- |
+| `side-overview-one` | 18 to 33 | `It did` is the step it has done and `Open` the step it is at, one row shorter together, so the rows below stand one higher | the design's sentences are invented; only stored facts are shown |
+| `side-overview-quiet` | 22 to 35 | no `It did` and no `Open`, so the rows below stand six higher | nothing is stored for them: this Claude kept no answer and no steps |
+| `side-overview-quiet` | 34 | the row `5 hours 0%` is not there | **not on the agreed list.** The program does not know a usage window whose end has passed, so a moment of it has only the week |
+| `side-overview-selected` | 36 to 42 | `It did` lists its done steps, `Open` is the step it is at, one row shorter together | as in `side-overview-one` |
+| `side-overview-selected` | 31, column 6 | one half cell of the hand has the colour of the band it stands on | **not on the agreed list.** The design's picture leaves the panel's colour in that cell, a dark dot on the lighter band |
+| `side-foryou-ordinary` | 26 | `conversation ended` where the design has `tab closed, kept here` | the program knows that a conversation ended, not that its tab was closed; the longer `conversation ended, kept here` does not fit beside the label |
+| `full-overview-ordinary`, and its 8 frames in `full-overview-ordinary-anim` | 20 | `conversation ended, kept here` where the design has `tab closed, kept here` | the same |
+
+## Not compared, because the design does not draw it
+
+Every `own-` picture: the keyboard on a card of one that needs you and on one Claude alone, the foot without the
+keyboard, a note, the question before closing, the line for typing, both messages about tmux, the whole window at
+100, 120 and 142 columns, work to check whose Claude works again, the look without colour, scrolling, a long
+question and command, many steps, a status that is not known, the kind of work `think`.

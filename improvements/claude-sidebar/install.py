@@ -22,6 +22,7 @@ from settings_files import BIN, HOME, MAC, PLUGINS, SETTINGS, Block, find, find_
 if HOME != Path(pwd.getpwuid(os.getuid()).pw_dir) and HOME not in Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config").parents:
     del os.environ["XDG_CONFIG_HOME"]       # a trial in another home folder: this still points to your real settings
 PROGRAM = BIN / "claude-sidebar"
+VIEWS = BIN / "claude-sidebar-views.py"              # everything of the program that draws. It lies beside it, and only the list loads it
 STATE = HOME / ".local/state/claude-sidebar"        # what the sidebar keeps about your Claudes, one folder for each tmux server
 CHOSEN = HOME / ".config/claude-sidebar/settings"   # what you chose with claude-sidebar set. Only uninstalling touches it, so check never complains about a choice
 OURS = re.compile(r"claude[- ]sidebar", re.I)
@@ -139,6 +140,7 @@ def plan(install):
     """Every file of ours, as (path, text after)."""
     now = settings()
     return [(PROGRAM, read(HERE / "claude-sidebar") if install else None),
+            (VIEWS, read(HERE / "claude-sidebar-views.py") if install else None),
             BLOCK.change(tmux_conf(), read(HERE / "tmux.conf").splitlines(), install, PLUGINS),
             BLOCK.change(ghostty_conf(), ghostty_lines(), install),
             (SETTINGS, settings_text(now, hooks(now[1], install))),
@@ -215,7 +217,7 @@ def for_you():
 
 if __name__ == "__main__":
     try:
-        start(__doc__, "The sidebar", plan, needs, warnings, [PROGRAM],
+        start(__doc__, "The sidebar", plan, needs, warnings, [PROGRAM, VIEWS],       # both as programs: of any other file a dry run prints every line
               "To see it: quit Ghostty completely and open it again. Claude sessions that are already open appear after their next message."
               "\nIf tmux or the sidebar was already running, first run: claude-sidebar reload ; tmux source-file " + short(tmux_conf()) + for_you(),
               "Removed. Quit Ghostty completely and open it again; your tmux sessions keep running. tmux forgets the sidebar's keys when it is restarted."

@@ -1,0 +1,122 @@
+{
+ "now": 1799749200,
+ "zone": 0,
+ "home": "/home/sam",
+ "keyboard": true,
+ "socket": "",
+ "server": "1",
+ "started": 1799659200,
+ "client": "/dev/pts/1",
+ "prefix": "Ctrl-b",
+ "menu": false,
+ "panes": [
+  "%1"
+ ],
+ "usage": {
+  "5h": [
+   8,
+   1799763000
+  ],
+  "week": [
+   31,
+   1800008400
+  ]
+ },
+ "store": {
+  "work": [],
+  "left": [],
+  "notes": [],
+  "today": {
+   "finished": 0,
+   "checked": 0,
+   "waited": 0,
+   "closed": 0
+  },
+  "yesterday": null
+ },
+ "sessions": [
+  {
+   "name": "webshop-api",
+   "target": "$0",
+   "windows": {
+    "@1": {
+     "name": "checkout-tests",
+     "index": "1",
+     "here": true,
+     "agents": [
+      {
+       "target": "%1",
+       "pid": "4001",
+       "sid": "sid-1",
+       "state": "work",
+       "status": "work",
+       "stored": "work",
+       "told": true,
+       "why": "",
+       "kind": "",
+       "command": "",
+       "task": "add tests for refunds and partial captures",
+       "asked": 1799748820,
+       "said": "",
+       "since": 1799748820,
+       "title": "Checkout tests for refunds",
+       "session": "webshop-api",
+       "window": "checkout-tests",
+       "tab": "1",
+       "here": true,
+       "seen": true,
+       "named": true,
+       "name": "checkout-tests",
+       "folder": "/home/sam/code/webshop-api",
+       "top": "/home/sam/code/webshop-api",
+       "branch": "checkout-tests",
+       "shares": "",
+       "quiet": 0,
+       "waits": false,
+       "paused": false,
+       "until": 0,
+       "overdue": null,
+       "moved": 0,
+       "was": "",
+       "checked": 0,
+       "context": 14,
+       "work": "read",
+       "doing": "reading the test files",
+       "steps": [
+        1,
+        4
+       ],
+       "did": [
+        "Find the checkout tests"
+       ],
+       "step": "List the refund paths",
+       "touched": [
+        0,
+        0
+       ],
+       "away": false,
+       "approved": 0,
+       "unanswered": 0,
+       "changed": [],
+       "asks": [],
+       "entry": ""
+      }
+     ],
+     "panes": 1,
+     "target": "$0:@1",
+     "named": true
+    },
+    "@2": {
+     "name": "shell",
+     "index": "2",
+     "here": false,
+     "agents": [],
+     "panes": 1,
+     "target": "$0:@2",
+     "named": true
+    }
+   },
+   "here": true
+  }
+ ]
+}

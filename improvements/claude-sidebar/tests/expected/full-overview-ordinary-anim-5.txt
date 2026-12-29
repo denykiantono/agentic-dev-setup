@@ -1,0 +1,47 @@
+Overview  List   For you 8        1 needs you   2 working   2 to check                                                                         Tue 12 Jan  09:44
+
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  To check ──────────────────────────── 2
+                          webshop-api               customer-portal-frontend                            webshop-api    │  Dark mode for the portal             1h
+      ▀▀                                                                                                               │  not checked · 11 files +340 −85
+      ▀▀                                                                                                               │  dark-mode · tab closed, kept here
+      ▀▀ ▀▀▀▀▀▀▀▀▀▀▀▀  Needs you                             Finished            ▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀  Working          │
+      ▀▀ ▀▀ ▀▀▀▀▀▀ ▀▀   permission          ▀▀▀▀▀▀▀▀▀▀▀▀       not checked         ▀▀ ▀▀▀ ▀▀  ▀▀▀▀▀▀  2 of 5 done      │  1 on its desk, at the left
+      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                      ▀▀ ▀▀▀▀▀▀ ▀▀ ▀━━▀                     ▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀                   │
+         ▀▀▀▀▀▀▀▀▀▀▀▀                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀━▀▀                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                   │  Left for you ──────────────────────── 3
+          ▀ ▀    ▀ ▀                        ▀▀▀▀▀▀▀▀▀▀▀▀ ▀▀▀▀                     ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                   │  ask   Say when it may go live        4m
+          ▀ ▀    ▀ ▀                         ▀ ▀    ▀ ▀                            ▀              ▀                    │        signup-form
+                                                                                                                       │
+    2 retry-webhooks               2m      2 signup-form                  4m      1 checkout-tests          here 9m    │  note  The error messages are only in 4m
+                                                                                                                       │        English
+    Allow the edit to                      4 files  +120 −31                      reading the test files               │        signup-form
+    config/retry.yml?                                                                                                  │
+                                           “check the email before the form       “add tests for refunds and           │  note  Try the new retry settings on  1h
+    “retry failed webhooks three           is sent”                               partial captures”                    │        staging
+    times, then give up”                                                                                               │        retry-settings
+                                                                                                                       │        conversation ended, kept here
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄                                         │  Your notes ────────────────────────── 2
+                            docs-site                docs-site · branch main                                           │  Ask Sam about the staging         today
+                                                                                                                       │  database
+                                                                                                                       │  Read the pull request on caching
+     ▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀  Working                                Idle                                                    │
+     ▀▀▀ ▀▀▀ ▀  ▀▀▀▀▀▀  4 of 6 done                     z                                                              │  3 done today
+    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                               z                                                                 │
+     ▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀                        ▀▀▀▀▀▀▀▀▀▀▀▀                                                             │
+    ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                      ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                                                           │
+     ▀              ▀                         ▀▀▀▀▀▀▀▀▀▀▀▀                                                             │
+                                                                                                                       │
+    2 changelog-script            31m      1 architecture-overview-page   3d                                           │
+                                                                                                                       │
+    running tests                          “one page that explains the                                                 │
+                                           services”                                                                   │
+    “try the script on the last three                                                                                  │
+    releases”                                                                                                          │
+                                                                                                                       │
+                                                                                                                       │
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                                         │  Usage ─────────────────────────────────
+                                                                                                                       │  5 hours  ━━━━━━━━━━━━━━━━━━━━━━━━   15%
+                                                                                                                       │           starts again at 13:50
+                                                                                                                       │  week     ━━━━━━━━━━━━━━━━━━━━━━━━   33%
+
+  f back to the sidebar   n next who needs you   t note   v next view

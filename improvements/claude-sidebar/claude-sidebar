@@ -1302,7 +1302,7 @@ GLOW, SPARKS = 1.2, "·✧✦✧·"                       # seconds that a card 
 NOTE = 4                    # seconds that a note stays under the list
 
 EDGE = "▌"
-VIEWS, YES, NO = {"view-map": "map", "view-urgent": "urgent"}, "yes", "no"
+VIEW_OF, YES, NO = {"view-map": "map", "view-urgent": "urgent"}, "yes", "no"
 COUNTS = {"count-" + state: state for state in ("needs", "done", "turn", "work")}       # a click on a count at the top
 NOWHERE, GAP = "", None     # NOWHERE ends what a click on a word reaches. GAP stands for an empty line that is only there with room
 COLUMN = 19                 # where the second count of a line at the top starts
@@ -2546,8 +2546,8 @@ class Sidebar:
                 return self.ask(target)
             if button == 0 and target == YES and self.asking:
                 self.close()
-            elif button == 0 and target in VIEWS:
-                if VIEWS[target] != self.view:          # a click on the view that is open changes nothing
+            elif button == 0 and target in VIEW_OF:
+                if VIEW_OF[target] != self.view:          # a click on the view that is open changes nothing
                     self.switch_view()
             elif button == 0 and target in COUNTS:
                 waiting = sorted((a for a in self.data["agents"] if a["state"] == COUNTS[target]), key=lambda a: a["since"])
@@ -2675,34 +2675,77 @@ class Sidebar:
             termios.tcsetattr(fd, termios.TCSADRAIN, saved)
 
 
+VIEWS = 1                   # the file that draws carries the same number. With another one there, half an update is on this computer
+
+
+def views():
+    """The file that draws, which lies beside this one. Nothing when it is not there, is another version or does not load: then an update
+    stopped halfway. It is loaded by its path, because this program does not look for modules in its own folder, and it leaves no
+    compiled copy behind."""
+    try:
+        import importlib.machinery, importlib.util
+        sys.dont_write_bytecode = True
+        loader = importlib.machinery.SourceFileLoader("claude_sidebar_views", os.path.join(os.path.dirname(os.path.realpath(__file__)), "claude-sidebar-views.py"))
+        found = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(found)
+        return found if found.VIEWS == VIEWS else None
+    except Exception:
+        return None
+
+
+def fallback(data, cols, lines):
+    """What is shown when the file that draws is missing or fails: every Claude with its status, and what to do. A fault there must never
+    end the list, because then its pane closes and your own tmux takes its place."""
+    words = {"needs": "Needs you", "done": "Finished", "paused": "Paused", "work": "Working", "turn": "Your turn"}
+    rows = ["", " Update not complete.", " Run the installer again.", ""]
+    try:
+        for a in data["agents"]:
+            rows.append(" " + words.get(a.get("status") or a.get("state"), "Idle").ljust(10) + readable(str(a.get("name", ""))))
+    except Exception:
+        pass
+    return [fit(row, cols) for row in rows[:lines]] + [""] * (lines - len(rows))
+
+
 def draw(args):
     """Draw a view once, as the list would. It reads the moment and nothing else: no tmux, no home folder and no clock."""
     import argparse
     ask = argparse.ArgumentParser(prog="claude-sidebar draw", description="Draw the list once, as text with colour codes, from a moment on stdin: "
-                                  "the JSON of what the list reads from tmux, with the time it is in it as \"now\".")
-    ask.add_argument("--view", choices=("map", "urgent"), default="map")
+                                  "the JSON of what the list knows, with the time it is in it as \"now\". null stands for: tmux is not running.")
+    ask.add_argument("--view", choices=("overview", "list", "foryou", "wide"), default="overview", help="wide is the overview on the whole window, from 90 columns")
     ask.add_argument("--size", default="34x47", help="columns and rows, such as 34x47")
-    ask.add_argument("--cursor", metavar="ID", help="the row that the keyboard is on, such as %%3")
+    ask.add_argument("--theme", choices=CHOICES["theme"], default="dark")
+    ask.add_argument("--motion", choices=CHOICES["motion"], default="lively")
     ask.add_argument("--frame", type=int, default=0, help="which frame of what moves")
+    ask.add_argument("--cursor", metavar="ID", help="what the keyboard is on: a Claude, such as %%3, or a thing in \"For you\"")
+    ask.add_argument("--no-header", action="store_true", help="without the row of view names, as under the bar across the window")
+    ask.add_argument("--bar", action="store_true", help="only that bar, as one row of the width given")
+    ask.add_argument("--square-labels", action="store_true", help="labels without round ends")
     ask.add_argument("--text", action="store_true", help="only the words, without colour codes")
     given = ask.parse_args(args)
     size = re.fullmatch(r"(\d+)x(\d+)", given.size)
     if not size:
         ask.error("--size needs columns and rows, such as 34x47")
+    cols, lines = int(size[1]), int(size[2])
+    if given.view == "wide" and cols < 90:
+        ask.error("--view wide needs 90 columns or more, such as --size 163x47")
     try:
         data = json.load(sys.stdin)
-        data["agents"] = [a for x in data["sessions"] for w in x["windows"].values() for a in w["agents"]]      # the same ones, not copies
-        data["now"]
+        if data is not None:
+            data["agents"] = [a for x in data["sessions"] for w in x["windows"].values() for a in w["agents"]]      # the same ones, not copies
+            data["now"]
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         sys.exit(f"claude-sidebar draw: this is not a moment ({type(error).__name__}: {error})")
-    os.environ.pop("CLAUDE_SIDEBAR_FRAME", None)        # or it would look for the window around it
-    side = Sidebar()
-    side.frame.on, side.data, side.view, side.cursor, side.menu = True, data, given.view, given.cursor, bool(data.get("menu"))
-    waits = [a for a in data["agents"] if a["state"] in WAITING and not a["here"]]
-    side.up_next = min(waits, key=lambda a: (WAITING.index(a["state"]), a["since"]), default=None)
-    for line in side.picture(int(size[1]), int(size[2])):
-        line = moving(line, given.frame)
-        sys.stdout.buffer.write(((re.sub(r"\x1b\[[0-9;]*m", "", line).rstrip() if given.text else line + "\x1b[0m") + "\n").encode())
+    try:
+        v = views()
+        if given.bar:
+            screen = v.bar(data, cols, given.view, given.theme, not given.square_labels)
+        else:
+            screen = v.picture(data, cols, lines, "overview" if given.view == "wide" else given.view, given.theme, given.motion, given.frame, given.cursor,
+                               not given.no_header, not given.square_labels, data.get("top", 0) if data else 0)
+        out = screen.text() if given.text else screen.lines()
+    except Exception:           # the file that draws is not there, or it fails on this moment
+        out = fallback(data, cols, lines)
+    sys.stdout.buffer.write("".join(line + "\n" for line in out).encode("utf-8", "replace"))
 
 
 if __name__ == "__main__":
