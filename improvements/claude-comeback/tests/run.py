@@ -636,6 +636,10 @@ def resurrect(folder):
     w.do(api, event="Stop", last_assistant_message="All tests pass.")
     w.do(solo, event="Stop", last_assistant_message="Nothing to do.\n\nFor you:\n- ask: Say when")
     (w.home / f"kept-{claudes['solo']['id']}").write_text("Nothing to do.")         # what the sidebar kept of it, and gives back itself
+    (w.home / f"kept-{claudes['web']['id']}").write_text("An answer from before.")   # and what it kept of an earlier finish
+    w.do(extra, event="Stop", last_assistant_message="A first answer.")
+    w.do(extra, event="UserPromptSubmit", prompt="and now more")
+    w.do(extra, event="Interrupt")
     w.tmux("run-shell", f"{w.home}/plugin/scripts/save.sh")
     record(until(lambda: (w.home / "resurrect/last").exists() and all(r.get("at_save") for r in w.state()["records"].values())),
            "tmux-resurrect saves, and tells us", list(w.state()["records"].values())[:1])
@@ -656,10 +660,13 @@ def resurrect(folder):
     got = {name: next((w.where(s["pane"]).rsplit("|", 1)[0] for s in back or [] if s["id"] == c["id"]), None) for name, c in claudes.items()}
     same("each in the tab it was in when tmux-resurrect saved, also the two in the same folder", got, want)
     pane = lambda name: next(s["pane"] for s in back if s["id"] == claudes[name]["id"])
-    record(until(lambda: [w.option(pane(x), "@claude_state") for x in ("api", "web", "docs", "solo", "extra")] == ["done", "done", "needs", "done", "needs"])
+    record(until(lambda: [w.option(pane(x), "@claude_state") for x in ("api", "web", "docs", "solo", "extra")] == ["done", "done", "needs", "done", "done"])
            and w.option(pane("web"), "@claude_said") == "Web is done.", "and the sidebar shows each one's status again",
            [w.option(pane(x), "@claude_state") for x in ("api", "web", "docs", "solo", "extra")])
     same("an answer that the sidebar has put back itself stays as it is", w.option(pane("solo"), "@claude_said"), "Nothing to do.")
+    same("but one that it put back from an earlier finish gives way to the last one", w.option(pane("web"), "@claude_said"), "Web is done.")
+    same("one that you stopped comes back as stopped by you, which is what the sidebar reads: it does not ask you to check it",
+         (w.option(pane("extra"), "@claude_why"), w.option(pane("extra"), "@claude_said")), ("you stopped it", "A first answer."))
     w.kill()
 
 

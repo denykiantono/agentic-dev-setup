@@ -35,6 +35,7 @@ FORGET = 30 * 86400
 YOUNG = float(os.environ.get("CLAUDE_COMEBACK_YOUNG", 300))          # "tmux has just started"; the checks change these two
 PATIENCE = float(os.environ.get("CLAUDE_COMEBACK_PATIENCE", 60))
 CUT_OFF = "Cut off by the restart. Say: continue"
+STOPPED = "you stopped it"      # the sidebar's own words for a turn that you interrupted
 LEFT = ("prompt_input_exit", "logout")      # you ended that conversation yourself
 # Start options worth passing again, as Claude's own option reader takes them. Everything else is dropped:
 # the task, the name, the model and effort (resume restores what the conversation last used) and anything unknown.
@@ -381,15 +382,15 @@ def hook():
             if name != "SessionStart" and not fits(folder) and fits(row["pane_current_path"]):
                 folder = row["pane_current_path"]       # Claude has moved to another folder since it started
             rec = data["records"][pane] = {"cwd": folder, "options": kept_options(words), "turn_open": False,
-                                           "task": "", "said": "", "ended_turn_at": 0, "seen": False}
+                                           "task": "", "said": "", "ended_turn_at": 0, "seen": False, "stopped": False}
         if name == "SessionStart" and ev.get("source") != "compact":
-            rec.update(turn_open=False, task="", said="", ended_turn_at=0, seen=False)
+            rec.update(turn_open=False, task="", said="", ended_turn_at=0, seen=False, stopped=False)
             old = None
             if ev.get("source") == "resume":
                 key = sid if sid in data["before"] else next((k for k, r in data["before"].items() if r.get("resume_as") == sid), None)
                 old = data["before"].pop(key, None)
             if old:                 # it is back, by us or by your own hand
-                rec.update({k: old[k] for k in ("turn_open", "task", "said", "ended_turn_at", "seen") if k in old})
+                rec.update({k: old[k] for k in ("turn_open", "task", "said", "ended_turn_at", "seen", "stopped") if k in old})
                 if old.get("at_save"):          # until the next save, a second restart rebuilds the same tabs: the place still holds
                     rec.setdefault("at_save", old["at_save"])
                 if row["@comeback_id"] == sid:
@@ -398,14 +399,14 @@ def hook():
                    transcript=str(ev.get("transcript_path") or rec.get("transcript") or ""))
         prompt = str(ev.get("prompt") or "").strip()
         if name == "UserPromptSubmit":
-            rec["turn_open"] = True
+            rec["turn_open"], rec["stopped"] = True, False
             if prompt and not prompt.startswith("<"):           # "<" is Claude Code talking to itself
                 rec["task"] = plain(prompt)
         elif name == "Stop":
             agents = [t for t in ev.get("background_tasks") or [] if t.get("type") not in ("shell", "monitor")]
-            rec.update(turn_open=bool(agents), said=plain(ev.get("last_assistant_message")), ended_turn_at=now, seen=False)
+            rec.update(turn_open=bool(agents), said=plain(ev.get("last_assistant_message")), ended_turn_at=now, seen=False, stopped=False)
         elif name in ("Interrupt", "StopFailure"):
-            rec.update(turn_open=False, ended_turn_at=now, seen=name == "Interrupt")
+            rec.update(turn_open=False, ended_turn_at=now, seen=name == "Interrupt", stopped=name == "Interrupt")
     if row["@comeback_id"]:
         show_status(pane, pid, status)
 
@@ -430,10 +431,14 @@ def show_status(pane, pid, rec):
             for key, value in (("state", "needs"), ("why", CUT_OFF), ("who", "main"), ("since", int(time.time())), ("task", rec.get("task") or "")):
                 put(key, value)
         elif there and rec.get("ended_turn_at"):
-            for key, value in (("state", "done"), ("why", ""), ("since", rec["ended_turn_at"]), ("task", rec.get("task") or "")):
+            # The sidebar tells a turn that you stopped from one that finished by these words, and asks you to check only the second.
+            for key, value in (("state", "done"), ("why", STOPPED if rec.get("stopped") else ""), ("since", rec["ended_turn_at"]), ("task", rec.get("task") or "")):
                 put(key, value)
-            if not said:                # else the sidebar put it back itself, without the lines that it lists apart
-                put("said", rec.get("said") or "")
+            # The sidebar may have put an answer back itself, without the lines that it lists apart. That one stays when it is the same
+            # answer: the sidebar keeps the one of the last finish, and ours can be of a later request that you stopped.
+            flat, ours = lambda text: " ".join(text.split()).rstrip("…").rstrip(), rec.get("said") or ""
+            if not said or (ours and not flat(ours).startswith(flat(said)[:40])):
+                put("said", ours)
             if rec.get("seen"):
                 put("seen", rec["ended_turn_at"])
         tmux(*[word for one in cmd for word in one + [";"]][:-1])
