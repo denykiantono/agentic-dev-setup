@@ -24,7 +24,7 @@
    git log v2.3.0..v2.4.0
  3 lint-rules                  8m
    Working · reading files
- ↓ Finished 1, below
+ ↓ 1 finished, below
 
  n next who needs you
  v next view  f whole window

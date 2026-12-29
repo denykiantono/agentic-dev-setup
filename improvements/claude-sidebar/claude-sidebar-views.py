@@ -1519,8 +1519,9 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0):
         states = [claudes[what] for what in dict.fromkeys(out) if what in claudes]
         word = next((state for state in ("needs", "done") if state in states), None)
         c.cells[edge] = c.blank()
-        if word:
-            c.put(1, edge, cut("%s %s %d, %s" % (arrow, WORDS[word], states.count(word), where), c.cols - 2), fg="w_" + word, bold=True)
+        if word:                                             # in the words of the first row and of For you: "2 need you", "1 finished"
+            n = states.count(word)
+            c.put(1, edge, cut("%s %s, %s" % (arrow, "%d need%s you" % (n, "s" if n == 1 else "") if word == "needs" else "%d finished" % n, where), c.cols - 2), fg="w_" + word, bold=True)
         else:
             c.put(1, edge, cut("%s %s %s" % (arrow, plural(len(states), "Claude") if states else "%d more" % len(set(out)) if out else "more", where), c.cols - 2), fg="BODY", bold=True)
     return limit

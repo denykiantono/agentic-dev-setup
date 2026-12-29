@@ -3592,11 +3592,20 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
             text, everyone = c.text(), [a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"] if view == "list" or not a["away"]]
             seen = [what for y0, y1, what in c.spans if what.startswith("%") and y0 >= 1 and y1 <= rows - 2]
             out, edges = [a for a in everyone if a["target"] not in seen], [line for line in text if re.match(" [↑↓]", line)]
-            claudes, needing = [int(n) for line in edges for n in re.findall(r"(\d+) Claudes?", line)], sum(int(n) for line in edges for n in re.findall(r"Needs you (\d+)", line))
+            claudes, needing = [int(n) for line in edges for n in re.findall(r"(\d+) Claudes?", line)], sum(int(n) for line in edges for n in re.findall(r"(\d+) needs? you", line))
             w.record(bool(edges) == bool(out) and needing == sum(a["status"] == "needs" for a in out) and (len(claudes) < len(edges) or sum(claudes) == len(out)),
                      f"a scrolled picture says how many need you out of sight, and where it counts Claudes they are all that are not in view: {view}, {rows} rows, on {cursor}", f"{len(seen)} of {len(everyone)}\n" + "\n".join(text))
             cut_ = [text[y] for y0, y1, what in c.spans if what.startswith("%") and what not in seen for y in range(max(y0, 1), min(y1, rows - 2)) if text[y].strip() and not re.match(" [↑↓]", text[y])]
             w.same(f"and nothing of a Claude that is not in view whole is drawn: {view}, {rows} rows, on {cursor}", cut_, [])
+    edge = {}
+    for label, data, view, rows, cursor, top in (("two that need you", kept("busy"), "overview", 40, "%11", 0), ("one that needs you", kept("ordinary"), "overview", 20, "%5", 0),
+                                                 ("one that finished", kept("busy"), "list", 30, None, 9), ("others", kept("busy"), "overview", 40, None, 0)):
+        c = v.picture(data, 34, rows, view, "dark", "lively", 0, cursor, True, True, top)
+        edge[label] = [("".join(cell[0] for cell in row).strip(), {(fg, on) for sign, fg, _, on in row if sign.strip()}) for row in grid_of(c.lines()) if re.match(" [↑↓]", "".join(cell[0] for cell in row))
+                       and not re.search(r"\d Claudes? above", "".join(cell[0] for cell in row))]
+    w.same("the row that says who is out of sight uses the words of the first row and of For you, in the colour of that status, and counts the others as Claudes", edge,
+           {"two that need you": [("↑ 2 need you, above", {(v.DARK["w_needs"], "b")})], "one that needs you": [("↑ 1 needs you, above", {(v.DARK["w_needs"], "b")})],
+            "one that finished": [("↓ 1 finished, below", {(v.DARK["w_done"], "b")})], "others": [("↓ 3 Claudes below", {(v.DARK["BODY"], "b")})]})
 
     # the whole window
     c = v.picture(kept("busy"), 163, 30, "overview", "dark", "lively", 4)

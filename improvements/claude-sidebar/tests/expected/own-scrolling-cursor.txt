@@ -1,5 +1,5 @@
 Overview  List   For you 11
- ↑ Needs you 2, above
+ ↑ 2 need you, above
 
  Finished  rust-practice      25m
    not checked  1 file +140 −0
