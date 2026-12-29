@@ -8,7 +8,7 @@ Nothing of yours is touched: everything happens in a temporary home folder, on t
 servers of its own. The sidebar is put there by the real installer, so that is tested too.
 Claude and Ghostty are simulated: events are sent by hand and another tmux plays the terminal.
 """
-import base64, importlib.machinery, importlib.util, json, os, platform, re, shlex, shutil, statistics, subprocess, sys, tempfile, threading, time
+import base64, fcntl, importlib.machinery, importlib.util, json, os, platform, re, shlex, shutil, statistics, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -456,6 +456,12 @@ def hooks(w):
         w.same(f"{name} with fields of another shape still says {want}: {json.dumps(more)}", w.state(two), want)
 
 
+    m = load_program(w, "claude_sidebar_hooks")
+    m.doing = lambda *_: 1 // 0
+    found = m.event({"hook_event_name": "PreToolUse", "tool_name": "Read", "session_id": "s1", "cwd": "/srv"}, 0)
+    w.same("also when working out the details fails altogether", (found["what"], found["agent"], found["sid"], "doing" in found), ("before_tool", "main", "s1", False))
+
+
 def map_(w):
     """The Map view, and the mouse."""
     w.session("client-app", "dev", "cmd")
@@ -840,8 +846,12 @@ def turns(w):
     w.check("nor one that waits for a usage limit and goes on by itself", lambda: "It is still working" in w.left())
     time.sleep(0.3)
     w.same("which stays as it was, also when you press it twice", (w.state("alpha:four.1"), w.option("alpha:four.1", "paused")), ("work", "1"))
-    w.claude("alpha:four.1", "needs", "Fourth task", 1, "Your limit is over. Press Enter to go on", kind="", paused="", until="")
+    w.claude("alpha:four.1", "needs", "Fourth task", 1, "Tea or coffee?", kind="", paused="", until="")
     until(lambda: w.word("5 four") == "Needs you")
+    w.type("d")
+    w.check("nor one whose question was stored by an older version, which did not say that it is one", lambda: "It still needs an answer" in w.left() and w.state("alpha:four.1") == "needs")
+    w.claude("alpha:four.1", "needs", "Fourth task", 1, "Your limit is over. Press Enter to go on", kind="", paused="", until="", sid="talk-four")
+    until(lambda: "Your limit is over" in w.flat())
     w.type("d")
     w.check("one that stopped for any other reason can be dismissed, whatever the words are", lambda: w.word("5 four") == "Idle")
     w.type("d")
@@ -1456,7 +1466,7 @@ def moment(states, here=0):
     # What load() and facts() add to that. Nothing in it draws anything today.
     more = {"kind": "", "command": "", "sid": "", "asked": 0, "told": True, "paused": False, "until": 0, "checked": 0, "context": None, "work": "edit", "doing": "", "did": [], "step": "",
             "steps": None, "touched": [0, 0], "folder": "/srv/shop", "top": "/srv/shop", "branch": "main", "shares": "", "quiet": 0, "waits": False, "overdue": None, "moved": 0, "was": "",
-            "away": False, "approved": 0, "changed": [], "asks": [], "entry": ""}
+            "away": False, "approved": 0, "unanswered": 0, "changed": [], "asks": [], "entry": ""}
     for i, state in enumerate(states):
         at, (tab, title) = min(i * 4 // len(states), len(sessions)), WORK[i]
         if at == len(sessions):
@@ -1582,6 +1592,9 @@ def rows_(w):
             sidebar(asks, cursor="%0").picture(34, 47)
             took.append(time.perf_counter() - started)
         w.record(statistics.median(took) < 0.05, f"a command of 1500 letters {label} is drawn in {statistics.median(took) * 1000:.1f} ms", str(took))
+    started = time.perf_counter()
+    m.wrap("ab " * 4000, 30, 4)
+    w.record(time.perf_counter() - started < 0.5, f"and 4000 words are cut to four lines in {(time.perf_counter() - started) * 1000:.0f} ms")
     w.same("a long word is broken where the line is full, also when signs are two columns wide or have none", [m.pieces(word, 4) for word in ("abcdefghij", "ab漢字cd", "e\u0301" * 5, "abcd", "")],
            [["abcd", "efgh", "ij"], ["ab漢", "字cd"], ["e\u0301" * 4, "e\u0301"], ["abcd"], [""]])
     late = moment(["needs", "needs", "work"], here=2)
@@ -1751,6 +1764,14 @@ def facts_(w):
     calls = [("Edit", {"file_path": "/a"}), ("Write", {"file_path": "/b"}), ("Edit", {"file_path": "/a"}), ("Bash", {"command": "x"}), ("Bash", {"command": "y"}), ("Read", {"file_path": "/c"})]
     fire("PostToolBatch", tool_calls=[{"tool_name": tool, "tool_input": given} for tool, given in calls])
     fire("PostToolBatch", tool_calls=[{"tool_name": "Edit", "tool_input": {"file_path": "/helper"}}], agent_id="helper1")
+    turn, took = os.open(next(w.home.glob(f".local/state/claude-sidebar/facts-inner-*/panes/{one}.lock")), os.O_RDWR), []
+    fcntl.flock(turn, fcntl.LOCK_EX)
+    for more in (dict(agent_id="helper1"), {}):
+        started = time.perf_counter()
+        fire("PostToolBatch", tool_calls=[], **more)
+        took.append(time.perf_counter() - started)
+    os.close(turn)
+    w.record(took[1] - took[0] > 0.5, "the tools of helpers do not wait for each other, because they change no status. Those of the Claude itself wait for their turn", str(took))
     w.same("the files it changed and the number of its commands since your request are counted", w.kept(one)["touched"], {"files": ["/a", "/b"], "commands": 2})
 
     w.same("a made-up moment for the checks has everything that a real one has", (sorted(moment(["work"])["agents"][0]), sorted(moment([]))), (sorted(w.facts()["one"]), sorted(w.facts()[""])))
@@ -1918,9 +1939,9 @@ def limit_(w):
         fail(text, error=error)
         w.same(f"{label} needs you", options("state", "why", "paused", "until"), ("needs", "stopped: " + error.replace("_", " "), "", ""))
     times = json.loads(w.ask_program("json.dumps([m.next_time(text, now) - now for now in [int(time.mktime((2026, 3, 3, 15, 0, 0, 0, 0, -1)))] for text in "
-                                     "('3:45pm', '12am', '17:30 (Europe/Oslo)', '2:58pm', 'Wed 1:00am', 'Tue 9am', 'Mon 12:00am', 'soon', '25:00', '7')])"))
-    w.same("times are read as people write them; 0 where there is none, or it is a day or more away",
-           [t if t > -10 ** 6 else 0 for t in times], [2700, 32400, 9000, -120, 36000, 0, 0, 0, 0, 0])
+                                     "('3:45pm', '12am', '17:30 (Europe/Oslo)', '2:58pm', 'Wed 1:00am', 'Tue 9am', 'Mon 12:00am', 'soon', '25:00', '7', '3:45\u2026', '3:45 \u2026', '3:45p\u2026')])"))
+    w.same("times are read as people write them; 0 where there is none, where it is cut off, or when it is a day or more away",
+           [t if t > -10 ** 6 else 0 for t in times], [2700, 32400, 9000, -120, 36000] + [0] * 8)
 
     # how it goes on
     hit = lambda: fail(f"You've hit your session limit · resets {clock(7200)}")
@@ -2094,10 +2115,17 @@ def limit_(w):
     w.same("a conversation that grows is a sign of life", (w.facts(900)["one"]["quiet"], w.facts(1100)["one"]["quiet"] // 10), (0, 70))
     screen(one, "> ", "  Continuing shortly")
     w.same("a quiet one that says it waits is Paused", [w.facts(1100)["one"][key] for key in ("status", "quiet")], ["paused", 0])
+    screen(one, "> ", f"  Continuing automatically at {clock(-3600)}")
+    until(lambda: "automatically" in w.inner("capture-pane", "-p", "-t", one))
+    os.utime(talk, (time.time() - 7200, time.time() - 7200))
+    file_ = next(w.home.glob(f".local/state/claude-sidebar/limit-inner-*/panes/{one}.json"))
+    os.utime(file_, (time.time() - 7200, time.time() - 7200))
+    w.same("but not when the time that still stands there is over: then it is quiet", [w.facts()["one"][key] for key in ("status", "waits")] + [w.facts()["one"]["quiet"] // 100], ["work", False, 72])
+    screen(one, "> ", "  Continuing shortly")
     since = w.option(two, "since")
     w.inner("set", "-p", "-t", two, "@claude_seen", since)
     w.same("looking at an answer does not make it less Finished", w.facts()["two"]["status"], "done")
-    w.inner("set", "-p", "-t", two, "@claude_checked", str(int(since) - 1))
+    w.inner("set", "-p", "-t", two, "@claude_checked", str(int(since) - 3))      # one or two seconds are the same finish: see "started again" in the group store
     w.same("nor does a check of the answer before it", w.facts()["two"]["status"], "done")
     w.inner("set", "-p", "-t", two, "@claude_checked", since)
     w.same("checked work is Your turn, and Idle twelve hours later, with your request still there", [(k["two"]["status"], k["two"]["task"]) for k in (w.facts(), w.facts(13 * 3600))], [("turn", "Go"), ("idle", "Go")])
@@ -2115,8 +2143,9 @@ def limit_(w):
     w.inner("kill-pane", "-t", four)
     w.facts()
     w.record(left.exists(), "the notes of a pane stay for a minute after it is gone, because a new pane can be younger than the last look")
+    w.record(left.with_suffix(".lock").exists(), "(as does the file with which its hooks took turns)")
     w.facts(100)
-    w.record(not left.exists(), "and are removed after that")
+    w.same("and both are removed after that", [path.name for path in left.parent.glob(f"{four}.*")], [])
     file = w.home / f".local/state/claude-sidebar/{left.parents[1].name}/panes/{one}.json"
     whole = json.loads(file.read_text())
     file.write_text(json.dumps(dict(whole, doing=5, steps="x", planned=5)))
@@ -2172,15 +2201,27 @@ def store_(w):
     wrong, value = set_("colour", "light"), set_("theme", "blue")
     w.record(wrong.returncode == 1 and all(name in wrong.stderr for name in usual), "a wrong name fails, and names the ones there are", wrong.stderr)
     w.record(value.returncode == 1 and "dark, light, plain, none" in value.stderr and shown()["theme"] == "light", "a wrong value too, and changes nothing", value.stderr)
+    wrong, name = set_("colour"), set_("theme")
+    w.record(wrong.returncode == 1 and all(name in wrong.stderr for name in usual), "a wrong name without a value fails in the same way", wrong.stdout + wrong.stderr)
+    w.record(name.returncode == 0 and name.stdout.startswith("theme = light ") and "dark, light, plain, none" in name.stdout and "motion" not in name.stdout, "and a right one shows that setting, with what it can be", name.stdout)
     chosen.write_bytes(b"# mine\ntheme = pink\nmotion=CALM   # less busy\nround_labels\n\xff\xfe = no\nfor_you = \n=\nround_labels = no\nshape = round\n")
     w.same("spoiled lines and unknown names are skipped", shown(), dict(usual, motion="calm", round_labels="no"))
     set_("motion", "still")
     set_("for_you", "on")
     w.same("your remarks and all other lines stay when one is changed", chosen.read_bytes(),
            b"# mine\ntheme = pink\nmotion = still  # less busy\nround_labels\n\xff\xfe = no\nfor_you = on\n=\nround_labels = no\nshape = round\n")
+    if os.geteuid():                        # nothing is forbidden to root
+        before = chosen.read_bytes()
+        chosen.chmod(0)
+        failed = set_("motion", "calm")
+        chosen.chmod(0o600)
+        w.record(failed.returncode == 1 and "Could not read" in failed.stderr and chosen.read_bytes() == before, "a file that cannot be read is not replaced", failed.stdout + failed.stderr)
+    chosen.write_text("# x\n" * 40000 + "theme = light\n")
+    set_("motion", "calm")
+    w.same("nor is a long one cut", len(chosen.read_text().splitlines()), 40002)
     chosen.unlink()
     chosen.mkdir()
-    w.same("a folder in place of that file stops nothing", (shown(), set_("theme", "light").returncode), (usual, 1))
+    w.same("a folder in place of that file stops nothing, and nothing is left beside it", (shown(), set_("theme", "light").returncode, os.listdir(chosen.parent)), (usual, 1, ["settings"]))
     chosen.rmdir()
 
     # many writers
@@ -2228,8 +2269,16 @@ def store_(w):
     finish("t2", said=block)
     w.same("the same ask in the next answer is not kept twice", len(kept()["left"]), 2)
     fire("UserPromptSubmit", "t2", prompt="x")
-    fire("Stop", "t2", last_assistant_message=block.replace("live", "out"), background_tasks=[{"type": "subagent"}])
-    w.same("nothing is kept before it is really finished", len(kept()["left"]), 2)
+    for _ in range(2):
+        fire("Stop", "t2", last_assistant_message=block.replace("live", "out"), background_tasks=[{"type": "subagent"}])
+    w.same("nothing is kept before it is really finished, so until then it stays in the answer", (len(kept()["left"]), "Say when it may go out" in options("said", tab="t2")[0]), (2, True))
+    fire("UserPromptSubmit", "t2", prompt="Also this")
+    fire("Stop", "t2", last_assistant_message="All done.")
+    w.same("at the finish it is, once, also when the last answer does not say it again", ([one["text"] for one in kept()["left"]][2:], options("said", tab="t2")), (["Say when it may go out"], ("All done.",)))
+    fire("UserPromptSubmit", "t2", prompt="x")
+    fire("Stop", "t2", last_assistant_message="All done.")
+    w.same("and not at the one after that", len(kept()["left"]), 3)
+    do("m.edit_store(data['socket'], lambda kept: kept['left'].pop(), now)")
     w.same("the list gives each Claude its own asks", (w.facts()["t2"]["asks"], w.facts()["t3"]["asks"]), (["Say when it may go live"], []))
     cases = [("in a block of code", "Write it like this:\n```\nFor you:\n- ask: x\n```\nOk.", []), ("in a block that shows a block", "````\n```\nFor you:\n- ask: x\n```\nFor you:\n- ask: y\n````", []),
              ("in a block that is never closed", "~~~\nFor you:\n- ask: x", []), ("after such a block", "```\nx\n```\n## For you:\n- note: y", [("note", "y")]),
@@ -2260,11 +2309,16 @@ def store_(w):
     time.sleep(1.1)                 # the time of a finish is in whole seconds
     finish("t3")
     w.same("a newer finish is Finished again", (status("t3"), "talk-t3" in kept()["work"], watched()["t3"]), ("done", True, "done"))
-    stale = do(f"m.check_work(data, '{panes['t3']}', now)", before=f"m.tmux('set', '-p', '-t', '{panes['t3']}', '@claude_since', '{int(time.time()) + 50}', server=m.SERVER)")
-    w.same("one that finished again since the list looked is not marked", (stale, options("checked", tab="t3")), (True, ("",)))
+    later = int(time.time()) + 50           # of a finish that came after the look, on the pane and in the store
+    stale = do(f"m.check_work(data, '{panes['t3']}', now)", before=f"(m.tmux('set', '-p', '-t', '{panes['t3']}', '@claude_since', '{later}', server=m.SERVER), m.edit_store(data['socket'], lambda kept: kept['work']['talk-t3'].update(since={later}), now))")
+    w.same("one that finished again since the list looked is not marked, and its entry stays", (stale, options("checked", tab="t3"), "talk-t3" in kept()["work"], today()["checked"]), (False, ("",), True, done_before + 1))
     finish("t3")
     again = do("(m.edit_store(data['socket'], lambda kept: kept['work']['talk-t3'].update(since=int(now) + 60), now), m.check_work(data, 'talk-t3', now), 'talk-t3' in m.read_json(m.store_file(data['socket']))['work'])[2]")
     w.same("nor does a newer entry go with the older one", again, True)
+    finish("t3")
+    do("m.edit_store(data['socket'], lambda kept: kept['work'].pop('talk-t3'), now)")
+    before = today()["checked"]
+    w.same("a finish that could not be written down can be checked too, and counts once", (do(f"m.check_work(data, '{panes['t3']}', now)"), options("checked", tab="t3") == options("since", tab="t3"), today()["checked"] - before), (True, True, 1))
     for tab in ("t4", "t5", "t6"):
         do(f"m.check_work(data, '{panes[tab]}', now)")
     for tab in list(panes)[1:]:
@@ -2287,9 +2341,17 @@ def store_(w):
     w.same("it comes back by itself when it asks something", (options("away", "state", tab="t4"), w.facts()["t4"]["away"], watched()["t4"]), (("", "needs"), False, "needs"))
     w.same("a question cannot be put away", (away("t4"), options("away", tab="t4")), ("It still needs an answer", ("",)))
     race = do(f"m.put_away(data, '{panes['t4']}')", before=f"data['agents'][[a['window'] for a in data['agents']].index('t4')].update(status='work', kind='')")
-    w.same("also not when it asked just after the list looked", (race, options("away", tab="t4")), ("", ("",)))
+    w.same("also not when it asked just after the list looked", (race, options("away", tab="t4")), ("It changed just now. Try it again", ("",)))
     put("away", str(os.getpid()), tab="t4")
     w.same("and a mark that is there anyway hides no question", (w.facts()["t4"]["away"], watched()["t4"]), (False, "needs"))
+    fire("PermissionRequest", "t4", tool_name="Bash", tool_input={"command": "make"})
+    screen("t4", "> ", "  esc to interrupt")
+    until(lambda: "esc to" in w.inner("capture-pane", "-p", "-t", panes["t4"]))
+    approved = do(f"m.put_away(data, '{panes['t4']}')", before="m.note_answers(data, now)")
+    w.same("one whose question you have answered can be, while it is at work with that", (approved, options("away", "state", tab="t4"), w.facts()["t4"]["away"], watched()["t4"]), ("", (str(os.getpid()), "needs"), True, "work"))
+    fire("PermissionRequest", "t4", tool_name="Bash", tool_input={"command": "make install"})
+    screen("t4", "> ")
+    w.same("and its next question brings it back", (options("away", "answered", tab="t4"), watched()["t4"]), (("", ""), "needs"))
     fire("PostToolBatch", "t4", tool_calls=[])
     away("t4")
     fire("Stop", "t4", last_assistant_message="Finished out of sight")
@@ -2347,7 +2409,31 @@ def store_(w):
     ask()
     do("m.note_answers(data, now)", before=f"m.tmux('set', '-p', '-t', '{panes['t5']}', '@claude_since', '5', server=m.SERVER)")
     w.same("a new request that came after the look is not marked as approved", options("answered", tab="t5"), ("",))
+    screen("t5", "> ", "  esc to interrupt")
+    until(lambda: "esc to int" in w.inner("capture-pane", "-p", "-t", panes["t5"]))
+    ask()
+    do("m.note_answers(data, now)")
+    early = options("answered", tab="t5")[0]
+    screen("t5", "Do you want to proceed?", "  Esc to cancel")
+    until(lambda: "proceed" in w.inner("capture-pane", "-p", "-t", panes["t5"]))
+    do("m.note_answers(data, now)")
+    w.same("a look just before the question was on the screen does not count as your answer", (early != "", options("answered", tab="t5")), (True, ("",)))
+    screen("t5", "> ", "  esc to interrupt")
+    until(lambda: "esc to int" in w.inner("capture-pane", "-p", "-t", panes["t5"]))
+    old_ones = home / ".local/state/claude-sidebar"
+    long_ago = time.time() - 15 * 86400
+    for name, notes, when in (("demo-0123abcd", [], long_ago), ("noted-0123abcd", [{"id": "1", "text": "Mine"}], long_ago), ("young-0123abcd", [], time.time()), ("no-store-0123abcd", None, long_ago), ("something-else", [], long_ago)):
+        (old_ones / name / "panes").mkdir(parents=True)
+        for path, text in (("panes/%0.json", "{}"), ("panes/%0.lock", ""), ("for-you.json", None if notes is None else json.dumps({"notes": notes, "last": {"x": {"task": "Old request", "since": int(when)}}}))):
+            if text is not None:
+                (old_ones / name / path).write_text(text)
+                os.utime(old_ones / name / path, (when, when))
     w.open("alpha")
+    there = lambda name: sorted(str(path.relative_to(old_ones / name)) for path in (old_ones / name).rglob("*"))
+    all_ = ["for-you.json", "panes", "panes/%0.json", "panes/%0.lock"]
+    w.check("when a list starts, what Claudes left 14 days ago in another tmux goes, and your notes there stay",
+            lambda: [there(name) for name in ("demo-0123abcd", "noted-0123abcd", "young-0123abcd", "no-store-0123abcd", "something-else")] == [[], ["for-you.json"], all_, [], all_]
+            and not (old_ones / "demo-0123abcd").exists() and "Old request" not in (old_ones / "noted-0123abcd/for-you.json").read_text() and "Mine" in (old_ones / "noted-0123abcd/for-you.json").read_text())
     ask()
     w.check("a list that is open does all this by itself", lambda: options("answered", tab="t5")[0])
     w.term("respawn-pane", "-k", "-t", "term", SLEEP)
@@ -2380,6 +2466,8 @@ def store_(w):
     entry = kept()["work"]["talk-t6"]
     w.same("a conversation that comes back in another tab takes its work with it", (entry["pane"], entry["ended"], entry["closed"], shelf()["t7"]), (panes["t7"], "", 0, "open"))
     w.same("and has its request and answer again", options("task", "said", "asked", "state", tab="t7"), ("Tidy the export", "Tidied", asked, "idle"))
+    note_ = do(f"[side := m.Sidebar(), setattr(side, 'data', data), side.dismiss('{panes['t7']}'), side.note][-1]")
+    w.same("d has nothing to bring back then", (note_, options("state", "seen", tab="t7")), ("It is already idle", ("idle", "")))
     fire("SessionEnd", "t6", reason="exit", session_id="talk-t6")
     w.same("an end that is told late by the tab it was in before does not end it", kept()["work"]["talk-t6"]["ended"], "")
     count = today()["finished"]
@@ -2387,6 +2475,9 @@ def store_(w):
     w.same("a finish without a new request is not counted after that either", today()["finished"], count)
     fire("UserPromptSubmit", "t7", session_id="talk-t6", prompt="Go on")
     w.same("work that you did not check stays while its Claude works on", shelf()["t7"], "working")
+    fire("PermissionRequest", "t7", session_id="talk-t6", tool_name="Bash", tool_input={"command": "ls"})
+    w.same("also while it needs you, and it says so", shelf()["t7"], "needs")
+    fire("PostToolBatch", "t7", session_id="talk-t6", tool_calls=[])
     w.same("and can be checked then", (do("m.check_work(data, 'talk-t6', now)"), options("checked", "state", tab="t7"), "talk-t6" in kept()["work"]), (True, ("", "work"), False))
     fire("Stop", "t7", session_id="talk-t6", last_assistant_message="Went on")
 
@@ -2396,6 +2487,11 @@ def store_(w):
     w.same("a tab that is gone is closed, and its work stays", (shelf()["t8"], kept()["work"]["talk-t8"]["closed"] > 0, kept()["work"]["talk-t9"]["closed"]), ("closed", True, 0))
     young = do(f"data['panes'].remove('{panes['t9']}') or [a.update(sid='') for a in data['agents']] and m.kept_for_you(data, now) and 0")
     w.same("a tab that is only missing from the last look is not", (young, kept()["work"]["talk-t9"]["closed"]), (0, 0))
+    fire("SessionStart", "t12", source="resume", session_id="talk-t8")
+    entry = kept()["work"]["talk-t8"]
+    w.same("a conversation whose tab was closed takes its work with it too when you open it again", (entry["pane"], entry["ended"], entry["closed"], shelf()["t12"]), (panes["t12"], "", 0, "open"))
+    w.inner("kill-pane", "-t", panes["t12"])
+    w.same("and when that tab goes as well, it is closed again", shelf()["t8"], "closed")
     w.same("you can check it all the same", (do("m.check_work(data, 'talk-t8', now)"), "talk-t8" in kept()["work"]), (True, False))
     finish("t10", "Sort the bills")
     w.inner("kill-pane", "-t", panes["t10"])
@@ -2463,6 +2559,23 @@ def store_(w):
         w.facts(200)
         w.same("after three minutes, what did not come back is closed, and what did is not", [kept()["work"][key]["closed"] > 0 for key in ("talk-t9", "talk-t11")], [False, True])
         w.same("and checking that reaches the living Claude", (do("m.check_work(data, 'talk-t9', now)"), options("checked", tab="back") == options("since", tab="back"), w.facts()["one"]["status"]), (True, True, "turn"))
+        count = today()["checked"]
+        for apart in (0, 2):                    # seconds between the finish that was checked and the one that is put back
+            fire("SessionEnd", "back", session_id="talk-t9", reason="exit")
+            fire("SessionStart", "back", source="resume", session_id="talk-t9")
+            since = str(kept()["last"]["talk-t9"]["since"] + apart)
+            for key, value in (("state", "done"), ("since", since), ("seen", since)):
+                put(key, value, tab="back")     # what claude-comeback puts back after a restart
+            w.same(f"work that you checked before a restart is not Finished again, with {apart} seconds between the two times",
+                   (w.facts()["one"]["status"], watched()["one"], do(f"m.check_work(data, '{panes['back']}', now)"), today()["checked"] - count), ("turn", "idle", False, 0))
+        fire("UserPromptSubmit", "back", session_id="talk-t9", prompt="More")
+        fire("Stop", "back", session_id="talk-t9", last_assistant_message="Two")
+        w.same("but the next finish is", w.facts()["one"]["status"], "done")
+        fire("SessionStart", "back", source="resume", session_id="talk-t9")
+        since = str(kept()["last"]["talk-t9"]["since"])
+        for key, value in (("state", "done"), ("since", since)):
+            put(key, value, tab="back")
+        w.same("also after a restart", w.facts()["one"]["status"], "done")
     finally:
         w.names["inner"], w.env["CLAUDE_SIDEBAR_SERVER"] = inner, inner
 
@@ -2489,14 +2602,14 @@ def change(w):
     git("add", "one.txt")
     (shop / "two.txt").write_text("changed before\n")
     (shop / "unknown.txt").write_text("there before\n")
-    w.session("alpha", "home", "one", "two", "three", folder=shop)
+    w.session("alpha", "home", "one", "two", "three", "four", folder=shop)
     panes = dict(line.split() for line in w.inner("list-panes", "-s", "-t", "alpha", "-F", "#{window_name} #{pane_id}").splitlines())
     file = lambda: next(home.glob(f".local/state/claude-sidebar/{w.names['inner']}-*/for-you.json"))
     entry = lambda tab="one": m.shaped(json.loads(file().read_text()))["work"].get("talk-" + tab, {})
     fire = lambda name, tab="one", env=None, cwd=shop / "src", **more: w.fire(panes[tab], name, env=env, session_id="talk-" + tab, cwd=str(cwd), **more)
     changed = lambda tab="one": w.option(panes[tab], "changed")
-    base = lambda tab="one": (w.kept(panes[tab]) or {}).get("base")
-    check = lambda tab="one": w.ask_program(f"(lambda data: (m.facts(data, time.time()), m.check_work(data, '{panes[tab]}', time.time())))(m.load())")
+    base = lambda tab="one": (lambda found: found if found.get("at") else None)((w.kept(panes[tab]) or {}).get("base") or {})     # None while it is still being made
+    check = lambda tab="one", before="None", one=None: w.ask_program(f"(lambda data: (m.facts(data, time.time()), {before}, m.check_work(data, '{one or panes[tab]}', time.time())))(m.load())").split()[-1].rstrip(")")
 
     def ask(tab="one", **more):
         """A request, and the wait for what a hook leaves running. Claude needs longer than that before it changes something."""
@@ -2510,10 +2623,10 @@ def change(w):
         """A finish, the wait until its change is counted, and what its entry says then."""
         before = len(counted())
         fire("Stop", tab, last_assistant_message="Done", **more)
-        w.wait_for("the size of the change", lambda: len(counted()) > before, 15)
+        w.wait_for("the size of the change", lambda: len(counted()) > before, 25)
         return entry(tab)["size"]
 
-    for tab in ("one", "two", "three"):
+    for tab in ("one", "two", "three", "four"):
         fire("SessionStart", tab, source="startup")
     before = git("status", "--porcelain"), git("diff", "--cached"), (shop / ".git/index").read_bytes(), git("stash", "list")
     (shop / ".git/hooks").mkdir(exist_ok=True)
@@ -2558,10 +2671,13 @@ def change(w):
     ask()
     ask("two")
     (shop / "one.txt").write_text("both\n")
+    apart = home / "repositories/apart"
+    apart.mkdir()
     fire("PostToolBatch", "two", tool_calls=[])
+    fire("PostToolBatch", "three", tool_calls=[], cwd=apart)
     size = finish()
-    w.same("another Claude that worked in the same checkout meanwhile is named beside the size", (size, entry()["shares"], w.facts()["one"]["shares"]), ([1, 1, 1], ["two"], "two"))
-    w.same("one that did nothing there since then is not", "three" in entry()["shares"], False)
+    w.same("another Claude that worked in the same checkout meanwhile is named beside the size, but not one that worked elsewhere, nor one that did nothing since then",
+           (size, entry()["shares"], w.facts()["one"]["shares"]), ([1, 1, 1], ["two"], "two"))
     git("switch", "-qc", "other")
     w.same("after a change of branch there is no size", (finish(), changed()), ([], ""))
     git("switch", "-q", "main")
@@ -2605,12 +2721,43 @@ def change(w):
     ask("three", cwd=bare)
     w.same("also not of a part of the work, when Git came later", finish("three", cwd=bare), [])
 
+    # what is counted from where, when you check at another moment than between two requests
+    git("checkout", "-q", "-f", "main")
+    git("reset", "-q", "--hard")
+    check()
+    parts = [shop / f"part-{n}.txt" for n in range(6)]
+    write = lambda *numbers: [parts[n].write_text("x\n") for n in numbers]
+    ask()
+    write(0)
+    finish()
+    fire("UserPromptSubmit", prompt="And the rest")
+    w.same("work can be checked while its Claude is at work with your next request", (entry()["size"], check(one="talk-one"), entry()), ([1, 1, 0], "True", {}))
+    w.wait_for("the files as they were at the check", base)
+    write(1, 2)
+    w.same("what it does after that is counted from your check on", finish(), [2, 2, 0])
+    fire("UserPromptSubmit", prompt="And one more")
+    write(3)
+    w.same("and stays counted at the next finish", finish(), [3, 3, 0])
+    later = int(time.time()) + 50
+    stale = check(before=f"m.tmux('set', '-p', '-t', '{panes['one']}', '@claude_since', '{later}', server=m.SERVER), m.edit_store(data['socket'], lambda kept: kept['work']['talk-one'].update(since={later}), time.time())")
+    w.same("a check that comes too late, because it finished again, leaves the count as it is", (stale, base() is not None, bool(entry())), ("False", True, True))
+    ask()
+    write(4)
+    w.same("so nothing is missing from the next one", finish(), [4, 4, 0])
+    check()
+    fire("UserPromptSubmit", prompt="<task-notification>x")
+    w.check("a turn that Claude Code starts itself is counted from its start too", base)
+    write(5)
+    finish()
+    ask()
+    (shop / "one.txt").write_text("a small thing\n")
+    w.same("and what it did is still in the count after your next request", finish()[:1], [2])
+
     # it takes time, and Claude does not wait for it
     slow.mkdir()
     (slow / "git").write_text(f"#!/bin/sh\nsleep ${{SLOW:-0.6}}\nexec {shlex.quote(shutil.which('git'))} \"$@\"\n")
     (slow / "git").chmod(0o755)
     held = dict(w.hook_env(panes["one"]), PATH=str(slow) + os.pathsep + w.env["PATH"])
-    git("checkout", "-q", "-f", "main")
     check()
     ask()
     (shop / "one.txt").write_text("slowly\n")
@@ -2641,10 +2788,10 @@ def change(w):
     w.same("a conversation that comes back counts on from where it was", (base(), "tree" in before), (before, True))
     finish()
     check()
-    fire("UserPromptSubmit", prompt="Quick", env=dict(held, SLOW="0.3"))
+    fire("UserPromptSubmit", prompt="Quick", env=dict(held, SLOW="0.9"))
     early = base()
     size = finish()
-    w.same("a very quick answer waits for the files as they were, and its hook does not", (early, size, "tree" in base()), (None, [], True))
+    w.same("a very quick answer waits for the files as they were, as long as that can take, and its hook does not", (early, size, "tree" in base(), "tree" in entry()["base"]), (None, [], True, True))
     (shop / "large.txt").write_text("x\n" * 600000)
     w.same("a file of more than a megabyte counts, without its lines", finish(), [1, 0, 0])
     folder, began = str(shop), time.monotonic()
