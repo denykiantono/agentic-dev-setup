@@ -2085,8 +2085,8 @@ def limit_(w):
     w.same("the list knows its steps, what it does and what it touched",
            {key: known["one"][key] for key in ("steps", "did", "step", "work", "doing", "touched")}, {"steps": [1, 2], "did": ["Read it"], "step": "Change it", "work": "test", "doing": "running tests", "touched": [1, 0]})
     fire("Stop", two, last_assistant_message="Done", cwd=str(shop))
-    known = w.facts()
-    w.same("one that is finished is not in the way of anybody", [known[tab]["shares"] for tab in ("one", "two")], ["", ""])
+    w.same("one that is finished is not in the way of anybody", w.facts()["one"]["shares"], "")
+    w.check("but it still says who worked in the same checkout meanwhile", lambda: w.facts()["two"]["shares"] == "one")
     talk = Path(about(one)["transcript_path"])
     w.same("without a sign of life for ten minutes it is quiet, and it is still Working", (w.facts(590)["one"]["quiet"], w.facts(700)["one"]["quiet"] // 10, w.facts(700)["one"]["status"]), (0, 70, "work"))
     talk.write_text("{}")
@@ -2332,7 +2332,7 @@ def store_(w):
     ago(since=360)
     screen("t5", "> ", "  esc to interrupt")
     until(lambda: "esc to" in w.inner("capture-pane", "-p", "-t", panes["t5"]))
-    do("m.note_answers(data, now)", ahead=-300)
+    do("(m.note_answers(data, now), m.note_answers(data, now + 100))[0]", ahead=-300)           # twice from one look, as two lists do that are open side by side
     first = options("answered", tab="t5")[0]
     do("m.note_answers(data, now)")
     w.record(abs(int(first or 0) - time.time() + 300) < 10 and options("answered", tab="t5")[0] == first, "when the list first sees that you approved something, it keeps that time", first)
@@ -2516,7 +2516,12 @@ def change(w):
     for tab in ("one", "two", "three"):
         fire("SessionStart", tab, source="startup")
     before = git("status", "--porcelain"), git("diff", "--cached"), (shop / ".git/index").read_bytes(), git("stash", "list")
-    ask()
+    (shop / ".git/hooks").mkdir(exist_ok=True)
+    (shop / ".git/hooks/post-index-change").write_text(f"#!/bin/sh\necho x >> {shlex.quote(str(home / 'started-a-hook'))}\n")
+    (shop / ".git/hooks/post-index-change").chmod(0o755)
+    ask(env=dict(w.hook_env(panes["one"]), GIT_DIR="/nowhere", GIT_WORK_TREE="/nowhere", GIT_INDEX_FILE="/nowhere/index"))         # as when Claude itself was started by a hook of Git
+    w.record("tree" in base() and not (home / "started-a-hook").exists(), "what Claude's environment says about Git does not matter, and no hook of the repository is started", str(base()))
+    (shop / ".git/hooks/post-index-change").unlink()
     w.same("your files, what you have staged and your stashes stay as they are", (git("--no-optional-locks", "status", "--porcelain"), git("diff", "--cached"), (shop / ".git/index").read_bytes(), git("stash", "list")), before)
     w.same("nothing done: no numbers", (finish(), changed()), ([], ""))
     (shop / "one.txt").write_text("staged before\nand one more\n")
@@ -2573,6 +2578,12 @@ def change(w):
     (shop / "one.txt").write_text("changed here\n")
     w.same("nor when it went to another repository", finish(cwd=elsewhere), [])
     check()
+    git("checkout", "-q", "--detach")
+    git("worktree", "add", "-q", "--detach", str(home / "repositories/beside"))
+    ask()
+    (home / "repositories/beside/two.txt").write_text("changed there\n")
+    w.same("nor when it went to another folder of the same repository, at the same commit", finish(cwd=home / "repositories/beside"), [])
+    check()
     (elsewhere / "first.txt").write_text("a\nb\n")
     fire("SessionStart", "three", source="startup", cwd=elsewhere)
     ask("three", cwd=elsewhere)
@@ -2596,7 +2607,7 @@ def change(w):
 
     # it takes time, and Claude does not wait for it
     slow.mkdir()
-    (slow / "git").write_text(f"#!/bin/sh\nsleep 0.6\nexec {shlex.quote(shutil.which('git'))} \"$@\"\n")
+    (slow / "git").write_text(f"#!/bin/sh\nsleep ${{SLOW:-0.6}}\nexec {shlex.quote(shutil.which('git'))} \"$@\"\n")
     (slow / "git").chmod(0o755)
     held = dict(w.hook_env(panes["one"]), PATH=str(slow) + os.pathsep + w.env["PATH"])
     git("checkout", "-q", "-f", "main")
@@ -2623,6 +2634,28 @@ def change(w):
     start("size", str(os.getpid()), "talk-one", since)
     w.same("one that comes after Claude has left still belongs to its work, but not that of an earlier finish", (first, entry()["size"][:1], entry()["ended"]), ([9], [1], "exit"))
     w.same("and it leaves nothing on the tab", w.inner("show", "-p", "-t", panes["one"]), "")
+
+    # an answer that is there before the files as they were are noted, a file that is very large, and a Git that takes too long
+    before = entry()["base"]
+    fire("SessionStart", source="resume")
+    w.same("a conversation that comes back counts on from where it was", (base(), "tree" in before), (before, True))
+    finish()
+    check()
+    fire("UserPromptSubmit", prompt="Quick", env=dict(held, SLOW="0.3"))
+    early = base()
+    size = finish()
+    w.same("a very quick answer waits for the files as they were, and its hook does not", (early, size, "tree" in base()), (None, [], True))
+    (shop / "large.txt").write_text("x\n" * 600000)
+    w.same("a file of more than a megabyte counts, without its lines", finish(), [1, 0, 0])
+    folder, began = str(shop), time.monotonic()
+    before, m.git_program = m.git_program, lambda: str(slow / "git")
+    try:
+        m.Git(folder, patience=0.2)
+        said = "it went on"
+    except (m.NoSize, subprocess.TimeoutExpired):
+        said = "stopped"
+    m.git_program = before
+    w.same("a Git that takes too long is stopped", (said, time.monotonic() - began < 3, m.PATIENCE), ("stopped", True, 10))
 
     # a Mac, where Git can be a stand-in that asks to install it
     m.shutil = type("Which", (), {"which": staticmethod(lambda name, path=None: "/usr/bin/git")})

@@ -96,15 +96,6 @@ You get one when a Claude needs you or finishes while you are in another app. It
 - **Files:** `claude-sidebar` is the whole program: Python, no packages to install. `install.py` adds the lines from `tmux.conf` and `ghostty.conf` to your settings, the hooks to `~/.claude/settings.json`, and the notification file.
 - **After an update** in a running tmux: `claude-sidebar reload` first, then `tmux source-file ~/.tmux.conf`. A list that still runs the old program does not know the poke. Then close the Ghostty window (on a Mac, quit Ghostty) and open it again; your tabs keep running. With tmux 3.8a, `Ctrl+Shift+T` and `Ctrl+Shift+Tab` did nothing after the setting `extended-keys` was turned on in a running tmux, until the window was opened again.
 
-## Settings
-
-`claude-sidebar set` shows them, and `claude-sidebar set NAME VALUE` changes one. They are in `~/.config/claude-sidebar/settings`, which you can also change by hand. A wrong value counts as no choice. Uninstalling removes the file.
-
-| Name | Values, the usual one first | What it does |
-| --- | --- | --- |
-| `for_you` | `off`, `on` | With `on`, each Claude is told to end an answer with a list of what it leaves for you, when there is something. Those lines are kept apart from the answer. It costs a few sentences of context in every conversation. |
-| `theme`, `motion`, `round_labels` | `dark` `light` `plain` `none`; `lively` `calm` `still`; `yes` `no` | For the new look. Today's look does not use them yet. `NO_COLOR` counts as `none` as long as you have not chosen a theme. |
-
 For other programs:
 
 | Command | What it does |
@@ -115,6 +106,15 @@ For other programs:
 | `claude-sidebar tab N [CLIENT]` | Opens tab N of the session you are in, or says that there is none |
 
 `CLIENT` is tmux's `#{client_tty}`; without it they take the window you used last. The last two are a contract: they always end well and never print an error, so change them only together with who uses them.
+
+## Settings
+
+`claude-sidebar set` shows them, and `claude-sidebar set NAME VALUE` changes one. They are in `~/.config/claude-sidebar/settings`, which you can also change by hand. A wrong value counts as no choice. Uninstalling removes the file.
+
+| Name | Values, the usual one first | What it does |
+| --- | --- | --- |
+| `for_you` | `off`, `on` | With `on`, each Claude is told to end an answer with a list of what it leaves for you, when there is something. Those lines are kept apart from the answer. It costs a few sentences of context in every conversation. |
+| `theme`, `motion`, `round_labels` | `dark` `light` `plain` `none`; `lively` `calm` `still`; `yes` `no` | For the new look. Today's look does not use them yet. `NO_COLOR` counts as `none` as long as you have not chosen a theme. |
 
 ## Why it is the way it is
 
@@ -155,9 +155,9 @@ The checks simulate Claude and Ghostty, so also try both for real once: see step
 
 | Tested on | Result |
 | --- | --- |
-| Ubuntu 24.04, tmux 3.4, Python 3.12 | 670 checks pass (29 Dec 2026) |
+| Ubuntu 24.04, tmux 3.4, Python 3.12 | 677 checks pass (29 Dec 2026) |
 | The same with real Claude conversations | A real Claude showed the right status in the version before the tab-first cards. With them, a real Claude read as Working and "here" in a running sidebar while it worked in the tab in front; the other statuses were not checked again |
 | Ubuntu with the real Ghostty 1.4 | It accepts the settings file. **Not yet tried by hand:** the browser keys on a real keyboard, and a notification that reaches GNOME with the extra file |
-| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `tests/mac-like.Dockerfile` | 536 checks pass (29 Dec 2026). The one that is left out needs a program that is not in it. The same number passes with `-e SETUP_SYSTEM=Darwin` after `docker run`, which makes the installer set things up as on a Mac. Run it after a change to the keys, because tmux 3.8a treats two of them differently from 3.4: it calls Ctrl+Shift+Tab by another name, and it needs `extended-keys` for that key and for Ctrl+Shift+T (see "The browser keys" above). Until both were corrected on 27 Dec 2026, Ctrl+Shift+Tab did not go back there, and Ctrl+Shift+T opened no tab where your tmux settings said nothing about `extended-keys` |
+| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `tests/mac-like.Dockerfile` | 676 checks pass (29 Dec 2026). The one that is left out needs a program that is not in it. The same number passes with `-e SETUP_SYSTEM=Darwin` after `docker run`, which makes the installer set things up as on a Mac. Run it after a change to the keys, because tmux 3.8a treats two of them differently from 3.4: it calls Ctrl+Shift+Tab by another name, and it needs `extended-keys` for that key and for Ctrl+Shift+T (see "The browser keys" above). Until both were corrected on 27 Dec 2026, Ctrl+Shift+Tab did not go back there, and Ctrl+Shift+T opened no tab where your tmux settings said nothing about `extended-keys` |
 | A real Mac on GitHub: the tmux that `brew install tmux` gives, Apple's Python 3.9.6 | The checks run there when a change to the programs they check is pushed (`.github/workflows/check.yml`); the last result is under Actions on GitHub. All passed on 19 Dec 2026, before "Your turn", the cards and the browser keys. On 27 Dec 2026, with tmux 3.8a, 335 passed and 5 failed, and most checks of the browser keys did not run, because their group stopped early. One failure was a real fault: Ctrl+Shift+Tab did not go back. The other four were put down to the checks. One of them, a right-click that asked nothing, could not be looked into on a Mac. On a slowed Linux the same failure came from a click made while the list was being drawn again; such a click can still hit the row next to the one that was meant. What failed was corrected the same day and tried on Linux with tmux 3.8a. No Mac had run the corrections when this was written: only a later run there can say whether they hold. When GitHub has no Mac free, that part is cancelled without having run |
 | A Mac with the real Ghostty and Claude Code | **Not yet tried.** Check the automatic opening and the notifications by hand. |
