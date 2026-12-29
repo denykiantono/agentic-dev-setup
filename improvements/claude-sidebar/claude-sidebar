@@ -2112,8 +2112,10 @@ class Sidebar:
         """Draw the moment as it is now. Which row the keyboard is on is kept by the Claude there, not by its place."""
         cols, rows = self.size
         moment, here = self.moment(), self.is_here()
-        # You went somewhere else, or the window changed: scroll just enough to keep where you are in sight.
-        went, self.here = (here, cols, rows, self.view) != self.here and not self.cursor, (here, cols, rows, self.view)
+        # You went somewhere else, or the window changed: scroll just enough to keep where you are in sight. The Overview starts with
+        # who needs you, so it leaves its top only when you really go somewhere.
+        before, self.here = self.here, (here, cols, rows, self.view)
+        went = self.here != before and not self.cursor and (self.view != "overview" or bool(before) and before[0] != here)
         frame = int(time.time() / self.frame_length())
 
         def picture():

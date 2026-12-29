@@ -580,7 +580,8 @@ def manage(w):
     w.session("alpha", "main", "notes", "research")
     w.session("beta", "dev", "cmd")
     w.session("old", "archive")
-    w.session("start", "home", folder=w.home / "work/folder")
+    w.session("start", "home")
+    w.inner("respawn-pane", "-k", "-c", w.home / "work/folder", "-t", "start:home", SLEEP)         # not the folder that the session was made in
     w.inner("split-window", "-t", "alpha:main", SLEEP)
     w.claude("alpha:main.1", "needs", "Website tracker", 130, "Which colour?", kind="question")
     w.claude("alpha:main.2", "work", "Other work", 5)
@@ -1457,6 +1458,16 @@ def rows_(w):
     s.key("x")
     s.picture(34, 47)
     w.same("x is about the Claude that was selected in the picture, also when the order has changed since", (was, asked, s.targets), (["%1", "%0", "%2"], ["%1"], ["%0", "%1", "%2"]))
+    shown = s.screen
+    data["agents"][1]["since"] -= 999999
+    s.picture(34, 47)
+    line = next(y0 for y0, _, what in shown.spans if what == "%0")
+    s.before, s.sent, clicked = (shown, time.monotonic()), s.screen, []
+    s.go = lambda one, *_: clicked.append(one)
+    s.mouse(0, 12, line, True)
+    s.before = shown, time.monotonic() - 1
+    s.mouse(0, 12, line, True)
+    w.same("a click that brings the keyboard is about what stood there before it came, and a later one about what stands there now", clicked, ["%0", "%1"])
     s = sidebar(moment(["done", "work", "work"], here=2), "overview", "%0")
     s.data["agents"][0].update(state="work", status="work", stored="work")
     m.check_work, away = lambda *_: False, []
@@ -1500,6 +1511,16 @@ def rows_(w):
     told = s.moment()
     w.same("with what it says, asks and gets typed, where it is scrolled to, and which figure gets up", [told[key] for key in ("note", "asking", "typing", "top", "keyboard", "prefix", "flourish", "home", "zone")],
            ["Said", {"name": "one", "detail": "It is busy"}, "Mine", 3, True, "Ctrl-a", {"%0": ["finish", 3]}, os.path.expanduser("~"), time.localtime(s.data["now"]).tm_gmtoff])
+
+    # what a small pane shows first
+    last = "%5"
+    s = sidebar(moment(["needs", "needs", "needs", "work", "work", "work"]), "overview", None)
+    s.size, s.here, s.is_here = (24, 20), None, lambda: last
+    s.lay_out()
+    first = s.top
+    s.is_here = lambda: "%3"
+    s.lay_out()
+    w.record(first == 0 < s.top, "the Overview starts with who needs you, also where you are lower down, and goes to where you are once you go somewhere", str((first, s.top)))
 
     # a break
     kept_, s = {}, sidebar(moment(["done", "work"]), "overview")
@@ -1549,6 +1570,8 @@ def rows_(w):
     told = m.__doc__[m.__doc__.index("In the sidebar:"):m.__doc__.index("With the mouse")]
     named = {"arrows": ("\x1b[A", "\x1b[B"), "Enter": ("\r",), "Esc": ("\x1b",), "Tab": ("\t",), "Shift+Tab": ("\x1b[Z",), "Ctrl+C": ("\x03",)}
     listed = {key for line in told.split("\n")[1:] for word in line[:18].replace(",", " ").split() for key in named.get(word, (word,) if len(word) == 1 else ())}
+    said = [text for file in ("claude-sidebar", "claude-sidebar-views.py", "install.py") for text in re.findall(r"Urgent|\bMap\b|[Dd]ismiss\w*|Needs you \d+, ", (HERE.parent / file).read_text())]
+    w.same("no word of the old list is left in what the program says", said, [])
     w.same("the help text names every key that the list knows, and no other", sorted(listed), sorted({**m.Sidebar.ALWAYS, **m.Sidebar.ON_A_ROW}))
 
     busy = sidebar(moment(MIXED), "overview")
@@ -4773,6 +4796,9 @@ def used(w):
         until(lambda: "+line seven" in w.screen())
         time.sleep(1.2)
         w.record("+line seven" in w.screen() and "+the new file" in w.screen(), "the real less stays open, also with a change of one screen", w.screen())
+        w.type("j")
+        time.sleep(0.5)
+        w.record("Changes of" in w.screen(), "and it is really less that is there: a key that means nothing to our box moves in it", w.screen())
         w.type("q")
         w.check("and q in it closes the box", lambda: "Changes of" not in w.screen())
     w.keyboard()
@@ -4895,6 +4921,8 @@ def used(w):
     (w.home / ".config/claude-sidebar/settings").write_text("motion = still\n")          # a theme that you chose would count for more
     w.start(w.program + " list", NO_COLOR="1", **theirs(w))
     w.check("NO_COLOR gives a list without colours", lambda: "Overview" in w.left() and not re.search(r"\x1b\[[0-9;]*(38|48|3[0-7]|4[0-7]|9[0-7])[;m]", w.screen(True)))
+    w.term("resize-window", "-t", "term", "-x", 160, "-y", 60)
+    w.open(**theirs(w))                 # the tmux of the full view runs already, for a terminal with colours: it has to be told
     w.names["term"] = names
     w.start(w.program + " open", NO_COLOR="1", **theirs(w))
     w.check("also in the full view, whose tmux hears of it", lambda: "Overview" in w.left() and not [codes for row in w.rows() for _, codes in row if codes.strip()])
