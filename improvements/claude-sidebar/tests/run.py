@@ -3510,6 +3510,14 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     one["agents"][0].update(told=False, since=0, status="unknown")
     text = words(one, "--size", "34x30")
     w.record("status not known" in text and "Idle" not in text and "Working" not in text, "one alone whose status is not known says so beside its figure", text[:300])
+    cut_ = []
+    for status, word, fact, more in (("work", "Working", "1 of 4 done", {}), ("done", "Finished", "not checked", {}), ("paused", "Paused", "usage limit", {"until": kept("one")["now"] + 3600}), ("turn", "Your turn", "", {}),
+                                     ("unknown", "status", "not known", {"told": False, "since": 0})):
+        for cols in range(20, 41):
+            text = here(with_("one", "%1", status=status, **more), "--size", f"{cols}x60", "--text")
+            found = [line.strip() for line in text[1:lines_with(text, " For you ─")[0]] for part in (word, fact) if part and re.search(r"(^| )%s($| )" % part, line)]
+            cut_ += [(status, cols, found)] * (len(found) != (2 if fact else 1) or any(len(line) > cols for line in text))
+    w.same("one Claude alone has its whole status word and the short fact with it in a pane of 20 to 40 columns: beside its figure, or under it where that is too narrow", cut_[:4], [])
     grey = v.DARK["FIGURE_GREY"]
     for label, data, cols, rows in (("in the sidebar", with_("ordinary", "%6", status="unknown", told=False, since=0), 34, 60), ("alone", with_("one", "%1", status="unknown", state="idle", stored="idle", told=False, since=0), 34, 47),
                                     ("on a desk", with_("ordinary", "%6", status="unknown", told=False, since=0), 163, 47), ("on a small desk", with_("ordinary", "%6", status="unknown", told=False, since=0), 100, 40)):
@@ -3558,6 +3566,22 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     text = here(data, "--view", "foryou", "--text")
     w.record("".join(line.strip() for line in text).count("a-very-long-address/") == 6 and "end" in "".join(line.strip() for line in text) and all(len(line) <= 34 for line in text),
              "a note that is one long address without a space is broken over lines and is all there", "\n".join(text))
+    address, data = "https://example.org/docs/a/page-with-a-long-name-v12", kept("ordinary")
+    data["store"]["notes"][1].update(text=address + " and more", due=time.strftime("%Y-%m-%d", time.gmtime(data["now"] + data["zone"])))
+    data["store"]["left"][0].update(kind="ask", text=address + " and more")
+
+    def thing(cols, id, x, beside, after=0):
+        """The rows of one thing in For you, from column x, without what stands at the right end of its first row."""
+        c = v.picture(data, cols, 300, "foryou", "dark", "still", 0)
+        y0, y1 = next((y0, y1) for y0, y1, what in c.spans if what == id)
+        text = [line[x:] for line in c.text()[y0:y1 - after]]
+        return [re.sub(" +%s$" % beside, "", text[0])] + text[1:]
+    w.same("an address in a note with its day beside it, and in something a Claude left with its time beside it, fills every line to the edge: the first line has less room, the others all of it",
+           (thing(30, "note-2", 1, "today"), thing(34, "left-1", 7, "4m", 1)),
+           (["https://example.org/do", "cs/a/page-with-a-long-name-v", "12 and more"], ["https://example.org/doc", "s/a/page-with-a-long-name-", "v12 and more"]))
+    broken = [(cols, id, rows) for cols in range(20, 90) for id, x, beside, after in (("note-2", 1, "today", 0), ("left-1", 7, "4m", 1)) for rows in [thing(cols, id, x, beside, after)]
+              if address not in "".join(rows) or any(len(line) > cols - x - 1 for line in rows)]
+    w.same("and at 20 to 89 columns the address is all there, its parts in rows that follow each other with nothing put between them", broken[:3], [])
     for label, yesterday, there in (("nothing happened", {"finished": 0, "checked": 0, "waited": 0, "closed": 0}, False), ("something happened", {"finished": 3, "checked": 2, "waited": 1500, "closed": 1}, True)):
         data = kept("quiet")
         data["store"]["yesterday"] = yesterday
@@ -3737,6 +3761,16 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
         if "".join(got).replace(" ", "") != text.replace(" ", "") or any(v.width(line) > room for line in list(got) + list(short)):
             lost_.append((text, room, got, short))
     w.same("breaking a text over lines keeps every sign of it and no line is too wide: 4000 made-up texts", lost_[:3], [])
+    lost_ = []
+    for n in range(4000):                           # short words in narrow rooms: there a last line of one or two signs takes a word from the line above
+        text = " ".join("".join(rng.choice("abcdefghij-/検索é") for _ in range(rng.randint(1, 6))) for _ in range(rng.randint(1, 9)))
+        room = rng.randint(3, 12)
+        first = rng.choice((None, rng.randint(2, room)))
+        got, short = v.wrap(text, room, whole=True, first=first), v.wrap(text, room, rng.randint(1, 3), first=first)
+        if "".join(got).replace(" ", "") != text.replace(" ", "") or any(v.width(line) > (room if i or first is None else first) for lines in (got, short) for i, line in enumerate(lines)):
+            lost_.append((text, room, first, got, short))
+    w.same("nor do short words in a narrow room, with a first line that has less room: 4000 more", lost_[:3], [])
+    w.same("a last line of two signs takes a word from the line above only where the two then fit", (v.wrap("I bb ok", 4, None, whole=True), v.wrap("one two a", 7, None, whole=True)), (["I bb", "ok"], ["one", "two a"]))
     marks = {"a sign with a warning form": "wait ⚠️ here", "a number in a key": "step 1️⃣ done", "a hand with a skin tone": "fine 👍🏽 so", "a sound mark on a letter": "か\u3099き", "an accent that is its own sign": "cafe\u0301 au lait"}
     for label, name in marks.items():
         for view in ("overview", "list"):
@@ -3806,7 +3840,7 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
         w.same(f"the rules notice a spoiled picture: {label}", got, want)
 
     # the row of view names in a narrow pane
-    forms, places, marked = {}, {}, []
+    forms, places, marked, clicks = {}, {}, [], []
     for cols in range(20, 41):
         for view, name in (("overview", "Over"), ("list", "L"), ("foryou", "F")):
             for theme in ("dark", "plain"):
@@ -3816,6 +3850,10 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
                 if not found:
                     forms.setdefault(cols, set()).add(text.rstrip())
                     continue
+                spots = sorted((x0, x1, what) for y, x0, x1, what in v.picture(kept("ordinary"), cols, 12, view, theme).spots if y == 0)
+                names = [(found.start(1), found.end(1)), (found.start(3), found.end(3)), (found.start(5), found.end(6) if found[6] else found.end(5))]
+                if [what for _, _, what in spots] != ["view-overview", "view-list", "view-foryou"] or any(a[1] > b[0] for a, b in zip(spots, spots[1:])) or any(not (x0 <= a and b <= x1) for (x0, x1, _), (a, b) in zip(spots, names)):
+                    clicks.append((cols, view, theme, spots, names))
                 forms.setdefault(cols, set()).add((found[1], len(found[2]), found[3], len(found[4]), found[5], bool(found[6])))
                 places.setdefault(cols, set()).add((found.start(1), found.start(3), found.start(5)))
                 part = {"Over": 1, "L": 3, "F": 5}[name]
@@ -3827,6 +3865,7 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
            forms, {cols: {(names[0], gap, names[1], gap, names[2], counted)} for cols in range(20, 41)
                    for names, gap, counted in [(full, 3, True) if cols >= 29 else (full, 2, True) if cols >= 27 else (full, 1, True) if cols >= 25 else (full, 1, False) if cols >= 23 else (short, 1, False)]})
     w.same("the open view is the one that is marked there, as a label or underlined, and no name moves when another view is opened", (marked, {cols: len(found) for cols, found in places.items() if len(found) != 1}), ([], {}))
+    w.same("and the three places to click there each cover their own name, and none reaches into the next", clicks[:4], [])
     tiny = {cols: [re.sub("[\ue0b6\ue0b4]", " ", here(kept("ordinary"), "--size", f"{cols}x12", "--view", view, "--text")[0]).strip() for view in ("overview", "list", "foryou")] for cols in (14, 7, 6, 3)}
     w.same("under 15 columns each is named by its first letter, and under 7 only the open one", tiny, {14: ["O L F"] * 3, 7: ["O L F"] * 3, 6: ["O", "L", "F"], 3: ["O", "L", "F"]})
 
