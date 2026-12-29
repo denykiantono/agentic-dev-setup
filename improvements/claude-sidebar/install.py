@@ -21,7 +21,8 @@ from settings_files import BIN, HOME, MAC, PLUGINS, SETTINGS, Block, find, find_
 if HOME != Path(pwd.getpwuid(os.getuid()).pw_dir) and HOME not in Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config").parents:
     del os.environ["XDG_CONFIG_HOME"]       # a trial in another home folder: this still points to your real settings
 PROGRAM = BIN / "claude-sidebar"
-STATE = HOME / ".local/state/claude-sidebar"        # what the hooks note about running Claudes, one folder for each tmux server
+STATE = HOME / ".local/state/claude-sidebar"        # what the sidebar keeps about your Claudes, one folder for each tmux server
+CHOSEN = HOME / ".config/claude-sidebar/settings"   # what you chose with claude-sidebar set. Only uninstalling touches it, so check never complains about a choice
 OURS = re.compile(r"claude[- ]sidebar", re.I)
 
 
@@ -165,25 +166,40 @@ def warnings():
 
 
 def forget():
-    """Remove the notes about running Claudes. Not through the list of files, because every file there is first copied to the backups.
+    """Remove what the sidebar kept about your Claudes, and your settings of it. Not through the list of files, because every file there is
+    first copied to the backups, and texts of requests and answers must not stay there.
 
     Where you made that folder a link, only our own folders behind it go: other things of yours can be there too."""
-    if not os.path.lexists(STATE):
-        return
     linked = STATE.is_symlink()
     ours = lambda: [folder for folder in STATE.glob("*") if re.search(r"-[0-9a-f]{8}$", folder.name) and folder.is_dir()] if linked else [STATE]
-    for folder in ours():
-        shutil.rmtree(folder, ignore_errors=True)
-    if linked and not ours():
-        STATE.unlink()
-    print("note     could not remove " + short(STATE) + ", so delete it by hand" if os.path.lexists(STATE) else "Removed: " + short(STATE))
+    there = [path for path in (STATE, CHOSEN) if os.path.lexists(path)]
+    if STATE in there:
+        for folder in ours():
+            shutil.rmtree(folder, ignore_errors=True)
+        if linked and not ours():
+            STATE.unlink()
+    try:
+        CHOSEN.unlink()
+        CHOSEN.parent.rmdir()               # stays when something of yours is in it
+    except OSError:
+        pass
+    for path in there:
+        print("note     could not remove " + short(path) + ", so delete it by hand" if os.path.lexists(path) else "Removed: " + short(path))
+
+
+def for_you():
+    """What to say about the one setting that costs something, as long as you have not chosen."""
+    if CHOSEN.is_file() and re.search(r"^\s*for_you\s*=", CHOSEN.read_text(encoding="utf-8", errors="replace"), re.M):
+        return ""
+    return ("\nTo decide: Claude can end its answers with what it leaves for you, and the sidebar collects that. It is off, because it adds a few sentences"
+            "\nto the context of every conversation. To switch it on: claude-sidebar set for_you on")
 
 
 if __name__ == "__main__":
     try:
         start(__doc__, "The sidebar", plan, needs, warnings, [PROGRAM],
               "To see it: quit Ghostty completely and open it again. Claude sessions that are already open appear after their next message."
-              "\nIf tmux or the sidebar was already running, first run: claude-sidebar reload ; tmux source-file " + short(tmux_conf()),
+              "\nIf tmux or the sidebar was already running, first run: claude-sidebar reload ; tmux source-file " + short(tmux_conf()) + for_you(),
               "Removed. Quit Ghostty completely and open it again; your tmux sessions keep running. tmux forgets the sidebar's keys when it is restarted.")
     except SystemExit as end:
         if sys.argv[1:] == ["uninstall"] and not end.code:

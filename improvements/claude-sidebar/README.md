@@ -87,6 +87,8 @@ You get one when a Claude needs you or finishes while you are in another app. It
 ## How it works
 
 - **Status:** Claude Code hooks call `claude-sidebar hook`, which stores the status on Claude's own tmux split, as `@claude_state` and other `@claude_` options. It disappears when the split does. What changes with every tool, such as what a Claude is doing now, is in a small file per split below `~/.local/state/claude-sidebar`, only for you to read: tmux draws every window again when an option is set. The hooks of one Claude take turns, so two events of the same moment do not undo each other. Uninstalling removes that folder.
+- **What outlives a tab:** in the same folder, one file `for-you.json` for each tmux server, only for you to read. It holds the work that finished and that you have not checked, with the size of the change, the last request and answer of each conversation, your own notes, and a few counts per day. What came from a Claude goes by itself after 14 days; your notes stay until you close them. A conversation that you open again in another tab gets its last request and answer back from it. Nothing on screen shows the rest yet.
+- **The size of a change** is what is different in the whole checkout since your request, so your own edits and those of another Claude in the same folder count too. The program asks Git, beside Claude, which does not wait for it: at your request it notes the files as they are, through a copy of Git's index, and at the finish it counts from there. What you had staged, and your stashes, stay as they are. The files as they were are kept in the repository's own store, which Git cleans by itself. There is no size outside Git, after a change of branch, with more than 200 files that Git does not know, or when Git needs more than 10 seconds.
 - **What a hook costs:** about 50 ms for each event, the middle of 15 runs, 44 to 55 at different moments (29 Dec 2026, Ubuntu, tmux 3.4). The one before each tool runs beside Claude, which does not wait for it.
 - **The frame:** the sidebar runs in a second, bare tmux wrapped around yours. Closing the window only detaches, so your sessions keep running.
 - **"Here" follows you at once:** three tmux hooks, in place 90 of `session-window-changed`, `client-session-changed` and `window-pane-changed`, call `claude-sidebar poke`, and every open list looks again. Without them the list looks once a second. Hooks of your own on the same events stay, if you give them a number or use `set-hook -ga`; a plain `set-hook -g` below ours replaces ours.
@@ -94,11 +96,20 @@ You get one when a Claude needs you or finishes while you are in another app. It
 - **Files:** `claude-sidebar` is the whole program: Python, no packages to install. `install.py` adds the lines from `tmux.conf` and `ghostty.conf` to your settings, the hooks to `~/.claude/settings.json`, and the notification file.
 - **After an update** in a running tmux: `claude-sidebar reload` first, then `tmux source-file ~/.tmux.conf`. A list that still runs the old program does not know the poke. Then close the Ghostty window (on a Mac, quit Ghostty) and open it again; your tabs keep running. With tmux 3.8a, `Ctrl+Shift+T` and `Ctrl+Shift+Tab` did nothing after the setting `extended-keys` was turned on in a running tmux, until the window was opened again.
 
+## Settings
+
+`claude-sidebar set` shows them, and `claude-sidebar set NAME VALUE` changes one. They are in `~/.config/claude-sidebar/settings`, which you can also change by hand. A wrong value counts as no choice. Uninstalling removes the file.
+
+| Name | Values, the usual one first | What it does |
+| --- | --- | --- |
+| `for_you` | `off`, `on` | With `on`, each Claude is told to end an answer with a list of what it leaves for you, when there is something. Those lines are kept apart from the answer. It costs a few sentences of context in every conversation. |
+| `theme`, `motion`, `round_labels` | `dark` `light` `plain` `none`; `lively` `calm` `still`; `yes` `no` | For the new look. Today's look does not use them yet. `NO_COLOR` counts as `none` as long as you have not chosen a theme. |
+
 For other programs:
 
 | Command | What it does |
 | --- | --- |
-| `claude-sidebar watch` | Prints the list as a line of JSON whenever it changes. The [top bar](../claude-topbar/README.md) uses it. |
+| `claude-sidebar watch` | Prints the list as a line of JSON whenever it changes. Work that you have checked, and a Claude that you put away, are idle there. The [top bar](../claude-topbar/README.md) uses it. |
 | `claude-sidebar go ID` | Shows the Claude with this id from that list |
 | `claude-sidebar next --say [CLIENT]` | Prints who the shortcut would open, and opens nothing: one line with status (`needs`, `done` or `turn`), session, tab number, tab name and title, with a tab character between them. Nothing when nobody waits elsewhere. The [menu](../claude-menu/README.md) uses it. |
 | `claude-sidebar tab N [CLIENT]` | Opens tab N of the session you are in, or says that there is none |
@@ -144,7 +155,7 @@ The checks simulate Claude and Ghostty, so also try both for real once: see step
 
 | Tested on | Result |
 | --- | --- |
-| Ubuntu 24.04, tmux 3.4, Python 3.12 | 537 checks pass (29 Dec 2026) |
+| Ubuntu 24.04, tmux 3.4, Python 3.12 | 670 checks pass (29 Dec 2026) |
 | The same with real Claude conversations | A real Claude showed the right status in the version before the tab-first cards. With them, a real Claude read as Working and "here" in a running sidebar while it worked in the tab in front; the other statuses were not checked again |
 | Ubuntu with the real Ghostty 1.4 | It accepts the settings file. **Not yet tried by hand:** the browser keys on a real keyboard, and a notification that reaches GNOME with the extra file |
 | Linux set up like a Mac, with tmux 3.8a and Python 3.9: `tests/mac-like.Dockerfile` | 536 checks pass (29 Dec 2026). The one that is left out needs a program that is not in it. The same number passes with `-e SETUP_SYSTEM=Darwin` after `docker run`, which makes the installer set things up as on a Mac. Run it after a change to the keys, because tmux 3.8a treats two of them differently from 3.4: it calls Ctrl+Shift+Tab by another name, and it needs `extended-keys` for that key and for Ctrl+Shift+T (see "The browser keys" above). Until both were corrected on 27 Dec 2026, Ctrl+Shift+Tab did not go back there, and Ctrl+Shift+T opened no tab where your tmux settings said nothing about `extended-keys` |
