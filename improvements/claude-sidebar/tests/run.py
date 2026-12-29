@@ -1080,7 +1080,6 @@ def alive_(w):
     w.record("Working" in w.left(), "next to the word, not instead of it")
     sparks = lambda: len(re.findall("[·✧✦] Finished", text()))
     w.same("no flourish while nothing finishes", sparks(), 0)
-    calm = set(re.findall(r"48;2;(\d+;\d+;\d+)", text())) | {BLUE, "166;227;161"}       # that green is the label
     w.claude("alpha:two.1", "done", "Task two", 0, said="It works")
     until(sparks)
     start, last, count = time.monotonic(), time.monotonic(), sparks()
@@ -2340,7 +2339,7 @@ def store_(w):
     fire("PermissionRequest", "t4", tool_name="Bash", tool_input={"command": "ls"})
     w.same("it comes back by itself when it asks something", (options("away", "state", tab="t4"), w.facts()["t4"]["away"], watched()["t4"]), (("", "needs"), False, "needs"))
     w.same("a question cannot be put away", (away("t4"), options("away", tab="t4")), ("It still needs an answer", ("",)))
-    race = do(f"m.put_away(data, '{panes['t4']}')", before=f"data['agents'][[a['window'] for a in data['agents']].index('t4')].update(status='work', kind='')")
+    race = do(f"m.put_away(data, '{panes['t4']}')", before="data['agents'][[a['window'] for a in data['agents']].index('t4')].update(status='work', kind='')")
     w.same("also not when it asked just after the list looked", (race, options("away", tab="t4")), ("It changed just now. Try it again", ("",)))
     put("away", str(os.getpid()), tab="t4")
     w.same("and a mark that is there anyway hides no question", (w.facts()["t4"]["away"], watched()["t4"]), (False, "needs"))
@@ -3750,7 +3749,6 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
         many["agents"][9].update(state=["odd"], status=["odd"], name=None)
         many["agents"][10].update(state="something new", status="something new")
         text = m.fallback(many, cols, rows)
-        states = [a["state"] for a in many["agents"] if isinstance(a["state"], str)]
         w.record(len(text) <= rows and all(len(line) <= cols for line in text) and (rows >= 30 or re.search(r"\d+ more", text[-1])) and (rows < 12 or "Needs you" in text[4] or "Needs you" in " ".join(text[:6]))
                  and (rows < 30 or sum("not known" in line for line in text) == 2) and "None" not in " ".join(text),
                  f"without the file that draws, {cols}x{rows} shows who needs you first, says how many more there are, and calls a status it does not know not known", "\n".join(text))

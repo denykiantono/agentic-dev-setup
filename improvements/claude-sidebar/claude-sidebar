@@ -39,7 +39,7 @@ What changes with every tool a Claude uses is in a file per pane, below
 The sidebar sits in a second, bare tmux wrapped around yours; closing the
 window only detaches from your sessions.
 """
-import binascii, collections, fcntl, functools, json, math, os, re, select, shlex, shutil, signal, stat, subprocess, sys, termios, time, tty, unicodedata
+import binascii, fcntl, functools, json, math, os, re, select, shlex, shutil, signal, stat, subprocess, sys, termios, time, tty, unicodedata
 
 # An app opened from the Mac's Dock does not have Homebrew on its PATH, so look there as well.
 PLACES = [os.path.expanduser("~/.local/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
