@@ -216,20 +216,31 @@ def wrapped(text, room, most, whole, first):
     return tuple(cut(one, room if at else first) for at, one in enumerate(lines))
 
 
-BREAKS = "-_./"              # a name may be broken after one of these signs
+BREAKS = "-_./"              # a name may be broken after one of these signs, and at a space, which is then left out
 
 
 def name_break(name, room, least=1):
     """Where a name that is wider than this room is broken: (after how many signs, whether that is after a hyphen, underscore, dot or
-    slash). Only where no such sign is in reach is it broken at the edge, and then up to three signs earlier where the next line would
-    start with one of them. least: not before this many signs, where the edge allows it. One pass over what fits."""
+    slash, or before a space). The last such place in reach; one inside a number (2.0), or that lets the next line start with such a sign,
+    only where there is no other. Where none is in reach it is broken at the edge, and then up to three signs earlier where the next
+    line would start with one of them. least: not before this many signs, where the edge allows it. One pass over what fits."""
     edge = max(fitting(name, room), 1)
     if edge >= len(name):
         return edge, False
-    least = least if 1 <= least <= edge else 1
-    for at in range(edge, max(least, 2) - 1, -1):
-        if name[at - 1] in BREAKS and name[at] not in BREAKS:
+    least, second = least if 1 <= least <= edge else 1, 0
+    for at in range(edge, 0, -1):
+        before, after = name[at - 1], name[at]
+        if after == " " and at + 1 >= least and name[:at].strip():
+            good = name[at:].lstrip()[:1] not in tuple(BREAKS)
+        elif before in BREAKS and after not in BREAKS and at >= max(least, 2):
+            good = not (before == "." and name[at - 2].isdigit() and after.isdigit())
+        else:
+            continue
+        if good:
             return at, True
+        second = second or at
+    if second:
+        return second, True
     for at in range(edge, max(edge - 4, least - 1, 0), -1):
         if name[at] not in BREAKS and wide(name[at]):
             return at, False
@@ -244,23 +255,27 @@ def split_name(name, first, later=None, most=None):
     while width(name) > room and len(lines) < 4:
         least = len(name) - fitting(name[::-1], (most - len(lines) - 1) * rest) if most else 1
         at = name_break(name, room, least)[0]
-        lines.append(name[:at])
-        name, room = name[at:], rest
+        lines.append(name[:at].rstrip(" "))
+        name, room = name[at:].lstrip(" "), rest
     return lines + [cut(name, room)]
 
 
 def name_lines(name, first, later=None, most=2):
     """The lines of a name whose first line has this room, at most `most`, and how it stands there, the smaller the better: (0 whole
-    on one line, 1 whole and broken only after a sign of BREAKS, 2 whole and broken in a word, 3 cut; the signs that a cut hides)."""
+    on one line, 1 whole and broken only after a sign of BREAKS or at a space, 2 whole and broken in a word, 3 cut; the signs that a
+    cut hides)."""
     first, rest = max(first, 1), max(later or first, 1)
-    lines = split_name(name, first, later, most) if most > 1 else [name]
+    lines, left, well = split_name(name, first, later, most) if most > 1 else [name], name, True
+    for line in lines[:most - 1] if len(lines) > most else lines[:-1]:          # left: the name after these lines
+        left = left[len(line):]
+        well, left = well and (line[-1:] in tuple(BREAKS) or left[:1] == " "), left.lstrip(" ")
     if len(lines) > most:
-        lines = lines[:most - 1] + ["".join(lines[most - 1:])]
+        lines = lines[:most - 1] + [left]
     lines = [cut(line, rest if i else first) for i, line in enumerate(lines)]
-    shown = sum(map(len, lines))
-    if "".join(lines) != name:
-        return lines, (3, len(name) - shown + 1)
-    return lines, (0 if len(lines) == 1 else 1 if all(line[-1] in BREAKS for line in lines[:-1]) else 2, 0)
+    signs, shown = name.replace(" ", ""), "".join(lines).replace(" ", "")
+    if shown != signs:
+        return lines, (3, len(signs) - len(shown) + 1)
+    return lines, (0 if len(lines) == 1 else 1 if well else 2, 0)
 
 
 def plural(n, word):
@@ -1572,7 +1587,7 @@ def overview(c, f, t=0, cursor=None, top=0):
         else:
             second = 0                                       # it scrolls: a row more for a whole name costs nothing then
     c.level = lv
-    end = scrolled(c, f, lambda page: compose(page, f, lv, second, t, cursor, names), 1, limit, cursor, top)
+    end = scrolled(c, f, lambda page: compose(page, f, lv, second, t, cursor, names), 1, limit, cursor, top, whole=False)
     if f.usage and (reserve or low - end >= 12) and end + 1 + usage_rows(f) <= low:
         end += 1 + usage_block(c, 1, end + 1, c.cols - 2, f)
     c.end = end
@@ -1580,10 +1595,11 @@ def overview(c, f, t=0, cursor=None, top=0):
         foot(c, f, *overview_keys(f, cursor))
 
 
-def scrolled(c, f, draw, first, limit, cursor=None, top=0):
+def scrolled(c, f, draw, first, limit, cursor=None, top=0, whole=True):
     """Draw rows that may be more than fit between the rows `first` and `limit`. Then only a part is shown, and its first or last row
-    says how much is out of sight on that side: who needs you there, else who finished, and how many more Claudes ("1 finished, 3 more
-    below"; in a narrow pane without the last word, which the arrow says too), or how many Claudes or things. The part ends at the
+    says how much is out of sight on that side: who needs you there, else who finished, and how many more ("1 finished, 3 more below";
+    in a narrow pane without the last word, which the arrow says too), or how many Claudes, or how many where other things are among
+    them. whole=False: only Claudes are counted, because the other things in the list are counted elsewhere in it. The part ends at the
     edge of a thing: one that is not in view whole is left out and counted, so that no line stands there without the name it belongs
     to. Only a thing that is taller than the room, and whatever the keyboard is on, is shown in part; the rows of what the keyboard is
     on stay in view. Where nothing at all would be in view, the thing that starts there is shown as far as it goes, or the end of the
@@ -1617,19 +1633,17 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0):
     c.cells += [c.blank() for _ in range(c.rows - len(c.cells))]
     c.top, c.shown, c.most, c.spans = top, at, most, []
     high, low = first + (1 if said and at > 0 else 0), limit - (1 if said and at < most else 0)          # the rows that show the list itself
-    above, below, partly = [], [], []
+    above, below, partly = [], [], []                        # what is shown in part is in none of them: a row says "more above" then
     for y0, y1, what in ((y0 - at, y1 - at, what) for y0, y1, what in spans):
         if y1 <= high or y0 >= low:
             (above if y1 <= high else below).append(what)
         elif (y0 >= high and y1 <= low) or y1 - y0 > low - high or what == cursor:
             c.spans.append((y0, y1, what))
-            above += [what] * (y0 < high)                    # its name is above
         else:
             partly.append((y0, y1, what))
     if not c.spans and partly:                               # nothing is in view whole: the one that starts in view is shown as far as it
         one = partly.pop() if partly[-1][0] >= high else partly.pop(0)      # goes, and at the end of the list the end of the last one
         c.spans.append(one)
-        above += [one[2]] * (one[0] < high)
     for y0, y1, what in partly:
         (above if y0 < high else below).append(what)
         c.cells[max(y0, high):min(y1, low)] = [c.blank() for _ in range(max(y0, high), min(y1, low))]
@@ -1643,15 +1657,16 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0):
             c.cells[y - step] = [(half, cell[2], c.bg, "") if cell[2] != c.bg else cell for cell in gap]
     claudes = {a["id"]: "" if a["state"] == "needs" and a["away"] else a["state"] for a in f.all}
     for edge, arrow, where, out in ([(first, "↑", "above", above)] * (at > 0) + [(limit - 1, "↓", "below", below)] * (at < most)) * said:
-        states = [claudes[what] for what in dict.fromkeys(out) if what in claudes]
+        out = [what for what in dict.fromkeys(out) if whole or what in claudes]
+        states = [claudes[what] for what in out if what in claudes]
         word = next((state for state in ("needs", "done") if state in states), None)
         c.cells[edge] = c.blank()
         if word:                                             # in the words of the first row and of For you: "2 need you", "1 finished";
-            n = states.count(word)                           # then the other Claudes on that side, so that the two numbers are all of them
-            lead, more = "%s %s" % (arrow, "%d need%s you" % (n, "s" if n == 1 else "") if word == "needs" else "%d finished" % n), len(states) - n
+            n = states.count(word)                           # then how many others are on that side, so that the two numbers are all of it
+            lead, more = "%s %s" % (arrow, "%d need%s you" % (n, "s" if n == 1 else "") if word == "needs" else "%d finished" % n), len(out) - n
             forms = ["%s, %d more %s" % (lead, more, where), "%s, %d more" % (lead, more)] * bool(more) + ["%s, %s" % (lead, where), lead]
         else:
-            lead = "%s %s" % (arrow, plural(len(states), "Claude") if states else "%d more" % len(set(out)) if out else "more")
+            lead = "%s %s" % (arrow, "more" if not out else plural(len(out), "Claude") if len(states) == len(out) else "%d more" % len(out))
             forms = ["%s %s" % (lead, where), lead]
         c.put(1, edge, next((form for form in forms if len(form) <= c.cols - 2), cut(lead, c.cols - 2)), fg="w_" + word if word else "BODY", bold=True)
     return limit
@@ -1706,7 +1721,10 @@ def list_entry(c, y, a, f, roomy, picked=False, asked=1):
                 c.put(x + 3, y, beside[0], fg=beside[1])
             parts = [] if beside or not rest else [(cut(rest[0][0], room), rest[0][1])]      # only a longer fact: on the next row
         y += 1
-        if put_parts(c, 3, y, [p for p in parts if p[0]], room):
+        parts = [part for part in parts if part[0]]
+        if state == "work" and parts and not any(width(text) <= room for text, _ in parts):         # only a longer fact: its start, and a sign
+            parts = [(cut(parts[0][0], room), parts[0][1])]                                          # that it goes on
+        if put_parts(c, 3, y, parts, room):
             y += 1
     if roomy or picked:
         y += put_asked(c, 3, y, a, room, fg="ASKED_WARM" if state == "needs" else "ASKED", most=2 if picked else asked)
