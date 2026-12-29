@@ -4,7 +4,7 @@ and on a Mac also cc, which comes with Apple's developer tools, as Git does.
 
 Nothing of yours is touched: everything happens in temporary home folders and on a tmux server of its own.
 """
-import json, os, re, shutil, subprocess, sys, tempfile, time
+import importlib.machinery, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 LOOK = Path(__file__).resolve().parent.parent
@@ -384,6 +384,36 @@ def bar(folder):
         same("a session with a bar of its own keeps the limits in the status line", (b.says(told(five=6, week=36)), "@claude_usage_bar" in form(b)), (kept, False))
 
 
+def context(folder):
+    """How full the context is, as the status line stores it for the sidebar."""
+    loader = importlib.machinery.SourceFileLoader("claude_sidebar", str(ALL / "claude-sidebar/claude-sidebar"))
+    sidebar = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    sys.dont_write_bytecode = True
+    loader.exec_module(sidebar)
+    with Bar(folder) as b:
+        kept = lambda: b("display-message", "-p", "-t", "webshop:1", "#{@claude_context}")
+        told = lambda share, talk="talk-1": b.says({"session_id": talk, "context_window": {"used_percentage": share}})
+        told(80.4)
+        same("how full the context is, is kept with the conversation it belongs to", kept(), "talk-1 80")
+        b("set", "-g", "status", "off")
+        told(81)
+        same("also without the bar", kept(), "talk-1 81")
+        told(None)
+        same("a number that Claude does not know any more is removed", (kept(), "@claude_context" in b("show-options", "-p", "-t", "webshop:1")), ("", False))
+        here = os.environ.get("TMUX_TMPDIR")
+        try:
+            os.environ["TMUX_TMPDIR"], sidebar.SERVER = str(b.home), ["-L", "look-bar"]
+            shown = lambda: sidebar.load()["agents"][0]["context"]
+            b.mark("webshop:1", state="work", since=100, sid="talk-1", pid=os.getpid())
+            told(14)
+            same("the sidebar reads it", shown(), 14)
+            told(15, "talk-2")
+            same("but not the number of another conversation", shown(), None)
+        finally:
+            os.environ.pop("TMUX_TMPDIR")
+            os.environ.update({"TMUX_TMPDIR": here} if here else {})
+
+
 def waiting(folder):
     ask = "Do you want to proceed?   Esc to cancel"
     cases = {                                                   # what the sidebar stores, and the word in the bar
@@ -592,7 +622,7 @@ def installer(folder):
 
 
 if __name__ == "__main__":
-    for test in (statusline, bar, waiting, tight, colours, installer):
+    for test in (statusline, bar, context, waiting, tight, colours, installer):
         with tempfile.TemporaryDirectory(prefix="look-", dir="/tmp") as folder:
             try:
                 test(os.path.realpath(folder))
