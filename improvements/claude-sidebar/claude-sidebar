@@ -15,6 +15,8 @@ For other programs and for tmux keys:
                               state, session, tab number, tab name and title, with a tab between them
   claude-sidebar tab N        open tab number N of the session you are in, or say that there is none
   claude-sidebar poke         you went to another tab: let the list show that at once
+  claude-sidebar draw         draw the list once, from a moment given as JSON on stdin: for the checks and for pictures.
+                              draw --help lists what it understands
 
 In the sidebar: arrows or j/k move, Tab goes to the next session, Enter opens,
 u goes to whoever is up next, d dismisses one you are done with and d again
@@ -439,6 +441,7 @@ NEWS = 30                   # seconds. What happened longer ago is not announced
 SEEN = 0.9                  # seconds that an answer has to be in front of you before it counts as looked at
 LATE = 600                  # seconds after which the time on a card that needs you is drawn in its own colour
 GLOW, SPARKS = 1.2, "·✧✦✧·"                       # seconds that a card lights up when its Claude finishes
+NOTE = 4                    # seconds that a note stays under the list
 
 EDGE = "▌"
 VIEWS, YES, NO = {"view-map": "map", "view-urgent": "urgent"}, "yes", "no"
@@ -562,7 +565,7 @@ def load(mine=""):
             for a in window["agents"]:      # name: what one line calls it, the same in both views
                 a["named"] = window["named"]
                 a["name"] = a["window"] if window["named"] and len(window["agents"]) == 1 else a["title"]
-    return {"client": client[1], "prefix": client[3], "sessions": list(sessions.values()),
+    return {"now": time.time(), "client": client[1], "prefix": client[3], "sessions": list(sessions.values()),
             "agents": [a for x in sessions.values() for w in x["windows"].values() for a in w["agents"]]}
 
 
@@ -613,16 +616,16 @@ def wrap(text, room, most):
     return lines + [last] * bool(last)
 
 
-def age(since):
+def age(since, now):
     if not since:
         return ""
-    s = max(0, int(time.time()) - since)
+    s = max(0, int(now) - since)
     return "now" if s < 60 else f"{s // 60}m" if s < 3600 else f"{s // 3600}h" if s < 86400 else f"{s // 86400}d"
 
 
 def since(a):
     """The time in words: for how long it has been busy or waiting for an answer, or how long ago it finished."""
-    when = age(a["since"])
+    when = age(a["since"], a["now"])
     return when if when in ("", "now") else f"for {when}" if a["state"] in ("needs", "work") else f"{when} ago"
 
 
@@ -698,8 +701,8 @@ def status(a, short=False, moving=True):
         word = bars(2 if short else 4) + word
     if a["here"]:
         return word, [(" here ", "on_blue", True)]
-    late = a["state"] == "needs" and bool(a["since"]) and time.time() - a["since"] >= LATE
-    when = age(a["since"]) if short else since(a)
+    late = a["state"] == "needs" and bool(a["since"]) and a["now"] - a["since"] >= LATE
+    when = age(a["since"], a["now"]) if short else since(a)
     return word, [(when, "peach" if late else "sub" if a["state"] != "idle" else "dim", late)] * bool(a["since"])
 
 
@@ -1053,7 +1056,7 @@ class Sidebar:
         for a in agents if self.known is not None else []:
             pane, state = a["target"], now[a["target"]]
             fresh = pane in self.known and state not in (self.known[pane], self.told.get(pane))
-            if fresh and a["state"] in ("needs", "done") and time.time() - a["since"] < NEWS:
+            if fresh and a["state"] in ("needs", "done") and self.data["now"] - a["since"] < NEWS:
                 self.told[pane] = state
                 if a["state"] == "done":
                     self.unlit.add(pane)
@@ -1064,7 +1067,7 @@ class Sidebar:
             return
         if not self.frame.on or self.frame.looking():
             # You are here, so the sidebar itself tells you. A light that was kept for your return starts now.
-            self.glowing.update(dict.fromkeys(self.unlit & {a["target"] for a in agents if a["state"] == "done"}, time.monotonic()))
+            self.glowing.update(dict.fromkeys(self.unlit & {a["target"] for a in agents if a["state"] == "done"}, self.data["now"]))
             self.unlit, self.alerts = set(), []
         elif self.alerts and time.monotonic() - self.alerted > 1.1:     # Ghostty shows at most one a second
             self.frame.notify(*self.alerts.pop(0))
@@ -1105,7 +1108,7 @@ class Sidebar:
                    row((fit(self.asking["detail"], cols - 2), self.asking["tint"], False)),
                    row((" y ", "on_red", True), (" close it", "red", True), target=YES),
                    row((" n ", "on_sub", True), (" keep it", "text", False), target=NO)]
-        elif self.note and time.monotonic() < self.note_until:
+        elif self.note and 0 < self.note_until - self.data["now"] <= NOTE:
             # a note of two sentences that is too long for one line gets a line for each
             both = self.note.split(". ", 1) if width(self.note) > cols - 2 and ". " in self.note else [self.note]
             now = [row((fit(text + "." * (n < len(both) - 1), cols - 2), "peach", True)) for n, text in enumerate(both)]
@@ -1133,9 +1136,10 @@ class Sidebar:
         if self.data is None:
             self.rows, self.targets = [row(), row(), row(), row(("tmux is not running", "sub", False))], []
             return
-        now = time.monotonic()
-        self.glowing = {pane: start for pane, start in self.glowing.items() if now - start < GLOW}
+        now = self.data["now"]              # every time on screen is counted from here, so a check can set it
+        self.glowing = {pane: start for pane, start in self.glowing.items() if 0 <= now - start < GLOW}
         for a in self.data["agents"]:
+            a["now"] = now
             a["glow"] = (now - self.glowing[a["target"]]) / GLOW if a["target"] in self.glowing else None
         head, foot = header(self.data), self.panel(cols) + [switch(self.view)]
         if lines >= 28:
@@ -1195,7 +1199,7 @@ class Sidebar:
         self.frame.give_focus_back()
 
     def say(self, text):
-        self.note, self.note_until = text, time.monotonic() + 4
+        self.note, self.note_until = text, time.time() + NOTE
 
     def go(self, target):
         jump(self.data, target)
@@ -1437,6 +1441,8 @@ class Sidebar:
                     if size != (cols, lines):
                         write("\x1b[2J")
                         size, shown = (cols, lines), {}
+                    if self.data:
+                        self.data["now"] = time.time()
                     page, changed = self.picture(cols, lines), False
                 # Only lines that differ are sent, so moving bars cost next to nothing.
                 now = time.monotonic()
@@ -1466,6 +1472,36 @@ class Sidebar:
         finally:
             write("\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[?25h\x1b[?1049l")
             termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+
+
+def draw(args):
+    """Draw a view once, as the list would. It reads the moment and nothing else: no tmux, no home folder and no clock."""
+    import argparse
+    ask = argparse.ArgumentParser(prog="claude-sidebar draw", description="Draw the list once, as text with colour codes, from a moment on stdin: "
+                                  "the JSON of what the list reads from tmux, with the time it is in it as \"now\".")
+    ask.add_argument("--view", choices=("map", "urgent"), default="map")
+    ask.add_argument("--size", default="34x47", help="columns and rows, such as 34x47")
+    ask.add_argument("--cursor", metavar="ID", help="the row that the keyboard is on, such as %%3")
+    ask.add_argument("--frame", type=int, default=0, help="which frame of what moves")
+    ask.add_argument("--text", action="store_true", help="only the words, without colour codes")
+    given = ask.parse_args(args)
+    size = re.fullmatch(r"(\d+)x(\d+)", given.size)
+    if not size:
+        ask.error("--size needs columns and rows, such as 34x47")
+    try:
+        data = json.load(sys.stdin)
+        data["agents"] = [a for x in data["sessions"] for w in x["windows"].values() for a in w["agents"]]      # the same ones, not copies
+        data["now"]
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        sys.exit(f"claude-sidebar draw: this is not a moment ({type(error).__name__}: {error})")
+    os.environ.pop("CLAUDE_SIDEBAR_FRAME", None)        # or it would look for the window around it
+    side = Sidebar()
+    side.frame.on, side.data, side.view, side.cursor, side.menu = True, data, given.view, given.cursor, bool(data.get("menu"))
+    waits = [a for a in data["agents"] if a["state"] in WAITING and not a["here"]]
+    side.up_next = min(waits, key=lambda a: (WAITING.index(a["state"]), a["since"]), default=None)
+    for line in side.picture(int(size[1]), int(size[2])):
+        line = moving(line, given.frame)
+        sys.stdout.buffer.write(((re.sub(r"\x1b\[[0-9;]*m", "", line).rstrip() if given.text else line + "\x1b[0m") + "\n").encode())
 
 
 if __name__ == "__main__":
@@ -1498,6 +1534,8 @@ if __name__ == "__main__":
         watch()
     elif sys.argv[1:2] == ["go"] and len(sys.argv) == 3:
         go(sys.argv[2])
+    elif sys.argv[1:2] == ["draw"]:
+        draw(sys.argv[2:])
     elif sys.argv[1:] == ["list"]:
         Sidebar().run()
     elif sys.argv[1:2] == ["focus"]:

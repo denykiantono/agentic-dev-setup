@@ -1387,14 +1387,12 @@ def moment(states, here=0):
         sessions[at]["windows"][f"@{i}"] = {"name": tab, "index": number, "here": i == here, "agents": [a], "panes": 1, "target": f"${at}:@{i}", "named": True}
         sessions[at]["here"] = sessions[at]["here"] or i == here
         agents.append(a)
-    return {"client": "/dev/pts/1", "prefix": "Ctrl-a", "sessions": sessions, "agents": agents}
+    return {"now": now, "client": "/dev/pts/1", "prefix": "Ctrl-a", "sessions": sessions, "agents": agents}
 
 
 def rows_(w):
     """How rows are handed out. The installed program draws made-up moments here, without tmux, so many cases cost no time."""
-    loader = importlib.machinery.SourceFileLoader("claude_sidebar_drawn", w.program)
-    m = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-    loader.exec_module(m)
+    m = load_program(w, "claude_sidebar_drawn")
 
     def sidebar(data, view="map", cursor=None):
         s = m.Sidebar()
@@ -1493,7 +1491,7 @@ def rows_(w):
     again = (time.perf_counter() - started) / 50
     w.record(fresh < 0.05, f"drawing 12 Claudes in 47 rows takes {fresh * 1000:.1f} ms after a refresh, and {again * 1000:.1f} ms for a frame of the flourish, which keeps the layout")
     late = moment(["needs", "needs", "work"], here=2)
-    late["agents"][1]["since"] = int(time.time()) - 660
+    late["agents"][1]["since"] = late["now"] - 660
 
     def style(when):
         """How the letters of this time are drawn, on the line that shows it."""
@@ -1504,6 +1502,52 @@ def rows_(w):
             cells += [codes] * bool(letter)
         return {(codes.startswith("0;1;"), codes.endswith("38;2;" + PEACH)) for codes in cells[plain(line).index(when):][:len(when)]}
     w.same("after ten minutes of waiting for you, the time on a card is drawn in orange and bold, and not before", (style("for 11m"), style("for 3m")), ({(True, True)}, {(False, False)}))
+
+
+def load_program(w, name="claude_sidebar_read"):
+    """The installed program as a module, to call one of its functions."""
+    loader = importlib.machinery.SourceFileLoader(name, w.program)
+    m = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(m)
+    return m
+
+
+def facts_(w):
+    """What the sidebar knows about each Claude, how it gets there, and what takes it away again."""
+    m = load_program(w)
+
+    # a view drawn once, from a moment
+    data = moment(MIXED[:7])
+    data["now"] -= 1000                         # not the time it is, to show that the clock on the wall is not used
+    for a in data["agents"]:
+        a["since"] -= 1000 * bool(a["since"])
+
+    def drawn(*more, env=None):
+        done = subprocess.run([w.program, "draw", *more], input=json.dumps(data), env=env or {"PATH": "/nowhere", "HOME": "/nowhere"}, capture_output=True, text=True)
+        return done.stdout.split("\n")[:-1] if not done.returncode else [done.stderr]
+
+    def pictured(view, cursor, cols, lines, frame):
+        side = m.Sidebar()
+        side.frame.on, side.data, side.view, side.cursor = True, json.loads(json.dumps(data)), view, cursor
+        side.data["agents"] = [a for x in side.data["sessions"] for tab in x["windows"].values() for a in tab["agents"]]
+        side.up_next = next(a for a in side.data["agents"] if a["state"] == "done")         # the first one that needs you is the one in front of you
+        return [m.moving(line, frame) + "\x1b[0m" for line in side.picture(cols, lines)]
+
+    for view, cursor, cols, lines, frame in (("map", None, 34, 47, 0), ("urgent", "%1", 40, 30, 5)):
+        more = ["--view", view, "--size", f"{cols}x{lines}", "--frame", str(frame), *(["--cursor", cursor] if cursor else [])]
+        w.same(f"claude-sidebar draw prints what the list draws, without tmux and without a home folder: {view}", drawn(*more), pictured(view, cursor, cols, lines, frame))
+    words = drawn("--text")
+    w.record(any("10m ago" in line for line in words) and not any("\x1b" in line for line in words), "the times in it are counted from the time in the moment, not from the clock", "\n".join(words))
+    data["now"] += 3600
+    w.record(any("1h ago" in line for line in drawn("--text")), "so with another time in the moment they are different", "\n".join(drawn("--text")))
+
+    # the helpers of these checks themselves
+    w.session("alpha", "home")
+    try:
+        w.open("alpha", word="No such word", wait=1)
+        w.record(False, "a word that never comes stops the checks that wait for it")
+    except TimeoutError as error:
+        w.record("No such word" in str(error), "a word that never comes stops the checks that wait for it", str(error))
 
 
 def frame(w):
@@ -1765,7 +1809,7 @@ def install(w):
 
 GROUPS = {"hooks": (hooks, "map"), "map": (map_, "map"), "manage": (manage, "map"), "cards": (cards, "map"), "notify": (notify, "map"),
           "turns": (turns, "map"), "next": (next_, "map"), "outside": (outside, "map"), "size": (size_, "map"), "alive": (alive_, "map"),
-          "names": (names, "map"), "poke": (poke, "map"), "leave": (leave, "map"), "tabs": (tabs, "map"), "rows": (rows_, "map"),
+          "names": (names, "map"), "poke": (poke, "map"), "leave": (leave, "map"), "tabs": (tabs, "map"), "rows": (rows_, "map"), "facts": (facts_, "map"),
           "frame": (frame, "urgent"), "ghostty": (ghostty, "urgent"), "install": (install, "map")}
 
 
