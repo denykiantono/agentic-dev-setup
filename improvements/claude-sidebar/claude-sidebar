@@ -458,11 +458,24 @@ def asking(lines):
     return "esc to c" in " ".join(lines[-3:])
 
 
-def waits(lines, now):
-    """Whether it waits by itself for a usage limit to end, and until when: it says so near its prompt, as "Continuing automatically at 3:45pm"
-    or "Continuing shortly". The time is 0 when it is not there. Looked for a little higher than the footer, because its place can differ."""
-    found = re.search(r"continuing (?:shortly|autom\w*)(?: at (.{1,20}))?", " ".join(lines))
-    return bool(found), next_time(found[1] or "", now) if found else 0
+def duration(text):
+    """The seconds that a text starts with, such as "5 minutes" or "2h 10m". 0 when it says it in another way, is cut off, or is a day or more."""
+    found = re.match(r"(?:\d+ ?(?:h|hours?|hrs?|m|minutes?|mins?|s|seconds?|secs?)\b(?:, | and | )?)+(?![\w…])", text, re.I)
+    seconds = sum(int(n) * {"h": 3600, "m": 60, "s": 1}[unit.lower()] for n, unit in re.findall(r"(\d+) ?([hms])", found[0], re.I)) if found else 0
+    return seconds if seconds < 86400 else 0
+
+
+def waits(lines, began, now, known=0):
+    """Whether it waits by itself for a usage limit to end, and until when: it says so near its prompt, as "Continuing automatically at 3:45pm",
+    "… in 2h 10m" or "Continuing shortly". The time is 0 when it is not there or stands there in another way. Looked for a little higher than
+    the footer, because its place can differ. began: when it began to wait. known: the end that is known already, which stays when the
+    screen says the same less exactly: whether Claude counts down there or leaves the first number is not known, so both are the same."""
+    found = re.search(r"continuing (?:shortly|autom\w*)(?: (at|in) (.{1,40}))?", " ".join(lines), re.I)
+    if not found or found[1] != "in":
+        return bool(found), next_time(found[2] or "", began) if found else 0
+    length = duration(found[2])
+    same = known and length and min(abs(began + length - known), abs(now + length - known)) <= 90
+    return True, known if same else int(now) + length if length else 0
 
 
 # ---------------------------------------------------------------- hook side
@@ -714,6 +727,8 @@ def hook():
     ev, pid = json.load(sys.stdin), str(os.getppid())
     rec = event(ev, began)
     what, now = rec["what"], int(began)
+    if rec["agent"] != "main" and what in ("start", "end", "prompt", "stop", "fail", "interrupt"):
+        return                          # a helper has a beginning, a request and an end of its own. They say nothing about the Claude in this pane
     live = live_file(inside.split(",")[0], pane)
     late = what in ("before_tool", "step")          # Claude does not wait for the first of these, so they can arrive late, and change only what is still theirs
     known = ["state", "who", "pid", "sid", "kind", "paused", "fired", "task", "asked", "task_before", "asked_before", "since", "answered"]
@@ -1642,7 +1657,7 @@ def facts(data, now):
             since, ends = a["overdue"] or (a["since"], a["until"])
             lines, told_so = last_lines(a["target"]), a["paused"] or a["overdue"]
             # The time that Claude shows is the first one after it began to wait. Counted from now, one that is over would be tomorrow's.
-            a["waits"], until = waits(lines, since if told_so else beat)
+            a["waits"], until = waits(lines, since if told_so else beat, now, ends if told_so else 0)
             over = bool(until) and now > until + OVERDUE
             if a["overdue"] and a["waits"] and not over:            # it still says that it waits, and that is worth more than the time in the error
                 a.update(state="work", stored="work", why=LIMIT, since=since, paused=True, overdue=None)

@@ -9,7 +9,7 @@ Nothing of yours is touched: everything happens in a temporary home folder, on t
 servers of its own. The sidebar is put there by the real installer, so that is tested too.
 Claude and Ghostty are simulated: events are sent by hand and another tmux plays the terminal.
 """
-import base64, fcntl, importlib.machinery, importlib.util, json, os, platform, random, re, shlex, shutil, signal, statistics, subprocess, sys, tempfile, threading, time
+import base64, fcntl, importlib.machinery, importlib.util, json, os, platform, pty, random, re, select, shlex, shutil, signal, statistics, struct, subprocess, sys, tempfile, termios, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
 from pathlib import Path
@@ -406,9 +406,30 @@ def hooks(w):
     after("tools finishing clears the request", "work|", "PostToolBatch")
     after("a background helper still counts as working, and the note says what it waits for", "work|1 still running in background", "Stop", background_tasks=[{"type": "subagent"}])
     after("a dev server does not count as working", "done|1 still running in shell", "Stop", background_tasks=[{"type": "shell"}])
+    # the three kinds that a real finish has carried at once
+    monitor = {"description": "Watch the log", "id": "b1", "status": "running", "type": "monitor"}
+    workflow = {"description": "Build in steps", "id": "w1", "status": "running", "type": "workflow", "name": "build"}
+    shell = {"description": "Dev server", "id": "b2", "status": "running", "type": "shell", "command": "npm run dev"}
+    after("a finish with a monitor, a workflow and a shell goes on as Working for the workflow alone", "work|1 still running in background", "Stop", background_tasks=[monitor, workflow, shell])
+    after("and is finished when only the monitor and the shell are left", "done|2 still running in shell", "Stop", background_tasks=[monitor, shell])
     after("an API error needs you", "needs|stopped: rate limit", "StopFailure", error="rate_limit")
     after("stopping it yourself", "done|you stopped it", "Interrupt", source="user", reason="stop")
     after("compaction changes nothing", "done|you stopped it", "SessionStart", source="compact")
+
+    # a helper has a session of its own to start, to be asked something and to end. None of that is about the Claude in the pane
+    everything = lambda: (w.inner("show", "-p", "-t", one), w.kept(one), [json.loads(file.read_text()) for file in w.home.glob(f".local/state/claude-sidebar/{w.names['inner']}-*/for-you.json")])
+    for status, name, more in (("Working", "UserPromptSubmit", {"prompt": "Mend the export"}), ("Finished", "Stop", {"last_assistant_message": "The export is mended"})):
+        fire(one, None, name, session_id="talk", cwd=str(w.home), **more)
+        time.sleep(0.3)                     # what the hook started has written by now
+        before, changed = everything(), []
+        for name, more in (("SessionStart", {"source": "startup"}), ("SessionStart", {"source": "compact"}), ("UserPromptSubmit", {"prompt": "Look for the callers"}), ("Stop", {"last_assistant_message": "Seven callers"}),
+                           ("StopFailure", {"error": "rate_limit", "last_assistant_message": "You've hit your session limit · resets 3pm"}), ("Interrupt", {"source": "user"}), ("SessionEnd", {"reason": "other"})):
+            out = fire(one, None, name, session_id="talk", cwd="/srv/elsewhere", agent_id="sub1", **more).stdout
+            changed += [name] * (everything() != before or bool(out))
+        w.same(f"the start, the requests and the end of a helper leave a {status} Claude as it was, with its request, answer and folder", changed, [])
+    after("but a helper that asks for permission needs you", "needs|Allow this command?", "PermissionRequest", tool_name="Bash", tool_input={"command": "ls"}, session_id="talk", agent_id="sub1")
+    after("and is at work again with its next tool", "work|", "PostToolBatch", session_id="talk", agent_id="sub1")
+    after("stopping it yourself again", "done|you stopped it", "Interrupt", source="user", reason="stop", session_id="talk")
     fire(one, None, "UserPromptSubmit", prompt="Please **fix** the [build](http://x) now")
     fire(one, None, "UserPromptSubmit", prompt="<task-notification>x")
     w.same("your last request is remembered, internal messages are not", note("task"), "Please fix the build now")
@@ -1469,6 +1490,39 @@ def rows_(w):
         s.key("\x1b[<64;8;4M")
     w.record(s.screen.shown == 0 or "%8" in [what for _, _, what in s.screen.spans], "scrolling back with the keyboard on a row ends, and never takes that row out of sight")
 
+    # what the list knows beside the Claudes
+    s = sidebar(moment(["work", "idle"]), "overview", "%0")
+    s.data["prefix"] = "Ctrl-a"
+    asked = {key for file in MOMENTS.glob("*.json") for key in json.loads(file.read_text())}
+    w.same("the list fills every field of a moment that the pictures are drawn from", sorted(asked - set(s.moment())), [])
+    s.note, s.note_until, s.typing, s.top, s.asking = "Said", s.data["now"] + 1, "Mine", 3, {"name": "one", "detail": "It is busy", "target": "%0"}
+    s.once = {"%0": ("finish", s.data["now"] - 0.4)}
+    told = s.moment()
+    w.same("with what it says, asks and gets typed, where it is scrolled to, and which figure gets up", [told[key] for key in ("note", "asking", "typing", "top", "keyboard", "prefix", "flourish", "home", "zone")],
+           ["Said", {"name": "one", "detail": "It is busy"}, "Mine", 3, True, "Ctrl-a", {"%0": ["finish", 3]}, os.path.expanduser("~"), time.localtime(s.data["now"]).tm_gmtoff])
+
+    # a break
+    kept_, s = {}, sidebar(moment(["done", "work"]), "overview")
+    m.edit_store, m.read_again = lambda _, change, *__, **___: change(kept_) or True, lambda path: (kept_, 0)
+    now, seen = int(s.data["now"]), []
+    for used, at in ((now - 5000, now - 5000), (now - 4990, now - 4990), (now - 4100, now - 4090), (now, now), (now, now + 30), (now + 20, now + 700)):
+        s.data["now"] = at
+        s.notice_a_break(used)
+        seen.append(s.away)
+    w.same("fifteen minutes without a key count as a break, and what happened meanwhile is shown for ten minutes", seen, [None, None, None, [now - 4100, now], [now - 4100, now], None])
+    s.away = [now - 4100, now]
+    text = " ".join(" ".join(s.drawing.picture(s.moment(), 34, 47).text()).split())
+    w.record("While you were away" in text, "it stands over the Overview then", text)
+    s.data["client"], m.jump = "", lambda *_: None
+    s.go("%0")
+    w.same("and it goes once you go to a Claude", s.away, None)
+    s = sidebar(moment(["work"]), "")
+    kept_.update(seen=now - 1300, view="foryou")
+    s.view, s.data["now"] = "", now
+    s.notice_a_break(now)
+    w.same("a list that starts after a break knows it from the store, and opens the view that was open last", (s.away, s.view), ([now - 1300, now], "foryou"))
+    m.edit_store = lambda *_, **__: True
+
     # only what differs is sent
     s = sidebar(moment(["work", "idle", "idle"], here=1), "overview")
     s.data["agents"][0]["doing"] = "reading report.py"
@@ -1842,6 +1896,12 @@ def limit_(w):
     w.same("times are read as people write them; 0 where there is none, where it is cut off, or when it is a day or more away",
            [t if t > -10 ** 6 else 0 for t in times], [2700, 32400, 9000, -120, 36000] + [0] * 8)
 
+    found = json.loads(w.ask_program("json.dumps([m.waits(['some answer', '  continuing automatically ' + text, '> '], now - 600, now, known)[1] - now for now in [int(time.mktime((2026, 3, 3, 15, 0, 0, 0, 0, -1)))] for text, known in "
+                                     "(('at 3:40pm', 0), ('at 15:40', 0), ('in 5 minutes', 0), ('in 2h 10m', 0), ('in 1 hour and 5 minutes · esc to cancel', 0), ('in 5 minutes', now + 280), ('in 5 minutes', now - 300), ('in 5 minutes', now + 9000), "
+                                     "('in 5 min…', 0), ('in a while', 0), ('in 3 days', 0), ('when the limit is over', 0), ('at noon', 0), ('at 25:00', 0), ('', 0))])"))
+    w.same("a wait says its end as a time or as how long it takes, and that does not move with every look", found[:8], [2400, 2400, 300, 7800, 3900, 280, -300, 300])
+    w.same("said in any other way, or cut off, it is a wait whose end is not known", [t if t > -10 ** 6 else 0 for t in found[8:]], [0] * 7)
+
     # how it goes on
     hit = lambda: fail(f"You've hit your session limit · resets {clock(7200)}")
     fire("UserPromptSubmit", prompt="Fix the $HOME page")
@@ -1914,6 +1974,13 @@ def limit_(w):
     known = w.facts()
     w.same("a wait that Claude shows is Paused, until the time that stands there", (known["two"]["status"], known["two"]["waits"], abs(known["two"]["until"] - shown - 5400) <= 61), ("paused", True, True))
     w.same("one that shows that it is busy is Working", known["four"]["status"], "work")
+    for shows, end in (("in 2h 10m", 7800), ("some time later", 7200)):
+        screen(two, "Some answer", "", "> ", f"  Continuing automatically {shows}")
+        until(lambda: shows in w.inner("capture-pane", "-p", "-t", two))
+        known_ = w.facts()["two"]
+        w.record(known_["status"] == "paused" and known_["waits"] and abs(known_["until"] - time.time() - end) <= 90, f"a wait that Claude shows as '{shows}' is Paused, with the best time that is known", str(known_["until"] - time.time()))
+    screen(two, "Some answer", "", "> ", f"  Continuing automatically at {clock(5400)}", "  esc to cancel")
+    until(lambda: " at " in w.inner("capture-pane", "-p", "-t", two))
     w.same("one that still shows a time that is over needs you", known["one"]["status"], "needs")
     put("since", hour_ago, two)
     put("until", str(int(time.time()) - 302), two)
@@ -3330,7 +3397,7 @@ def faults(v, theme, grid, cols, rows, spans=(), cursor=None):
 
 
 WORDS_PLAIN = {"needs": "Needs you", "done": "Finished", "paused": "Paused", "work": "Working", "turn": "Your turn", "idle": "Idle"}
-HEADER = re.compile(r" ?(Overview +List +For you( \d+)?|Over List For( \d+)?|O L F|[OLF])? *((\d+ needs? you|Nothing needs you|\d+ with status not known)( {3}\d+ working)?( {3}\d+ paused)?( {3}\d+ to check)?)? *"
+HEADER = re.compile(r" ?(Overview +List +For you( \d+)?|Over List For( \d+)?|O L F( \d+)?|[OLF])? *((\d+ needs? you|Nothing needs you|\d+ with status not known)( {3}\d+ working)?( {3}\d+ paused)?( {3}\d+ to check)?)? *"
                     r"((Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d+ [A-Z][a-z][a-z])? *(\d\d:\d\d)?")
 FOOT = re.compile(r"[ndxvft] (next who needs you|needs you|changes|done with it|done|checked|bring it back|back|next view|view|whole window|window|note|back to the sidebar)"
                   r"|\d+ put away|\S+ (a|Space)|keys to this list|menu|.*…")
@@ -3436,6 +3503,22 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     here = lambda data, *options: draw_here(v, data, *options)
     words = lambda data, *options: " ".join(" ".join(here(data, *options, "--text")).split())
     lines_with = lambda text, word: [i for i, line in enumerate(text) if word in line]
+
+    # narrow panes: how much waits for you, and whole names
+    lost_ = []
+    for total in (1, 11, 120):
+        for view in ("overview", "list", "foryou"):
+            data = kept("one")
+            data["store"]["notes"] = [dict(kept("ordinary")["store"]["notes"][0], id=f"n{n}") for n in range(total)]
+            for cols in range(18, 61):
+                row = here(data, "--view", view, "--size", f"{cols}x30", "--text")[0]
+                lost_ += [(total, view, cols, row)] * (not re.search(rf"(For you|For|F)\W? ?\b{total}\b", row))
+    w.same("in a pane of 18 to 60 columns the first row always says how much is for you", lost_[:4], [])
+    text = [line.strip() for line in here(kept("limit"), "--size", "24x47", "--text")]
+    w.same("without a figure a name that is whole on a row of its own gets that row, also where only 'here' or nothing stands beside it",
+           ("checkout-tests" in text, "changelog-script" in text, [line for line in text if re.search(r"\w-?…", line) and "”" not in line and "architec…" not in line]), (True, True, []))
+    text = [line.strip() for line in here(kept("limit"), "--size", "24x34", "--text")]
+    w.record(any("changelog-s…" in line for line in text), "in a pane without a row to spare it stays beside its status word, cut", "\n".join(text))
 
     # nobody, and nobody that needs you
     nobody = {"now": 1800000000, "zone": 0, "sessions": [], "store": {}, "usage": {}}
@@ -3940,12 +4023,12 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
                 on = {x for x, (sign, fg, bg, switches) in enumerate(row) if (bg == v.DARK["VIEW"] if theme == "dark" else "u" in switches) and sign.strip() and sign not in "\ue0b6\ue0b4"}
                 marked += [(cols, view, theme, sorted(on))] * (on != mine)
     full, short = ("Overview", "List", "For you"), ("Over", "List", "For")
-    w.same("in a narrow pane the view names first move together, then the count goes, and then every name is cut to four letters, where the count is back beside them: all three are always named, each width in one way",
+    w.same("in a narrow pane the view names first move together, and then every name is cut to four letters: all three are always named, each width in one way, and the count stays",
            forms, {cols: {(names[0], gap, names[1], gap, names[2], counted)} for cols in range(20, 41)
-                   for names, gap, counted in [(full, 3, True) if cols >= 29 else (full, 2, True) if cols >= 27 else (full, 1, True) if cols >= 25 else (full, 1, False) if cols >= 23 else (short, 1, True)]})
-    w.same("beside the short names the number on For you is there again from 18 columns on, also one of two digits, so that a narrow pane says how much waits",
+                   for names, gap, counted in [(full, 3, True) if cols >= 29 else (full, 2, True) if cols >= 27 else (full, 1, True) if cols >= 25 else (short, 1, True)]})
+    w.same("beside the short names the number on For you is there from 18 columns on, also one of two digits, so that a narrow pane says how much waits",
            {cols: re.sub("[\ue0b6\ue0b4]", " ", here(kept("busy"), "--size", f"{cols}x12", "--view", "list", "--text")[0]).split() for cols in (17, 18, 20, 22, 24, 26)},
-           {17: ["Over", "List", "For"], 18: ["Over", "List", "For", "11"], 20: ["Over", "List", "For", "11"], 22: ["Over", "List", "For", "11"], 24: ["Overview", "List", "For", "you"], 26: ["Overview", "List", "For", "you", "11"]})
+           {17: ["Over", "List", "For"], 18: ["Over", "List", "For", "11"], 20: ["Over", "List", "For", "11"], 22: ["Over", "List", "For", "11"], 24: ["Over", "List", "For", "11"], 26: ["Overview", "List", "For", "you", "11"]})
     w.same("the open view is the one that is marked there, as a label or underlined, and no name moves when another view is opened", (marked, {cols: len(found) for cols, found in places.items() if len(found) != 1}), ([], {}))
     w.same("and the three places to click there each cover their own name, and none reaches into the next", clicks[:4], [])
     tiny = {cols: [re.sub("[\ue0b6\ue0b4]", " ", here(kept("ordinary"), "--size", f"{cols}x12", "--view", view, "--text")[0]).strip() for view in ("overview", "list", "foryou")] for cols in (14, 7, 6, 3)}
@@ -4654,7 +4737,6 @@ def live(w):
         w.inner("kill-server")
 
 
-
 def used(w):
     """The live list in use: its keys, notes, the box with the changes, two lists, the settings, a broken update, and how it leaves the terminal."""
     stage = play(w, "ordinary", w.home / "used", seen=False)
@@ -4837,11 +4919,76 @@ def used(w):
     w.check("after the whole update it is itself again", lambda: w.view() == "Overview" and "Update" not in w.left())
 
 
+def demo(w):
+    """tests/demo.py, in a terminal of its own: it shows the live list for a made-up moment, and leaves nothing behind."""
+    w.session("mine", "tab")
+    socket, where = w.inner("display", "-p", "#{socket_path}"), w.inner("list-panes", "-a", "-F", "#{pane_id}")
+    env = dict(ENV, TERM="xterm-256color", TMUX=f"{socket},1,0", TMUX_PANE=where, PATH=ENV["PATH"])           # as when it is started inside another tmux
+    mine = lambda: (w.inner("list-panes", "-a", "-F", "#{session_name} #{window_name} #{pane_id}"), w.inner("list-clients"), w.inner("show", "-g"))
+    before = mine()
+
+    def shown(*options, act=lambda master, text: None):
+        """Everything that this terminal gets, each part with its time, and the folders that were made for it."""
+        there = set(Path("/tmp").glob("sidebar-demo-*"))
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 47, 163, 0, 0))
+        start = "import fcntl, os, sys, termios\nfcntl.ioctl(0, termios.TIOCSCTTY, 0)\nos.execv(sys.executable, [sys.executable, *sys.argv[1:]])"
+        run = subprocess.Popen([sys.executable, "-c", start, str(HERE / "demo.py"), *options], stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True)
+        os.close(slave)
+        parts, made, acted, end = [], set(), None, time.monotonic() + 60
+        while time.monotonic() < end:
+            if acted == "closed":
+                if run.poll() is not None:
+                    break
+                time.sleep(0.05)
+                continue
+            if select.select([master], [], [], 0.2)[0]:
+                try:
+                    part = os.read(master, 65536)
+                except OSError:                 # nobody has the other end any more
+                    part = b""
+                if not part:
+                    break
+                parts.append((time.monotonic(), part.decode("utf-8", "replace")))
+            made |= {one for one in set(Path("/tmp").glob("sidebar-demo-*")) - there if (one / "home").exists() and one.stat().st_uid == os.getuid()}
+            acted = acted or act(master, "".join(part for _, part in parts))
+        done = run.wait(20)
+        if acted != "closed":
+            os.close(master)
+        running = [line for line in subprocess.run(["ps", "-A", "-ww", "-o", "args="], capture_output=True, text=True).stdout.split("\n") if any(str(one) in line for one in made) or f"sidebar-demo-{run.pid}" in line]
+        return parts, made, [str(one) for one in made if one.exists()], running, done
+    words = lambda parts: re.sub(r"\x1b(\[[0-9;?<>=]*[ -/]*[@-~]|[()].|[=>78c]|[\]P][^\x07\x1b]*(\x07|\x1b\\))", " ", "".join(part for _, part in parts))
+    listed = lambda text, *names_: all(name in text for name in names_)
+    parts, made, left, running, done = shown("--seconds", "3")
+    text = words(parts)
+    w.record(listed(text, "Overview", "Needs you", "retry-webhooks", "checkout-tests", "changelog-script", "Finished", "Idle") and done == 0, "the demo shows the live list for the ordinary moment in the terminal it is started in", text[-1500:])
+    first = next((at for at, part in parts if "\x1b[" in part), 0)
+    beats = {int(at - first) for at, part in parts if at - first > 1}
+    w.record(len(beats) >= 2, "and the list keeps moving there", str(sorted(beats)))
+    w.record("Ctrl-b and then q ends it, or wait 3 seconds" in text and "The demo is over." in text, "its last row says how to end it, and it ends by itself", text[-400:])
+    w.same("afterwards no server, no socket and no folder of it is left", (len(made), left, running), (1, [], []))
+
+    def press_q(master, text):
+        if "Usage" in text and "Ctrl-b and then q ends it" in text:
+            time.sleep(0.5)
+            os.write(master, b"\x02q")
+            return "pressed"
+    parts, made, left, running, done = shown("one", "--seconds", "0", act=press_q)
+    w.same("with --seconds 0 it stays until the key that it names, and leaves nothing either", (len(made), left, running, "or wait" in words(parts), done), (1, [], [], False, 0))
+
+    def close(master, text):
+        if "Usage" in text:
+            os.close(master)
+            return "closed"
+    parts, made, left, running, done = shown("one", act=close)
+    w.same("nor when its window is closed meanwhile", (len(made), left, running), (1, [], []))
+    w.same("and the tmux that it was started in never hears of it", mine(), before)
+
 
 GROUPS = {"hooks": (hooks, "list"), "map": (map_, "list"), "manage": (manage, "list"), "cards": (cards, "list"), "notify": (notify, "list"),
           "turns": (turns, "list"), "next": (next_, "list"), "outside": (outside, "list"), "size": (size_, "list"), "alive": (alive_, "list"),
           "names": (names, "list"), "poke": (poke, "list"), "leave": (leave, "list"), "tabs": (tabs, "list"), "rows": (rows_, "list"), "facts": (facts_, "list"), "limit": (limit_, "list"), "store": (store_, "list"), "change": (change, "list"),
-          "frame": (frame, "list"), "ghostty": (ghostty, "list"), "install": (install, "list"), "pictures": (pictures, "list"), "live": (live, ""), "used": (used, "")}
+          "frame": (frame, "list"), "ghostty": (ghostty, "list"), "install": (install, "list"), "pictures": (pictures, "list"), "live": (live, ""), "used": (used, ""), "demo": (demo, "")}
 
 
 def run_group(name):

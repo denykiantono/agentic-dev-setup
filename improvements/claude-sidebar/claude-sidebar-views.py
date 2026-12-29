@@ -993,16 +993,16 @@ def put_parts(c, x, y, parts, room, sep=" · "):
 def top_bar(c, f, view):
     """The row of view names with a grey label around the open one (bold and underlined in a look without areas), "For you" with its
     count, and where there is room the one-line answer in the status colours, then date and clock. The words do not move when another
-    view is opened. In a narrow pane the names first move together, until one cell is between two; then the count goes; then every
-    name is cut to its first four letters, where the count is back while it fits beside them ("Over List For 11" from 18 columns:
-    at that width nothing else may say how much waits), and then to its first. All three are named in the same way, and the open
+    view is opened. In a narrow pane the names first move together, until one cell is between two; then every name is cut to its first
+    four letters ("Over List For 11"), and then to its first. From 18 columns on, a count that is not 0 is always there: at that
+    width nothing else may say how much waits. Under that it goes before the names do. All three are named in the same way, and the open
     one is marked, down to 7 columns. Nothing in this row is written over something else: what does not fit whole is left out, the
     least important first."""
     c.fill(0, 0, c.cols, 1, bg="BAR")
     cols, total = c.cols, f.count if f else 0
     named = lambda letters=None, counted=False: [(key, (name[:letters].rstrip() if letters else name) + (" %d" % total if counted and key == "foryou" and total else ""),
                                                   total if counted and key == "foryou" else 0) for key, name in NAMES]
-    for shown, sep in ((named(counted=True), 1), (named(counted=True), 0), (named(counted=True), -1), (named(), -1), (named(4, counted=True), -1), (named(4), -1), (named(1), -1), ([one for one in named(1) if one[0] == view], 0), ([], 0)):
+    for shown, sep in ((named(counted=True), 1), (named(counted=True), 0), (named(counted=True), -1), (named(4, counted=True), -1), *[(named(1, counted=True), -1)] * (cols >= 18), (named(4), -1), (named(1), -1), ([one for one in named(1) if one[0] == view], 0), ([], 0)):
         if sum(len(label) + 2 for _, label, _ in shown) + sep * (len(shown) - 1) <= cols:        # sep -1: two names share the cell between them
             break
     x = 0
@@ -1280,9 +1280,10 @@ def rich_row(c, y, a, f, t=0, bg=None, asked=1, event=False):
 def compact_row(c, y, a, f, apart=True):
     """One Claude without a figure, for when there are many. Line 1: the status word where the figure stood, the name in bold, "here"
     and the time. A name that does not fit beside those two but fits without them stands whole on the next row, where the pane has a
-    row for it (apart). Where the two leave it fewer than 6 columns it always has that row. In a pane under BARE columns, which is
-    too narrow for a column of names, that row starts at the column of the lines below. A name too long for its row is cut beside
-    the time, as the design draws it. The lines under it are set in by two columns: what it does now (or what it left), a warning,
+    row for it (apart). Where the two leave it fewer than 6 columns it always has that row. That row starts at the column of the
+    names, and at that of the lines below in a pane under BARE columns, which is too narrow for a column of names, and where only that
+    makes the name whole: wherever no time stands beside it, and else for a name that a pane of 34 columns has whole in its column. A
+    name too long for its row is cut beside the time, as the design draws it. The lines under it are set in by two columns: what it does now (or what it left), a warning,
     and the request on one line. Idle and Your turn: name line and request. Returns the rows used, and whether the name would be
     whole with a row for it."""
     cols, state = c.cols, a["state"]
@@ -1291,7 +1292,7 @@ def compact_row(c, y, a, f, apart=True):
     else:
         c.put(1, y, "not known", fg="QUIET_TEXT")
     name, beside, tail = a["name"], cols - TX - 1, tail_of(a)
-    at = 3 if cols < BARE else TX                             # where a name starts that has a row for itself
+    at = 3 if cols < BARE or width(name) > beside and (width(name) < 34 - TX or not a["for"]) else TX       # where a name starts that has a row for itself
     tight = bool(tail) and beside - tail < min(width(name), 6)
     wants = not tight and beside - tail < width(name) <= cols - 1 - at
     if tight or (wants and apart):
