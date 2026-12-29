@@ -162,8 +162,14 @@ class Window:
         return dict(self.env, TMUX=self.inner("display", "-p", "#{socket_path},#{pid},0"), TMUX_PANE=pane, **more)
 
     def fire(self, pane, name, text=None, env=None, wait=True, **event):
-        """Send an event in the way the installed settings tell Claude to. text is sent instead of an event. wait=False goes on at once."""
-        call = json.loads((self.home / ".claude/settings.json").read_text())["hooks"][name][0]["hooks"][0]
+        """Send an event in the way the installed settings tell Claude to. text is sent instead of an event. wait=False goes on at once.
+
+        Claude Code starts a hook only when its matcher fits the event, so an event that no installed matcher fits is a mistake here."""
+        subject = str(event.get({"Notification": "notification_type", "SessionStart": "source"}.get(name, "tool_name"), ""))
+        groups = json.loads((self.home / ".claude/settings.json").read_text())["hooks"][name]
+        call = next((group["hooks"][0] for group in groups if not group.get("matcher") or re.fullmatch(group["matcher"], subject)), None)
+        if not call:
+            raise LookupError(f"the installed settings do not ask Claude Code for {name} '{subject}'")
         text = json.dumps(dict(event, hook_event_name=name)) if text is None else text
         run = subprocess.Popen([call["command"], *call["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env or self.hook_env(pane))
         if not wait:
@@ -2092,12 +2098,36 @@ def install(w):
     hooks_ = json.loads(first[".claude/settings.json"])["hooks"]
     w.same("it asks Claude Code to tell it 11 kinds of event, and Claude waits for all of them but the one before every tool",
            (len(hooks_), [name for name, groups in hooks_.items() if groups[0]["hooks"][0].get("async")]), (11, ["PreToolUse"]))
+    asked = hooks_["Notification"][0]["matcher"].split("|")
+    w.same("and for every kind of notice that the program understands, and no other", sorted(asked), sorted(load_program(w, "claude_sidebar_installed").NOTICES))
     state.parent.mkdir(parents=True)
     state.write_text('{"cwd": "/home/somebody/secret-plan"}')
     run("uninstall")
     w.same("uninstalling leaves nothing behind", contents(folder), {})
     w.record(not state.parents[2].exists() and not [f for f in folder.rglob("*") if f.is_file() and "secret-plan" in f.read_text(errors="replace")],
              "also no copy in the backups of what the hooks noted about running Claudes")
+
+    folder, run = home("notes-elsewhere", SETUP_SYSTEM="Linux")
+    other = w.home / "other-disk"
+    for path in (other / "default-0123abcd/panes/%0.json", other / "holiday/plan.txt"):
+        path.parent.mkdir(parents=True)
+        path.write_text("text")
+    run()
+    (folder / ".local/state").mkdir(parents=True)
+    (folder / ".local/state/claude-sidebar").symlink_to(other)
+    said = run("uninstall").stdout
+    w.same("where that folder is a link, the notes behind it go too, and nothing else there", ("Removed: ~/.local/state/claude-sidebar" in said, os.path.lexists(folder / ".local/state/claude-sidebar"),
+           sorted(str(f.relative_to(other)) for f in other.rglob("*"))), (True, False, ["holiday", "holiday/plan.txt"]))
+    if os.geteuid():                        # nothing is forbidden to root
+        folder, run = home("notes-stay", SETUP_SYSTEM="Linux")
+        run()
+        locked = folder / ".local/state/claude-sidebar/default-0123abcd/panes"
+        locked.mkdir(parents=True)
+        (locked / "%0.json").write_text("text")
+        locked.chmod(0o500)
+        said = run("uninstall").stdout
+        locked.chmod(0o700)
+        w.record("could not remove ~/.local/state/claude-sidebar" in said and "Removed: ~/.local/state" not in said, "what cannot be removed is not called removed", said)
 
     mine = {".tmux.conf": "set -g mouse on\n\n# Plugins\nset -g @plugin 'tmux-plugins/tpm'\nrun '~/.tmux/plugins/tpm/tpm'\n",
             ".config/ghostty/config.ghostty": "font-size = 14\ninitial-command = fish\n",

@@ -49,7 +49,7 @@ APP_OURS = "# Added by the Claude sidebar (agentic-dev-setup), which also remove
 # ExitPlanMode tool in a matcher here: that switches off Claude's own plan screen, and
 # PermissionRequest already covers permissions, questions and plans.
 EVENTS = {"SessionStart": None, "UserPromptSubmit": None, "PermissionRequest": None, "PreToolUse": None, "PostToolBatch": None, "TaskCreated": None,
-          "Notification": "permission_prompt|elicitation_dialog|elicitation_url_dialog",
+          "Notification": "permission_prompt|elicitation_dialog|elicitation_url_dialog|quota_auto_resume_fired|quota_auto_resume_stale|quota_auto_resume_disabled",
           "Stop": None, "StopFailure": None, "Interrupt": None, "SessionEnd": None}
 NO_WAITING = ("PreToolUse",)        # Claude does not wait for these: they come before every tool, and only say what it is doing
 
@@ -165,10 +165,18 @@ def warnings():
 
 
 def forget():
-    """Remove the notes about running Claudes. Not through the list of files, because every file there is first copied to the backups."""
-    if STATE.is_dir():
-        shutil.rmtree(STATE, ignore_errors=True)
-        print("Removed: " + short(STATE))
+    """Remove the notes about running Claudes. Not through the list of files, because every file there is first copied to the backups.
+
+    Where you made that folder a link, only our own folders behind it go: other things of yours can be there too."""
+    if not os.path.lexists(STATE):
+        return
+    linked = STATE.is_symlink()
+    ours = lambda: [folder for folder in STATE.glob("*") if re.search(r"-[0-9a-f]{8}$", folder.name) and folder.is_dir()] if linked else [STATE]
+    for folder in ours():
+        shutil.rmtree(folder, ignore_errors=True)
+    if linked and not ours():
+        STATE.unlink()
+    print("note     could not remove " + short(STATE) + ", so delete it by hand" if os.path.lexists(STATE) else "Removed: " + short(STATE))
 
 
 if __name__ == "__main__":
