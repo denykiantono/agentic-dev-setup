@@ -3525,6 +3525,8 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
            ["No Claude is running." in words(nobody, "--size", size, "--view", view) for view, size in (("overview", "34x20"), ("list", "34x20"), ("wide", "120x20"), ("wide", "95x14"))], [True] * 4)
     two = moment(["work", "work"])
     w.record("Nothing needs you." in words(two, "--size", "34x30") and "Nothing needs you" in here(two, "--size", "60x30", "--text")[0], "with two at work it says that nothing needs you, in the block and on the first row", words(two, "--size", "60x30")[:300])
+    text = here(with_("ordinary", "%2", status="work", state="work", stored="work", why="", kind=""), "--size", "34x60", "--text")
+    w.same("and with things to check and notes it says so on the row under the heading of For you", text[lines_with(text, " For you ─")[0] + 1].strip(), "Nothing needs you.")
     strangers = moment(["idle"] * 5)
     for a in strangers["agents"]:
         a.update(told=False, since=0, status="unknown")
@@ -3564,6 +3566,13 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     hidden = with_("one", "%1", away=True)
     text = words(hidden, "--size", "34x30")
     w.record("1 put away, still working." in text and "No Claude is running." not in text, "when the only Claude is put away, the Overview says that, and not that none is running", text[:300])
+    alone = {state: words(with_("one", "%1", away=True, status=state, state=state, stored=state, paused=state == "paused"), "--size", "34x30") for state in ("done", "paused", "idle")}
+    w.same("and what it says of that one fits its status: finished, paused, and of an Idle one only that it is put away",
+           {state: [part for part in ("1 put away, finished.", "1 put away, paused.", "1 put away.", "still working") if part in text] for state, text in alone.items()},
+           {"done": ["1 put away, finished."], "paused": ["1 put away, paused."], "idle": ["1 put away."]})
+    endless = {view: words(with_("ordinary", "%1", status="paused", state="paused", stored="work", paused=True, waits=True, until=0, why="usage limit"), "--view", view, "--size", size)
+               for view, size in (("overview", "34x60"), ("list", "34x60"), ("wide", "163x47"))}
+    w.same("a pause whose end nobody knows says so, in the Overview, in the List and on its desk", {view: ("end not known" in text, "goes on at" in text) for view, text in endless.items()}, {view: (True, False) for view in endless})
     for name, facts, said in (("three put away", {"%2": "needs", "%4": "done", "%1": "work"}, "3 put away: 1 needs you, 1 working, 1 finished."),):
         data = kept("ordinary")
         for x in data["sessions"]:
@@ -3604,6 +3613,13 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     w.same("and at 20 to 89 columns no row of the List ends in a dot with nothing after it, whatever is known of what they do", loose[:4], [])
     moved = v.picture(kept("busy"), 34, 30, "list", "dark", "still", 0, None, True, True, 9)
     w.record(moved.top == 9 and re.search(r"↑ \d+ Claudes? above", moved.text()[2]) and "checkout-tests" not in " ".join(moved.text()), "a List that you scrolled starts where you left it, and says what is above", "\n".join(moved.text()))
+    scrolled_ = {}
+    for label, cols, rows, view, top in (("the Overview", 34, 40, "overview", 5), ("the whole window", 163, 30, "overview", 1), ("For you", 34, 30, "foryou", 5)):
+        moved, still = (v.picture(kept("busy"), cols, rows, view, "dark", "still", 0, None, True, True, n) for n in (top, 0))
+        said = [re.sub(r"\d+", "N", line.strip()[:24]).strip() for line in moved.text() if "↑" in line[:4]]
+        scrolled_[label] = (moved.top, still.top, said, ["%6" in [what for _, _, what in c.spans] for c in (still, moved)])        # the one that waits longest is the first thing of each
+    w.same("and so do the Overview, the whole window and For you: each starts where you left it and says what is above, and the first Claude is out of view", scrolled_,
+           {"the Overview": (5, 0, ["↑ N needs you, above"], [True, False]), "the whole window": (1, 0, ["↑↓ N desks out of sight"], [True, False]), "For you": (5, 0, ["↑ N need you, above"], [True, False])})
     data = kept("ordinary")
     data["store"]["work"][-1]["shares"] = ["search-speed"]
     w.record("same folder as search-speed" in words(data, "--view", "foryou", "--size", "34x47"), "work to check that shared its folder with another Claude says so", words(data, "--view", "foryou", "--size", "34x47")[:500])
@@ -3716,9 +3732,16 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     text = c.text()
     w.record(re.search(r"↓ \d+ desks? out of sight", " ".join(text)) and re.search(r"↓ \d+ more, in For you", " ".join(text)) and any(what == "view-foryou" and y > 1 for y, _, _, what in c.spots),
              "a low whole window says how many desks are out of sight, and its list ends with how much more is in For you, which a click opens", "\n".join(text))
-    right = [line[120:] for line in text]
-    heads = [i for i, line in enumerate(right) if re.search(r"(To check|Left for you|Your notes) ─", line)]
-    w.record(all(right[i + 1].strip("│ ") and "↓" not in right[i + 1] for i in heads), "and no heading stands there without a thing under it", "\n".join(right))
+    lone, headings = [], 0
+    for which in ("ordinary", "busy", "back", "limit"):
+        for rows in range(11, 60):
+            right = [line[120:] for line in here(kept(which), "--view", "wide", "--size", f"163x{rows}", "--text")]
+            heads = [i for i, line in enumerate(right[:-1]) if re.search(r"(To check|Left for you|Your notes) ─", line)]
+            lone, headings = lone + [(which, rows, right[i].strip("│ ")) for i in heads if not right[i + 1].strip("│ ") or "↓" in right[i + 1]], headings + len(heads)
+    w.record(not lone and headings > 300, f"and none of its {headings} headings stands there without a thing under it, in windows of 11 to 59 rows", "\n".join(map(str, lone[:8])))
+    data = kept("busy")
+    data["store"]["work"] += [dict(data["store"]["work"][0], id=f"sid-closed-{n}", sid=f"sid-closed-{n}", pane="", where="closed", name=f"old-tab-{n}", title=f"Old work number {n}") for n in range(12)]
+    w.same("with 12 more closed tabs to check than the list has rows for, its last row counts the ones it does not show", [line[120:].strip("│ ") for line in here(data, "--view", "wide", "--size", "163x47", "--text") if "↓" in line[120:]], ["↓ 9 more, in For you"])
     for cols, rows in ((141, 47), (120, 47), (110, 40), (163, 30), (100, 40)):
         data = kept("busy")
         c = v.picture(data, cols, rows, "overview", "dark", "lively", 4)
@@ -3732,8 +3755,23 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     data = kept("busy")
     for n, a in enumerate(a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"]):
         a["away"] = n % 2 == 0
-    text = words(data, "--view", "wide", "--size", "163x47")
-    w.record(re.search(r"\d+ more, in the List|They are in the List", text) or text.count("put away") >= 1, "the desk of the ones that are put away says where the others are when it cannot name them all", text[:600])
+
+    def away_desk(data, rows):
+        """The desk of the ones put away: its title, the names on it, and its row about the List."""
+        c = v.picture(data, 163, rows, "overview", "dark", "still", 0)
+        (y, x0, x1, _), high = next(spot for spot in c.spots if spot[3] == "put-away"), next(y1 - y0 for y0, y1, what in c.spans if what.startswith("%"))
+        desk = [line[x0:x1].strip() for line in c.text()[y:y + high]]
+        return desk[2], [line.split()[1] for line in desk if re.fullmatch(r"\d+ \S+ +(%s|not known)( \d+\w)?" % "|".join(v.WORDS.values()), line)], [line for line in desk if "List" in line]
+    title, names, more = away_desk(data, 47)
+    w.same("the desk of the ones that are put away names them all where it has the rows, and then says nothing about the List", (title, sorted(names), more),
+           ("4 put away", sorted(a["name"] for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"] if a["away"] and a["status"] != "needs"), []))
+    many = moment(["needs", "work"] + ["idle"] * 9 + ["done"] * 9)
+    for a in many["agents"][2:]:
+        a["away"] = True
+    many.update(zone=0, keyboard=True)
+    away_ = {rows: (title, len(names), more) for rows in (24, 14, 13) for title, names, more in [away_desk(many, rows)]}
+    w.same("and when it is too low for all of them, it says how many more the List has: the names on it and that number are all 18, and with no row for a name it says where they are",
+           away_, {24: ("18 put away", 9, ["9 more, in the List"]), 14: ("18 put away", 1, ["17 more, in the List"]), 13: ("18 put away", 0, ["They are in the List."])})
     data = kept("busy")
     for x in data["sessions"]:
         x["windows"] = {(str(int(index) + 9) if index.isdigit() else index): dict(tab, index=str(int(tab["index"]) + 9) if str(tab.get("index", "")).isdigit() else tab.get("index")) for index, tab in x["windows"].items()}
@@ -3761,6 +3799,34 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     w.record(any("\x1b[7m" in line or ";7m" in line for line in asleep[1:9]), "and the window of the sleeping scene is drawn in reverse, since it has no colour of its own", repr(asleep[1:9]))
 
     # places to click
+    at_spots = lambda c: {what: (c.text() + [""])[min(y, c.rows)][x0:x1].strip("\ue0b6\ue0b4▌▎ ") for y, x0, x1, what in c.spots}          # a place under the last row holds nothing
+    for label, header in (("with the first row", True), ("without it, where every row stands one higher", False)):
+        rows, bar_ = 47 if header else 46, {"view-overview": "Overview", "view-list": "List", "view-foryou": "For you 8"} if header else {}
+        c = v.picture(kept("ordinary"), 34, rows, "overview", "dark", "lively", 0, "%4", header)
+        w.same(f"every place to click holds the words that it stands for: the keys in the foot and the view names, {label}", at_spots(c),
+               dict(bar_, **{"key-n": "n next who needs you", "key-d": "d changes", "key-x": "x checked", "key-f": "f whole window"}))
+        c = v.picture(with_("ordinary", asking={"name": "signup-form", "detail": "Its work is not checked yet."}), 34, rows, "overview", "dark", "lively", 0, "%4", header)
+        w.same(f"yes and no under a question, each on its own row: {label}", at_spots(c), dict(bar_, yes="y close it", no="n keep it"))
+        c = v.picture(with_("ordinary", keyboard=False), 34, rows, "overview", "dark", "lively", 0, None, header)
+        w.same(f"the row that names the key to the list, while the keyboard is somewhere else: {label}", at_spots(c),
+               dict(bar_, **{"keyboard": "Ctrl-b a  keys to this list", "key-n": "n next who needs you", "key-v": "v next view", "key-f": "f whole window"}))
+        c = v.picture(kept("busy"), 34, rows, "overview", "dark", "lively", 0, None, header)
+        w.same(f"and the count of the ones that are put away: {label}", at_spots(c), dict({key: word.replace("For you 8", "For you 11") for key, word in bar_.items()}, **{"key-n": "n next who needs you", "key-f": "f whole window", "put-away": "2 put away"}))
+    c = v.picture(kept("busy"), 163, 47, "overview", "dark", "lively", 0)
+    desks_, text = {}, c.text()
+    for y, x0, x1, what in c.spots:
+        if what.startswith("desk-"):
+            y0, y1 = next((y0, y1) for y0, y1, pane in c.spans if pane == what[5:])
+            bold = "".join(sign for row in c.cells[y0:y1] for sign, _, _, on in row[x0:x1] if "b" in on and sign.strip())           # a name is bold, and a long one stands on two rows
+            desks_[what] = (y == y0, bold == claude(kept("busy"), what[5:])["name"])
+        elif what == "put-away":
+            desks_[what] = text[y + 2][x0:x1].strip()
+    w.same("on the whole window every desk is a place to click that starts on its first row and holds its Claude's name, and the desk of the ones put away holds their count",
+           desks_, dict({"desk-" + a["target"]: (True, True) for x in kept("busy")["sessions"] for tab in x["windows"].values() for a in tab["agents"] if not a["away"]}, **{"put-away": "2 put away"}))
+    w.same("and its keys are on its last row", {what: word for what, word in at_spots(c).items() if what.startswith(("key-", "view-"))},
+           {"view-overview": "Overview", "view-list": "List", "view-foryou": "For you 11", "key-f": "f back to the sidebar", "key-n": "n next who needs you", "key-t": "t note", "key-v": "v next view"})
+    c = v.picture(kept("busy"), 163, 30, "overview", "dark", "lively", 0)
+    w.same("the row that says how much more For you has is a place to click that opens it", [c.text()[y][x0:x1].strip() for y, x0, x1, what in c.spots if what == "view-foryou" and y > 0], ["↓ 2 more, in For you"])
     c = v.picture(kept("ordinary"), 34, 47, "overview", "dark", "lively", 0, "%4")
     foot = {what for y, _, _, what in c.spots if y >= 44}
     w.record({"key-n", "key-d", "key-x", "key-f"} <= foot and {"view-overview", "view-list", "view-foryou"} <= {what for y, _, _, what in c.spots if y == 0}, "the keys in the foot and the three view names are places to click", str(sorted(c.spots)))
@@ -3781,6 +3847,25 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     turned["sessions"] = turned["sessions"][::-1]
     order = lambda data: [what for _, _, what in v.picture(data, 34, 200, "overview").spans if what.startswith("%")]
     w.same("the Overview has the same order whatever order tmux lists the sessions in", order(turned), order(kept("busy")))
+
+    def in_turn(change):
+        """The order of the Claudes in the Overview, on the desks, and on the desk of the ones put away, with the sessions as they are and reversed."""
+        found = []
+        for back in (False, True):
+            data = kept("busy")
+            for n, a in enumerate(a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"]):
+                a.update(change(n, a))
+            data["sessions"] = data["sessions"][::-1] if back else data["sessions"]
+            wide_ = v.picture(data, 163, 90, "overview")
+            y, x0, x1 = next(((y, x0, x1) for y, x0, x1, what in wide_.spots if what == "put-away"), (0, 0, 0))
+            found.append(([what for _, _, what in v.picture(data, 34, 300, "overview").spans if what.startswith("%")], [what for _, _, what in wide_.spans if what.startswith("%")],
+                          [line[x0:x1].split()[1] for line in wide_.text()[y + 4:y + 20] if re.match(r" *\d+ \S+ +(%s|not known)" % "|".join(v.WORDS.values()), line[x0:x1])]))
+        return found
+    for label, change in (("everyone who needs you or has finished since the same second", lambda n, a: {"since": 1799765000} if a["status"] in ("needs", "done") else {}),
+                          ("nobody at work, so many Idle", lambda n, a: dict(status="idle", state="idle", stored="idle") if a["status"] == "work" else {}),
+                          ("all but the two that need you put away", lambda n, a: {"away": True})):
+        there, back = in_turn(change)
+        w.record(there == back and len(there[0]) >= 2 and len(there[1]) >= 2 and len(there[2]) >= 2, f"and so have the desks and the desk of the ones put away, in the Overview and on the whole window: {label}", f"{there}\n{back}")
     many = crowd(12)
     for a in many["agents"]:
         a.update(name="検索の速さを上げる" * 4, task="検索を速くしてください。" * 20, said="終わりました。" * 30, why="どちらにしますか？" * 12 if a["state"] == "needs" else a["why"])
@@ -3830,6 +3915,14 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
             c = v.picture(with_("ordinary", "%2", name=name, why=name + " in the question"), 34, 47, view)
             w.same(f"every row is exactly as wide as the pane with {label}: {view}", {sum(v.wide(sign) for sign in "".join(cell[0] for cell in cells(line))) for line in c.lines()}, {34})
 
+    for view in ("overview", "list"):
+        text = words(with_("ordinary", "%2", name="か\u3099き\u3099-page", why="検\u0301 in the question"), "--view", view)
+        w.same(f"a letter keeps its sound mark, which makes it another letter, and a sign that has no form with its accent keeps the accent: {view}", ("がぎ-page" in text, "かき" in text, "検\u0301 in" in text), (True, False, True))
+    c = v.Screen(12, 1)
+    c.put(1, 0, "漢\u3099字")
+    c.put(8, 0, "a\u0301\u0302")
+    w.same("a mark that follows a sign of two cells is put on that sign, not on the empty cell after it, and two marks on one letter both stay", [cell[0] for cell in c.cells[0][1:5]] + [c.cells[0][8][0]], ["漢\u3099", "", "字", "", "a\u0301\u0302"])
+
     # facts of another shape, one at a time
     shapes = [None, 7, -3, 2.5, True, "x", "2026-²-01", [], [1, "a", None], {"a": 1}, {"due": "2026-²-01"}, [[3]], "９", 10 ** 30, float("1e308")]
     broken, drawn = [], 0
@@ -3851,6 +3944,10 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     w.record(not broken and drawn > 600, f"{drawn} pictures with one fact of another shape each are all drawn, with everybody else in them", "\n      ".join(map(str, broken[:8])))
 
     # the bar, the file itself, and the list without the file that draws
+    # Not checked here, and due when the live bar is built: that a real tmux shows this row. Then set status-style to bar_style() and
+    # status-format[0] to bar_tmux() on a private server, take the terminal's first row with `capture-pane -e` in all four looks, and
+    # compare it with bar().lines() through cells(), up to the end of the answer. A review did this by hand on tmux 3.4 on 29 Dec 2026: equal,
+    # and `none` had no colour. A bar whose style is set for dark and light only turns green again in plain and none.
     w.same("the bar for tmux names the style that tmux's own line needs: its colours in a look with colours, the terminal's own without",
            [v.bar_style(theme) for theme in ("dark", "light", "plain", "none")], ["fg=%s,bg=%s" % (v.LOOKS["dark"]["NAME"], v.LOOKS["dark"]["BAR"]), "fg=%s,bg=%s" % (v.LOOKS["light"]["NAME"], v.LOOKS["light"]["BAR"]), "default", "default"])
     views = Path(w.program).parent / "claude-sidebar-views.py"
