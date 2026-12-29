@@ -132,12 +132,19 @@ class Window:
             self.term("set", "-s", "set-clipboard", "on")
         self.term("respawn-pane", "-k", "-t", "term", command)
 
-    def open(self, at=None, **size):
+    def wait_for(self, what, test, wait=9):
+        """Wait for something that every later check needs. Without it the group stops here: to go on would cost ten seconds for each
+        step that waits for the same thing, and the checks after it would say nothing."""
+        if not until(test, wait):
+            raise TimeoutError(f"{what} did not come within {wait} seconds")
+
+    def open(self, at=None, word="Urgent", wait=9, **size):
+        """Open the sidebar and wait until this word is in it."""
         self.start(self.program + " open", **size)
-        until(lambda: "Urgent" in self.left() and self.client())
+        self.wait_for(f"the sidebar with '{word}' in it", lambda: word in self.left() and self.client(), wait)
         if at:
             self.inner("switch-client", "-c", self.client(), "-t", at)
-            until(lambda: self.at().startswith(at))
+            self.wait_for(f"the session {at}", lambda: self.at().startswith(at))
 
     # ---- look
 
@@ -223,16 +230,17 @@ class Window:
 
     def type(self, text): self.term("send-keys", "-t", "term", "-l", text)
 
-    def keyboard(self):
-        """Move the keyboard to the sidebar, and wait until it is really there before typing on."""
-        until(lambda: "Enter open" not in self.left())      # it may still show the keys from last time
+    def keyboard(self, word="Enter open", wait=9):
+        """Move the keyboard to the sidebar, and wait until it is really there before typing on. The word is one that it shows only then."""
+        self.wait_for(f"a sidebar without '{word}'", lambda: word not in self.left(), wait)      # it may still show the keys from last time
         self.type(LEAD)
         self.type("a")
-        until(lambda: self.in_sidebar() and "Enter open" in self.left() and self.selected())
+        self.wait_for(f"the keyboard in the sidebar, with '{word}'", lambda: self.in_sidebar() and word in self.left() and self.selected(), wait)
 
-    def back(self):
+    def back(self, word="Enter open", wait=9):
         self.type("\x1b")
-        until(lambda: not self.in_sidebar() and "Enter open" not in self.left())      # the list is drawn without the keyboard too, because the next step reads it
+        self.wait_for(f"the keyboard in tmux, and a sidebar without '{word}'",
+                      lambda: not self.in_sidebar() and word not in self.left(), wait)      # the list is drawn without the keyboard too, because the next step reads it
         time.sleep(0.05)            # nobody presses Esc and Ctrl-a 5 ms apart
 
     def go_to(self, text):
