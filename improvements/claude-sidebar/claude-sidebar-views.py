@@ -318,6 +318,8 @@ class Screen:
         self.cells = [self.blank() for _ in range(self.rows)]
         self.spans, self.spots = [], []                  # rows and what they are about: (first, after, id); places to click: (row, first, after, what)
         self.heads = []                                  # the rows of the headings
+        self.order = []                                  # every thing of the list from top to bottom, also what is out of sight
+        self.follow = None                               # the thing that has to be in sight although the keyboard is not on it
         self.level = self.end = self.top = self.shown = self.most = 0
 
     def blank(self):
@@ -408,6 +410,42 @@ class Screen:
             out.append("".join(parts) + "\x1b[0m")
         return out
 
+    def changes(self, before=None):
+        """What the terminal has to be told so that it shows this picture instead of the one before: only the cells that differ, each run of
+        them at its own place, so that nothing flickers. Without one before, or with one of another size or look: every cell. A row with a
+        sign that is not one cell wide is sent whole, because terminals do not agree on where the rest of such a row is."""
+        if before is not None and (before.cols, before.rows, before.look) != (self.cols, self.rows, self.look):
+            before = None
+        out, known = [], {}
+
+        def send(y, x, cells):
+            last = None
+            out.append("\x1b[%d;%dH" % (y + 1, x + 1))
+            for sign, fg, bg, style in cells:
+                key = (fg, bg, style)
+                if key not in known:
+                    known[key] = codes(self.look, fg, bg, style)
+                if key != last:
+                    out.append("\x1b[" + ";".join(["0"] + known[key][0]) + "m")
+                    last = key
+                out.append(" " * bool(sign) if known[key][1] else sign)
+        for y, line in enumerate(self.cells[:self.rows]):
+            old = before.cells[y] if before is not None else None
+            if line == old:
+                continue
+            if old is None or any(len(sign) != 1 or wide(sign) != 1 for cells in (old, line) for sign, *_ in cells):
+                send(y, 0, line)
+                continue
+            x = 0
+            while x < self.cols:
+                first = x
+                while x < self.cols and line[x] != old[x]:
+                    x += 1
+                if x > first:
+                    send(y, first, line[first:x])
+                x += 1
+        return "".join(out) + "\x1b[0m" if out else ""
+
     def text(self):
         """Every row as words only. A sign in the colour of its own background is not seen on screen, so it is not written here either."""
         table = LOOKS[self.look]
@@ -420,7 +458,7 @@ class Dry(Screen):
 
     def __init__(self, like):
         self.cols, self.rows, self.bg, self.look, self.motion, self.round, self.tinted = like.cols, like.rows, like.bg, like.look, like.motion, like.round, like.tinted
-        self.cells, self.spans, self.spots, self.heads = [], [], [], []
+        self.cells, self.spans, self.spots, self.heads, self.follow = [], [], [], [], None
 
     def put(self, x, y, text, fg=None, bg=None, bold=False, italic=False, under=False):
         return x + width(text)
@@ -725,7 +763,7 @@ class Facts:
                 "folder": folder, "branch": said(a.get("branch"), 200), "shares": said(a.get("shares"), 200), "quiet": length(number(a.get("quiet"))) if number(a.get("quiet")) else "",
                 "context": number(a.get("context")) if a.get("context") is not None else None,
                 "did": [said(text, 300) for text in a.get("did") or [] if said(text)] if isinstance(a.get("did"), list) else [], "step": said(a.get("step"), 300),
-                "touched": pair(a.get("touched"), 2) or [0, 0], "away": bool(a.get("away")) and state != "needs", "sid": said(a.get("sid"), 80), "pid": said(str(a.get("pid", "")), 20)}
+                "touched": pair(a.get("touched"), 2) or [0, 0], "away": bool(a.get("away")) and not (state == "needs" and a.get("kind")), "sid": said(a.get("sid"), 80), "pid": said(str(a.get("pid", "")), 20)}
 
     @staticmethod
     def need(a):
@@ -1549,9 +1587,11 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0):
     last one, so that the pane is not empty.
     A thing that the upper edge cuts leaves no hole there: the part starts with what comes after it, and so shows more at its end. A
     band that loses a neighbour keeps its half row on that side, and a heading with nothing left under it goes with what it named.
+    Without the keyboard the same holds once for c.follow, which is where the person just went.
     c.top is the row the person scrolled to and c.shown the one the part starts at: scrolling on goes from c.shown, back from c.top.
     Returns the row after the last."""
     end, room = draw(c), limit - first
+    c.order, cursor = list(dict.fromkeys(what for _, _, what in c.spans)), cursor or c.follow
     if end <= limit:
         return end
     most, said = end - limit, room >= 3                      # said: there are rows to say what is out of sight; too little room has none
@@ -2064,13 +2104,13 @@ def whole_window(c, f, t=0, top=0):
 
 
 # ---- one screen --------------------------------------------------------------------------------------
-def picture(moment, cols, rows, view="overview", theme="dark", motion="lively", frame=0, cursor=None, header=True, round_labels=True, top=0):
+def picture(moment, cols, rows, view="overview", theme="dark", motion="lively", frame=0, cursor=None, header=True, round_labels=True, top=0, follow=None):
     """One whole screen as a Screen: its lines() are the text for the terminal. moment: what the program knows, or None when tmux is
-    not running. header=False: the row of view names stands in a bar above, so the first row here is the one after it. From 90
+    not running. follow: what has to be in sight although the keyboard is not on it. header=False: the row of view names stands in a bar above, so the first row here is the one after it. From 90
     columns on, the desks of the whole window are drawn, whatever the view is; a window too low for a desk shows the rows of the view."""
     theme = theme if theme in LOOKS else "dark"
     c = Screen(cols, rows + (0 if header else 1), theme, motion if motion in ("lively", "calm", "still") else "lively", round_labels)
-    f = Facts(moment, c.motion == "still")
+    c.follow, f = follow, Facts(moment, c.motion == "still")
     whole = c.cols >= WIDE and c.rows >= LOW
     view = "overview" if whole or view not in dict(NAMES) else view
     words = ["tmux is not running."] if moment is None else ["tmux is not open in any window.", "Run: claude-sidebar"] if f.client == "" else []
