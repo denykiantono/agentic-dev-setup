@@ -2444,7 +2444,7 @@ class Sidebar:
 
     def move(self, step):
         self.cursor = self.targets[(self.at + step) % len(self.targets)]
-        self.at, self.trail, self.wheeled = self.targets.index(self.cursor), [], None
+        self.at, self.trail = self.targets.index(self.cursor), []
 
     def next_project(self, step):
         """To the first tab of the next project, or of the one before. Only the List is in that order."""

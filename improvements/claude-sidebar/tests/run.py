@@ -1579,6 +1579,23 @@ def rows_(w):
             hidden += [(rows, s.cursor)] * (step == "k" and s.cursor in named and not any(line.strip(" ─") == named[s.cursor] for line in words(s)))
         w.same(f"in a List of {rows} rows the keys lead back to its top", (s.at, s.screen.shown), (0, 0))
     w.same("and going up to the first tab of a project shows the name of the project too", hidden, [])
+    s = sidebar(moment(["idle"] * 12), "overview", "%11", rows=24)
+    for _ in s.targets[1:]:
+        s.key("j")
+        s.picture(34, 24)
+    low, s.cursor = s.screen.shown, s.targets[0]
+    s.picture(34, 24)
+    w.record(low > 0 == s.screen.shown and "Nothing needs you." in " ".join(words(s)), "going up to the first Claude of the Overview shows what stands above it too", "\n".join(words(s)))
+    one = moment(MIXED)
+    one["sessions"][0]["windows"].update({key: tab for x in one["sessions"][1:] for key, tab in x["windows"].items()})
+    del one["sessions"][1:]
+    s = sidebar(one, "list", "%0", rows=24)
+    for _ in range(30):
+        s.key("\x1b[<65;8;4M")
+    gone = "%0" not in sight(s)
+    s.key("\t")
+    s.picture(34, 24)
+    w.same("Tab leads back to the first tab also where there is one project and the wheel took that tab out of sight", (gone, s.cursor, "%0" in sight(s)), (True, "%0", True))
 
     s, desks = sidebar(moment(["idle"] * 18), "overview", cols=100, rows=14), []
     there = lambda: [what for _, _, _, what in s.screen.spots if what.startswith("desk-")]
