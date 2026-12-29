@@ -86,12 +86,13 @@ class Window:
 
     def __init__(self, group, view="list"):
         self.group, self.lines, self.failed, self.passed = group, [], 0, 0
-        self.names = {"inner": group + "-inner", "frame": group + "-frame", "term": group + "-term"}
+        self.names, self.started = {"inner": group + "-inner", "frame": group + "-frame", "term": group + "-term"}, set()
         self.env = dict(ENV, CLAUDE_SIDEBAR_SERVER=self.names["inner"], CLAUDE_SIDEBAR_OUTER=self.names["frame"], CLAUDE_SIDEBAR_VIEW=view)
         self.home, self.program = Path(ENV["HOME"]), ENV["HOME"] + "/.local/bin/claude-sidebar"
         self.conf = self.home / ".tmux.conf"        # your tmux settings. A group can put a file of its own here before its first session
 
     def tmux(self, server, *args):
+        self.started.add(self.names[server])
         done = subprocess.run([TMUX, "-u", "-L", self.names[server], *map(str, args)], env=self.env, capture_output=True, text=True, timeout=15)
         return done.stdout.rstrip("\n") if done.returncode == 0 else None
 
@@ -100,8 +101,12 @@ class Window:
     def term(self, *args): return self.tmux("term", *args)
 
     def close(self):
-        for server in self.names:
-            self.tmux(server, "kill-server")
+        """Stop every server that was asked for anything, also one whose name a group has put another in the place of."""
+        for server in sorted(self.started):
+            try:
+                subprocess.run([TMUX, "-L", server, "kill-server"], env=self.env, capture_output=True, timeout=15)
+            except subprocess.TimeoutExpired:
+                pass                        # the others have to go all the same
 
     # ---- set up
 
@@ -1435,8 +1440,8 @@ def moment(states, here=0):
 def rows_(w):
     """The live list with made-up moments, without tmux: what it draws, what the keyboard is on, scrolling, and what a fault does."""
     m = load_program(w, "claude_sidebar_drawn")
-    os.environ.setdefault("HOME", str(w.home))
     m.edit_store = lambda *_: True              # nothing is written here
+    w.record([m.settings()[key] for key in ("motion", "theme")] == ["lively", "dark"] and m.settings_file().startswith(str(w.home)), "what you have set for your own list does not count in these checks", str((m.settings(), m.settings_file())))
 
     def sidebar(data, view="list", cursor=None, cols=34, rows=47):
         s = m.Sidebar()
@@ -1637,6 +1642,26 @@ def rows_(w):
     part = s.output(34, 47)
     w.record(len(whole) > 1500 and any("running tests" in line for line in words(s)) and 0 < len(re.sub(r"\x1b\[[?0-9;]*[a-zA-Z]", "", part)) < 20 and s.output(34, 47) == "", "a change of one line sends that line, and no change sends nothing", repr(part))
     w.record("\x1b[2J" not in whole + part and "\x1b[J" not in whole + part, "no picture clears the pane first")
+
+    # how long it sleeps. A list that looked again every tenth of a second would show the same, and cost the computer all day
+    class Clock:
+        time, monotonic, __getattr__ = staticmethod(lambda: 1000.2), staticmethod(lambda: 50.0), lambda self, name: getattr(time, name)
+
+    def sleeps(states, view="overview", cols=34, motion="lively", once=(), **facts):
+        s = sidebar(moment(states), view, cols=cols)
+        for a in s.data["agents"]:
+            a.update(facts)
+        s.chosen, s.due = {**s.chosen, "motion": motion}, 50.9
+        s.picture(cols, 47)
+        m.time, s.once = Clock(), dict(once)
+        try:
+            return round(s.pause(), 3)
+        finally:
+            m.time = time
+    w.same("with nobody at work the list sleeps until its next look", [sleeps(["done", "idle", "needs"]), sleeps([])], [0.9, 0.9])
+    w.same("with one at work it sleeps until the figure moves: twice a second, and a little more often at a desk", [sleeps(["work", "idle"]), sleeps(["work", "idle"], cols=120)], [0.3, 0.1])
+    w.same("until the next look too where no figure moves: with motion still, with a quiet Claude, with one put away, in the List", [sleeps(["work"], motion="still"), sleeps(["work"], quiet=720), sleeps(["work"], away=True), sleeps(["work"], "list")], [0.9] * 4)
+    w.same("and until the next pose of a figure that gets up", sleeps(["done"], once={"%0": ("finish", 1000.1)}), 0.06)
 
     # a fault in the file that draws
     s = sidebar(moment(["work", "needs"]), "overview", "%1")
@@ -5019,7 +5044,7 @@ def used(w):
     # another list, in a terminal of its own
     names = w.names["term"]
     here = w.view()
-    w.names["term"] = w.names["second"] = names + "-2"
+    w.names["term"] = names + "-2"
     w.start(w.program + " list", cols=34, rows=47, **theirs(w))
     w.check("a new list starts with the view that was open last", lambda: w.view() == here == "For you")
     w.type("v")
@@ -5054,6 +5079,23 @@ def used(w):
     (w.home / ".config/claude-sidebar/settings").write_text("motion = still\n")          # a theme that you chose would count for more
     w.start(w.program + " list", NO_COLOR="1", **theirs(w))
     w.check("NO_COLOR gives a list without colours", lambda: "Overview" in w.left() and not re.search(r"\x1b\[[0-9;]*(38|48|3[0-7]|4[0-7]|9[0-7])[;m]", w.screen(True)))
+    page.write_text("")
+    w.type("vv")
+    until(lambda: "To check" in w.left())
+    for _ in range(40):                 # without colours only the bar at its left says which row it is
+        if re.search("[▎▌]Dark mode", w.left()):
+            break
+        w.type("j")
+        time.sleep(0.08)
+    w.type("d")
+    w.check("nor has the box that d opens from it any, although your tmux was started without NO_COLOR", lambda: "+new line" in page.read_text() and "\x1b[" not in page.read_text())
+    w.names["term"] = names             # it is over your own tmux, in the first terminal
+    until(lambda: "Changes of" in w.screen())
+    w.type(" ")
+    until(lambda: "Changes of" not in w.screen())
+    w.names["term"] = names + "-2"
+    w.type("v")                         # the Overview again
+    until(lambda: "To check" not in w.left())
     w.term("resize-window", "-t", "term", "-x", 160, "-y", 60)
     w.open(**theirs(w))                 # the tmux of the full view runs already, for a terminal with colours: it has to be told
     w.names["term"] = names
@@ -5104,7 +5146,7 @@ def steady(w):
 
     def yours(do):
         """Do this in a second terminal, the one that you work in. The list is in the first one."""
-        w.names["term"] = w.names["second"] = own + "-2"
+        w.names["term"] = own + "-2"
         do()
         w.names["term"] = own
 
@@ -5235,6 +5277,13 @@ def demo(w):
             return "closed"
     parts, made, left, running, done = shown("one", act=close)
     w.same("nor when its window is closed meanwhile", (len(made), left, running), (1, [], []))
+    old = w.home / "old-tmux"
+    old.mkdir()
+    (old / "tmux").write_text("#!/bin/sh\necho 'tmux 3.0'\n")
+    (old / "tmux").chmod(0o755)
+    there, env["PATH"] = set(Path("/tmp").glob("sidebar-demo-*")), str(old) + os.pathsep + env["PATH"]
+    parts, _, _, _, done = shown()
+    w.record(done == 1 and "installer failed" in words(parts) and not set(Path("/tmp").glob("sidebar-demo-*")) - there, "nor when the sidebar cannot be installed with this tmux", words(parts)[-600:])
     w.same("and the tmux that it was started in never hears of it", mine(), before)
 
 
@@ -5268,6 +5317,10 @@ def main(names):
         folder = os.path.realpath(folder)
         ENV = make_home(folder + "/home")
         TERMINFO = ghostty_terminfo(folder)
+        # Some groups ask the program inside this process: your home, your settings and your NO_COLOR are not theirs either.
+        for key in [key for key in os.environ if key == "NO_COLOR" or key.startswith("CLAUDE_")]:
+            del os.environ[key]
+        os.environ["HOME"] = ENV["HOME"]
         print(f"{subprocess.run([TMUX, '-V'], capture_output=True, text=True).stdout.strip()}, Python {sys.version.split()[0]}, {sys.platform}", flush=True)
         with ThreadPoolExecutor(min(len(names), max(2, (os.cpu_count() or 2) // 2))) as pool:
             results = list(pool.map(run_group, names))

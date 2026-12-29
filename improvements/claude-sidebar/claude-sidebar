@@ -2536,7 +2536,8 @@ class Sidebar:
         client, name = self.data["client"], clean(claude["name"] if claude else entry["name"])
         self.leave()                # the keyboard has to be there before the box is
         # Not waited for: this command ends when the box is closed
-        subprocess.Popen([TMUX, "-u", *SERVER, "display-popup", "-c", client, "-w", "90%", "-h", "90%", "-T", f" Changes of {name} ", "-E",
+        subprocess.Popen([TMUX, "-u", *SERVER, "display-popup", "-c", client, "-w", "90%", "-h", "90%", "-T", f" Changes of {name} ",
+                          *(["-e", "NO_COLOR=1"] if os.environ.get("NO_COLOR") else []), "-E",        # your tmux need not know of it
                           shlex.join([os.path.realpath(__file__), "changes", entry["id"] if entry else place])],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 

@@ -228,13 +228,13 @@ def main():
     for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(s, lambda *_: sys.exit(1))
     folder, name = os.path.realpath(tempfile.mkdtemp(prefix="sidebar-demo-", dir="/tmp")), f"sidebar-demo-{os.getpid()}"         # in /tmp, because the path of a socket has to be short
-    servers, shown = (name, name + "-frame"), None
-    env = dict(make_home(folder + "/home"), CLAUDE_SIDEBAR_SERVER=servers[0], CLAUDE_SIDEBAR_OUTER=servers[1], CLAUDE_SIDEBAR_NOTIFY=folder + "/notifications")
+    servers, shown, env = (name, name + "-frame"), None, None
 
     def tmux(*args, server=servers[0]):
         done = subprocess.run([TMUX, "-u", "-L", server, *args], env=env, capture_output=True, text=True, timeout=15)
         return done.stdout if done.returncode == 0 else None
     try:
+        env = dict(make_home(folder + "/home"), CLAUDE_SIDEBAR_SERVER=servers[0], CLAUDE_SIDEBAR_OUTER=servers[1], CLAUDE_SIDEBAR_NOTIFY=folder + "/notifications")
         print(f"The {given.moment} moment is being made ready…", flush=True)
         conf = Path(env["HOME"], ".tmux.conf")
         ends = "Ctrl-b and then q ends it" + (f", or wait {given.seconds:g} seconds" if given.seconds else "")
@@ -258,7 +258,7 @@ def main():
     finally:
         for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             signal.signal(s, signal.SIG_IGN)            # what follows has to be done whole
-        for server in servers:
+        for server in servers if env else ():           # without it nothing was started yet
             try:
                 tmux("kill-server", server=server)
             except subprocess.TimeoutExpired:
