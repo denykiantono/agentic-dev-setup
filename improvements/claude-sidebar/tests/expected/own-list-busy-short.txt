@@ -1,7 +1,6 @@
  Overview  List  For you 11
 
  ↑ 4 Claudes above
-
  customer-portal-frontend ───────
  1 shell
  2 signup-form                14m
@@ -24,6 +23,7 @@
    git log v2.3.0..v2.4.0
  3 lint-rules                  8m
    Working · reading files
+
  ↓ 1 finished, 1 more below
 
  n next who needs you

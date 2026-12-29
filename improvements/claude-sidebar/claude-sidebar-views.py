@@ -45,7 +45,10 @@ PLAIN = dict(zip(ROLES, ("ground ground ground black ground text text white dim 
                          "yellow green white magenta cyan bright yellow green white magenta cyan white").split()))
 CODES = {"black": 30, "red": 31, "green": 32, "yellow": 33, "blue": 34, "magenta": 35, "cyan": 36, "white": 37, "dim": 37, "bright": 90}
 TMUX_NAMES = {"dim": "white", "bright": "brightblack", "text": "default", "ground": "default"}
-LOOKS = {"dark": DARK, "light": LIGHT, "plain": PLAIN, "none": PLAIN}
+# Without colour a ground is the terminal's own or solid. Glass that is only darker than its frame is the terminal's own there: as a
+# solid cell it would be one more piece of frame.
+NONE = dict(PLAIN, PANE="ground")
+LOOKS = {"dark": DARK, "light": LIGHT, "plain": PLAIN, "none": NONE}
 
 
 def rgb(colour):
@@ -61,7 +64,7 @@ def codes(look, fg, bg, style):
     if look in ("dark", "light"):
         table = LOOKS[look]
         return ["38;2;" + rgb(table[fg]), "48;2;" + rgb(table[bg])] + out, False
-    ink, ground = PLAIN[fg], PLAIN[bg]
+    ink, ground = LOOKS[look][fg], LOOKS[look][bg]
     if look == "none":
         if ink == ground:
             return ["7"] * (ground != "ground"), True
@@ -314,7 +317,8 @@ class Screen:
         self.tinted = look in ("dark", "light")          # areas have a colour of their own. Without it a thin bar marks them
         self.cells = [self.blank() for _ in range(self.rows)]
         self.spans, self.spots = [], []                  # rows and what they are about: (first, after, id); places to click: (row, first, after, what)
-        self.level = self.end = self.top = self.most = 0
+        self.heads = []                                  # the rows of the headings
+        self.level = self.end = self.top = self.shown = self.most = 0
 
     def blank(self):
         return [(" ", "NAME", self.bg, "")] * self.cols
@@ -416,7 +420,7 @@ class Dry(Screen):
 
     def __init__(self, like):
         self.cols, self.rows, self.bg, self.look, self.motion, self.round, self.tinted = like.cols, like.rows, like.bg, like.look, like.motion, like.round, like.tinted
-        self.cells, self.spans, self.spots = [], [], []
+        self.cells, self.spans, self.spots, self.heads = [], [], [], []
 
     def put(self, x, y, text, fg=None, bg=None, bold=False, italic=False, under=False):
         return x + width(text)
@@ -828,18 +832,20 @@ def surface(c, x, y, w, h, colour, under="PANEL"):
 
 
 def lift(c, x, y0, y1, w, colour="RAISED", edge=None):
-    """Put a raised band behind rows y0 .. y1-1 that are drawn already; half rows above and below. Where a look has no colour for it, a
-    thin bar down its left edge marks it instead."""
+    """Put a raised band behind rows y0 .. y1-1 that are drawn already; half rows above and below. In a look without areas a thin bar
+    down its left edge marks it: also where the terminal's black is the band, which cannot be seen in a terminal whose own ground is
+    black."""
     c.tint(y0, y1, colour, x, w)
     c.put(x, y0 - 1, "▄" * w, fg=colour, bg="PANEL")
     c.put(x, y1, "▀" * w, fg=colour, bg="PANEL")
-    if edge and not (c.tinted or (c.look == "plain" and colour == "PICKED")):
+    if edge and not c.tinted:
         for yy in range(y0, y1):
             c.put(x, yy, "▎", fg=edge)
 
 
 def rule(c, x, y, w, label, count=None, fg="BODY"):
     """A section heading: the words, then a thin line to the right edge, then an optional count."""
+    c.heads.append(y)
     end = c.put(x, y, cut(label, w), fg=fg)
     tail = (" %s" % count) if count is not None else ""
     c.put(end + 1, y, "─" * (w - (end - x) - 1 - len(tail)), fg="LINE")
@@ -1493,13 +1499,15 @@ def put_away_words(f):
 
 def overview_keys(f, cursor=None):
     """The keys that fit the moment, at most two lines. "changes" and "done with it" act on one row, so they show only while a row is
-    under the cursor; on finished work the second one reads "checked", and a question cannot be put away."""
+    under the cursor; on finished work the second one reads "checked", and a question cannot be put away. "next who needs you" is
+    offered only while someone does, also with Claudes put away: else the keys are those of a moment without them."""
     under = next((a for a in f.shown if a["id"] == cursor), None)
     if under:
         return (["n"], ["f"], "") if under["state"] == "needs" else (["n", "d"], [CHECKED if under["state"] == "done" else "x", "f"], "")
-    if f.hidden:                                             # the count of put-away rows needs the room of "next view"
-        return ["n"], ["f"], "%d put away" % len(f.hidden)
-    return (["n"], ["v", "f"], "") if any(a["state"] == "needs" for a in f.shown) else (["t", "v"], ["f"], "")
+    needs = any(a["state"] == "needs" for a in f.shown)
+    if f.hidden:                                             # the count of put-away rows stands at the end of the last line
+        return (["n"], ["f"], "%d put away" % len(f.hidden)) if needs else (["t", "v"], ["f"], "%d put away" % len(f.hidden))
+    return (["n"], ["v", "f"], "") if needs else (["t", "v"], ["f"], "")
 
 
 def overview(c, f, t=0, cursor=None, top=0):
@@ -1537,8 +1545,12 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0):
     below"; in a narrow pane without the last word, which the arrow says too), or how many Claudes or things. The part ends at the
     edge of a thing: one that is not in view whole is left out and counted, so that no line stands there without the name it belongs
     to. Only a thing that is taller than the room, and whatever the keyboard is on, is shown in part; the rows of what the keyboard is
-    on stay in view. Where nothing at all would be in view, the thing that starts there is shown as far as it goes, so that the pane
-    is not empty. Returns the row after the last."""
+    on stay in view. Where nothing at all would be in view, the thing that starts there is shown as far as it goes, or the end of the
+    last one, so that the pane is not empty.
+    A thing that the upper edge cuts leaves no hole there: the part starts with what comes after it, and so shows more at its end. A
+    band that loses a neighbour keeps its half row on that side, and a heading with nothing left under it goes with what it named.
+    c.top is the row the person scrolled to and c.shown the one the part starts at: scrolling on goes from c.shown, back from c.top.
+    Returns the row after the last."""
     end, room = draw(c), limit - first
     if end <= limit:
         return end
@@ -1548,14 +1560,22 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0):
         edge = 1 if said else 0
         low, high = max(span[0] - first - edge, 0), span[1] - first - room + edge
         top = low if top > low else min(high, low) if top < high else top
-    top = max(0, min(top, most))
+    top = at = max(0, min(top, most))
     page, spans = c.cells, c.spans
-    c.cells = page[:first] + page[first + top:first + top + room]
+    if top > 0:                                              # the upper edge cuts a thing: on to what comes after it. And past the end of
+        high, low = first + (1 if said else 0), limit - (1 if said and top < most else 0)       # a band and a gap, which would be empty rows there
+        y = start = next((y1 for y0, y1, what in spans if y0 < top + high < y1 and what != cursor and y1 - y0 <= low - high), top + high)
+        while y < min(end, len(page)) and all(cell[0] in " ▀▎" for cell in page[y]) and not any(y0 <= y < y1 for y0, y1, _ in spans):
+            y += 1
+        if y < min(end, len(page)):                          # a gap inside a band stays: it becomes the half row above the next thing
+            y -= 1 if y > start and band_gap(c, page[y - 1]) else 0
+            at = y - high
+    c.cells = page[:first] + page[first + at:first + at + room]
     c.cells += [c.blank() for _ in range(c.rows - len(c.cells))]
-    c.top, c.most, c.spans = top, most, []
-    high, low = first + (1 if said and top > 0 else 0), limit - (1 if said and top < most else 0)        # the rows that show the list itself
+    c.top, c.shown, c.most, c.spans = top, at, most, []
+    high, low = first + (1 if said and at > 0 else 0), limit - (1 if said and at < most else 0)          # the rows that show the list itself
     above, below, partly = [], [], []
-    for y0, y1, what in ((y0 - top, y1 - top, what) for y0, y1, what in spans):
+    for y0, y1, what in ((y0 - at, y1 - at, what) for y0, y1, what in spans):
         if y1 <= high or y0 >= low:
             (above if y1 <= high else below).append(what)
         elif (y0 >= high and y1 <= low) or y1 - y0 > low - high or what == cursor:
@@ -1563,18 +1583,23 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0):
             above += [what] * (y0 < high)                    # its name is above
         else:
             partly.append((y0, y1, what))
-    if not c.spans and partly and partly[-1][0] >= high:     # nothing is in view whole: the one that starts in view is shown as far as it goes
-        c.spans.append(partly.pop())
+    if not c.spans and partly:                               # nothing is in view whole: the one that starts in view is shown as far as it
+        one = partly.pop() if partly[-1][0] >= high else partly.pop(0)      # goes, and at the end of the list the end of the last one
+        c.spans.append(one)
+        above += [one[2]] * (one[0] < high)
     for y0, y1, what in partly:
         (above if y0 < high else below).append(what)
         c.cells[max(y0, high):min(y1, low)] = [c.blank() for _ in range(max(y0, high), min(y1, low))]
-    kept = {y for y0, y1, _ in c.spans for y in range(y0, y1)}
-    for y, step, signs in ((high, 1, " ▀"),) * (top > 0) + ((low - 1, -1, " ▄"),) * (top < most):       # what is left of a band that went: its edge, a gap
-        while high <= y < low and y not in kept and all(cell[0] in signs for cell in c.cells[y]):
-            c.cells[y] = c.blank()
+    kept, heads = {y for y0, y1, _ in c.spans for y in range(y0, y1)}, {y - at for y in c.heads}
+    for y, step, signs, half in ((high, 1, " ▀▎", "▄"),) * (at > 0) + ((low - 1, -1, " ▄▎", "▀"),) * (at < most):
+        gap = None                                           # what is left of a band that went: its edge, a gap. At the end of the part also
+        while high <= y < low and y not in kept and (all(cell[0] in signs for cell in c.cells[y]) or (step < 0 and y in heads)):    # a heading
+            gap, c.cells[y] = c.cells[y], c.blank()
             y += step
+        if gap and high <= y < low and band_gap(c, gap):     # the band goes on: the gap is its half row now
+            c.cells[y - step] = [(half, cell[2], c.bg, "") if cell[2] != c.bg else cell for cell in gap]
     claudes = {a["id"]: a["state"] for a in f.all}
-    for edge, arrow, where, out in ([(first, "↑", "above", above)] * (top > 0) + [(limit - 1, "↓", "below", below)] * (top < most)) * said:
+    for edge, arrow, where, out in ([(first, "↑", "above", above)] * (at > 0) + [(limit - 1, "↓", "below", below)] * (at < most)) * said:
         states = [claudes[what] for what in dict.fromkeys(out) if what in claudes]
         word = next((state for state in ("needs", "done") if state in states), None)
         c.cells[edge] = c.blank()
@@ -1582,17 +1607,24 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0):
             n = states.count(word)                           # then the other Claudes on that side, so that the two numbers are all of them
             lead, more = "%s %s" % (arrow, "%d need%s you" % (n, "s" if n == 1 else "") if word == "needs" else "%d finished" % n), len(states) - n
             forms = ["%s, %d more %s" % (lead, more, where), "%s, %d more" % (lead, more)] * bool(more) + ["%s, %s" % (lead, where), lead]
-            c.put(1, edge, next((form for form in forms if len(form) <= c.cols - 2), cut(lead, c.cols - 2)), fg="w_" + word, bold=True)
         else:
-            c.put(1, edge, cut("%s %s %s" % (arrow, plural(len(states), "Claude") if states else "%d more" % len(set(out)) if out else "more", where), c.cols - 2), fg="BODY", bold=True)
+            lead = "%s %s" % (arrow, plural(len(states), "Claude") if states else "%d more" % len(set(out)) if out else "more")
+            forms = ["%s %s" % (lead, where), lead]
+        c.put(1, edge, next((form for form in forms if len(form) <= c.cols - 2), cut(lead, c.cols - 2)), fg="w_" + word if word else "BODY", bold=True)
     return limit
+
+
+def band_gap(c, row):
+    """Whether this row of cells is an empty row inside a band: nothing written on it, on a ground that is not the panel's."""
+    return all(cell[0] == " " for cell in row) and any(cell[2] != c.bg for cell in row)
 
 
 # ---- view 2: List ------------------------------------------------------------------------------------
 def list_entry(c, y, a, f, roomy, picked=False, asked=1):
     """One Claude in the list, in its fixed place. Line 1: tab number, name, here, time. Line 2, always at the left: its status word
-    and the short fact after it; then the whole question, or what it does now. With room, and on the row under the cursor, also what
-    was asked, on `asked` lines. One that was put away: one quiet line of status."""
+    and the short fact after it, which stands whole on the next line where the pane is too narrow for both; then the whole question,
+    or what it does now. With room, and on the row under the cursor, also what was asked, on `asked` lines. One that was put away:
+    one quiet line of status."""
     cols, state = c.cols, a["state"]
     y0, room = y, cols - 4
     y += name_and_time(c, 1, y, a, cols - 2, "QUIET_TEXT", later=cols - 4, number=True, bold=not a["away"])[0]
@@ -1615,9 +1647,13 @@ def list_entry(c, y, a, f, roomy, picked=False, asked=1):
         if state == "work" and a["steps"] and roomy and not a["quiet"]:
             steps_line(c, x + 2, y, a["steps"][0], a["steps"][1], "w_work", cols - 1 - x - 2)
             parts = parts[:2]
-        elif parts and parts[0][0]:                          # "quiet for 12m" or "not checked" beside the word
-            c.put(x, y, " · ", fg="QUIET_TEXT")
-            c.put(x + 3, y, cut(parts[0][0], cols - 4 - x), fg=parts[0][1])
+        elif parts and parts[0][0]:                          # "quiet for 12m" or "not checked" beside the word,
+            if x + 3 + width(parts[0][0]) <= cols - 1:
+                c.put(x, y, " · ", fg="QUIET_TEXT")
+                c.put(x + 3, y, parts[0][0], fg=parts[0][1])
+            else:                                            # or whole on a row of its own, in a pane too narrow for the two
+                y += 1
+                c.put(3, y, cut(parts[0][0], room), fg=parts[0][1])
             parts = parts[1:]
         elif not roomy and parts:                            # two lines: the first fact that fits beside the word, so the steps where
             rest = [part for part in parts if part[0]]       # nothing is said about what it does, or where that is too long
@@ -1647,6 +1683,7 @@ def list_rows(c, f, air=1, cursor=None, asked=2):
     for s in f.sessions:
         if roomy:
             c.put(1, y, cut(s["name"], cols - 2), fg="BODY")
+            c.heads.append(y)
         else:
             rule(c, 1, y, cols - 2, s["name"])
         y += 2 if roomy else 1
@@ -1677,7 +1714,7 @@ def list_rows(c, f, air=1, cursor=None, asked=2):
                 lift(c, 0, first, after, cols, colour, edge=edge)
             elif colour != "RAISED":                         # no room for half rows: the band is the rows themselves
                 c.tint(first, after, colour)
-                if not (c.tinted or (c.look == "plain" and colour == "PICKED")):
+                if not c.tinted:
                     for yy in range(first, after):
                         c.put(0, yy, "▎", fg=edge)
             for yy in range(first, after) if on else ():     # the keyboard is on one that needs you: the tint stays, a bright bar says so
@@ -1705,14 +1742,13 @@ def list_view(c, f, cursor=None, top=0):
 
 
 # ---- view 3: For you ---------------------------------------------------------------------------------
-def for_you_sections(c, x, y, w, f, gap=1, waiting=True, desks=False, cursor=None, heads=None):
+def for_you_sections(c, x, y, w, f, gap=1, waiting=True, desks=False, cursor=None, today=True):
     """The whole "For you" list in one column of width w: first who waits right now (they are counted here; each with its name and its
     wait after the count, or under it where a name does not fit there), then To check, the longest wait first, Left for you (asks and
     notes, marked in words, with the tab they came from), Your notes, and how many were done today.
     desks: beside the desks of the whole window only work without a Finished desk is written out; the rest is on its desk and is
-    counted. cursor: the thing under the cursor, on a raised band. heads: a list that gets the rows of the headings. Returns the row
-    after it."""
-    heads = [] if heads is None else heads
+    counted. cursor: the thing under the cursor, on a raised band. today=False: without the last line, which says how many were done
+    today. Returns the row after it."""
     needs = sorted((a for a in f.all if a["state"] == "needs"), key=f.need) if waiting else []
     lead = "%d need%s you" % (len(needs), "s" if len(needs) == 1 else "")
     apart = any(width(a["name"]) > w - len(lead) - 4 - len(a["for"]) for a in needs)        # a name does not fit after the count: the count
@@ -1750,7 +1786,6 @@ def for_you_sections(c, x, y, w, f, gap=1, waiting=True, desks=False, cursor=Non
 
     shown = [it for it in f.work if it["where"] != "finished" or not desks]
     rule(c, x, y, w, "To check", len(f.work), fg="NAME")
-    heads.append(y)
     y += 1
 
     def check(it):
@@ -1777,7 +1812,6 @@ def for_you_sections(c, x, y, w, f, gap=1, waiting=True, desks=False, cursor=Non
     y += gap
     band = False
     rule(c, x, y, w, "Left for you", len(f.left), fg="NAME")
-    heads.append(y)
     y += 1
 
     def left(it):
@@ -1795,7 +1829,6 @@ def for_you_sections(c, x, y, w, f, gap=1, waiting=True, desks=False, cursor=Non
     y += gap
     band = False
     rule(c, x, y, w, "Your notes", len(f.own), fg="NAME")
-    heads.append(y)
     y += 1
 
     def own(it):
@@ -1808,15 +1841,19 @@ def for_you_sections(c, x, y, w, f, gap=1, waiting=True, desks=False, cursor=Non
         return draw
     for i, it in enumerate(f.own):
         item(i, it["id"], own(it), air=False)                # notes follow each other
-    y += gap
-    c.put(x, y, "%d done today" % f.done_today, fg="QUIET_TEXT")
-    return y + 1
+    if not today:
+        return y
+    c.put(x, y + gap, "%d done today" % f.done_today, fg="QUIET_TEXT")
+    return y + gap + 1
 
 
 def foryou_view(c, f, cursor=None, top=0):
-    """One list over all Claudes that outlives their tabs. The keys say what they act on."""
+    """One list over all Claudes that outlives their tabs. The keys say what they act on. The last line, which says how many were done
+    today, is there where the whole list fits: in a list that scrolls, a row would say "more below" for that line alone."""
     said = instead_lines(f, c.cols)
-    c.end = scrolled(c, f, lambda page: for_you_sections(page, 1, 2, c.cols - 2, f, cursor=cursor), 2, max(c.rows - 1 - max(2, len(said)), 3), cursor, top)
+    limit = max(c.rows - 1 - max(2, len(said)), 3)
+    today = for_you_sections(Dry(c), 1, 2, c.cols - 2, f, cursor=cursor) <= limit
+    c.end = scrolled(c, f, lambda page: for_you_sections(page, 1, 2, c.cols - 2, f, cursor=cursor, today=today), 2, limit, cursor, top)
     if instead(c, f, said):
         return
     if cursor and any(it["id"] == cursor for it in f.work):
@@ -1838,7 +1875,8 @@ def tile(c, x, y, w, h, a, f, t=0, big=False):
     taller) with its status word and short fact beside it; tab number and name, with "here" and the time at the right end of that line
     on every desk; then the question or what it does now, a warning in yellow, and the request in the rows that are left. At the top
     right, always: the project, and the branch when it is not the tab's name. big: the figure at double size, on a tall and wide desk.
-    Figures move in the lively way. Returns how many lines want a row under the figure, the request not counted."""
+    On a desk too narrow for "permission" or "question" beside the label, the word stands under the name, where the desk has a row
+    for it. Figures move in the lively way. Returns how many lines want a row under the figure, the request not counted."""
     state, needs, pose = a["state"], a["state"] == "needs", f.pose(a)
     bg = "WARM" if needs else "RAISED"
     quiet = "ON_WARM" if needs else "QUIET_TEXT"
@@ -1856,7 +1894,7 @@ def tile(c, x, y, w, h, a, f, t=0, big=False):
     tall = 4 if drawn in ("needs", "rise", "wave") else 3
     head, head_fg, main, warn = facts(a)
     asks = [(line, "NAME", False) for line in wrap(a["why"], inner, whole=True)] + [(line, "BODY", False) for line in wrap(a["command"], inner, COMMAND, whole=True)] if needs else []
-    under = []                                               # (text, role, italic) under the figure
+    under, kind = [], ""                                     # (text, role, italic) under the figure; "permission" or "question" where it found no room yet
     if big:
         floor, tx = y + 10, fx + 20
         figure(c, fx, floor - 2 * tall, drawn, t, size="big", **look)
@@ -1886,8 +1924,11 @@ def tile(c, x, y, w, h, a, f, t=0, big=False):
         used, taken = name_and_time(c, tx, name_y, a, span, quiet, bg, later=span - 2, number=True, most=1 if low else 2, free=right - end - (len(word) + 1 if word else 0),
                                     rows=y + h - 2 - name_y, own=True)           # a desk has a fixed height: one row stays for what stands under the name
         row = name_y + used
-        if needs:
-            head = ""
+        if needs:                                            # on a desk too narrow for the word beside the label, it stands under the name
+            head, kind = "", "" if word or low else a["word"]            # where a row beside the figure is free, else over the question
+            if kind and row < floor:
+                c.put(tx, row, kind, fg=quiet, bg=bg)
+                row, kind = row + 1, ""
         elif head and end - tx + 3 + width(head) + taken <= span:
             c.put(end, y + 2, " · ", fg=quiet, bg=bg)
             c.put(end + 3, y + 2, head, fg=head_fg, bg=bg)
@@ -1910,6 +1951,9 @@ def tile(c, x, y, w, h, a, f, t=0, big=False):
     want = len(under) + (0 if big else yy - floor)
     last = y + h - 1                                         # the row after the last one for text
     room = last - yy - len(under)
+    if kind and room >= (2 if a["asked"] else 1):            # only in a row that the desk has free: after the whole question, a warning and
+        under.insert(0, (kind, quiet, False))                # one line of the request
+        room -= 1
     asked = asked_lines(a["asked"], inner, max(room, 0)) if room > 0 else []
     if big and under and room > len(asked):
         under.append(("", None, False))
@@ -1993,8 +2037,8 @@ def whole_window(c, f, t=0, top=0):
         sx = cols - side_w - 2
         for yy in range(2, rows - 2):                        # a line between the desks and the list. Only the dark look has a colour of a
             c.put((x0 + left_w + sx - 1) // 2, yy, "│", fg="RAISED" if c.look == "dark" else "LINE")         # raised area that shows on the panel
-        heads, mine, free = [], len(c.spans), rows - 8 if f.usage else rows - 2
-        end = for_you_sections(c, sx, 2, side_w, f, waiting=False, desks=True, heads=heads)
+        heads, mine, free = c.heads, len(c.spans), rows - 8 if f.usage else rows - 2
+        end = for_you_sections(c, sx, 2, side_w, f, waiting=False, desks=True)
         if end > free:                                       # longer than the window: its last row says how much is not shown
             things, last = c.spans[mine:], free - 1
             c.fill(sx, last, side_w, len(c.cells) - last, bg="PANEL")

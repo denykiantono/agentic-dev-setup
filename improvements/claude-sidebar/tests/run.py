@@ -4132,7 +4132,7 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     text = square(here(you_at("ordinary", "%2"), "--view", "wide", "--size", "100x40", "--text"))
     at = row_of(text, "Needs you")
     w.same("on a small desk where here and the time get a row of their own, the name stands whole under them on two rows, and the question starts under the name, not over it",
-           [line[:32].split() for line in text[at:at + 5]], [["█▐▛███▜▌", "Needs", "you"], ["▀▜█████▛", "here", "2m"], ["▌▌", "▐▐", "2", "retry-"], ["webhooks"], ["Allow", "the", "edit", "to"]])
+           [line[:32].split() for line in text[at:at + 6]], [["█▐▛███▜▌", "Needs", "you"], ["▀▜█████▛", "here", "2m"], ["▌▌", "▐▐", "2", "retry-"], ["webhooks"], ["permission"], ["Allow", "the", "edit", "to"]])
     low = {rows: here(you_at("ordinary", "%2", name="checkout-tests", since=kept("ordinary")["now"] - 840), "--view", "wide", "--size", f"100x{rows}", "--text") for rows in (11, 12)}
     w.same("a desk too low for that row keeps here and the time beside the name, and its lower edge stays an edge",
            {rows: ([line[15:32].strip() for line in text if "here 14m" in line], [line[:32].strip("▀ ") for line in text if line.startswith("  ▀▀")]) for rows, text in low.items()},
@@ -4209,6 +4209,117 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     nameless = [(which, cols, a["name"]) for which in ("ordinary", "busy", "limit") for cols in range(20, 90) for text in [" ".join(here(kept(which), "--view", "foryou", "--size", f"{cols}x47", "--text")[2:5])]
                 for a in v.Facts(kept(which)).all if a["state"] == "needs" and a["name"] not in text and len(a["name"]) + 1 + len(a["for"]) <= cols - 2]
     w.same("and at 20 to 89 columns it names everyone who needs you whose name fits the pane beside its wait", nameless[:4], [])
+
+    # what a second reading of the pictures found
+    def window(theme, hour):
+        """The window of the sleeping scene as half cells, # where the frame is, read from the cells as a terminal shows them."""
+        data = kept("quiet")
+        data["now"] += (hour - time.gmtime(data["now"] + data["zone"]).tm_hour) % 24 * 3600
+        frame, out = {v.LOOKS[theme][role] for role in ("LINE", "DESK")}, []
+        for row in grid_of(here(data, "--theme", theme))[2:6]:
+            halves = [(fg in frame, bg in frame) if theme == "dark" else ("r" not in on, "r" in on) if sign == "▀" else ("r" in on, "r" in on) for sign, fg, bg, on in row[21:30]]
+            out += ["".join(".#"[half[k]] for half in halves) for k in (0, 1)]
+        return out
+    w.same("without colour the window of the sleeping scene has four panes of glass in its frame, by day and at night, as in the dark look: a pane is not filled like the frame",
+           {(theme, hour): window(theme, hour) for theme in ("dark", "none") for hour in (12, 23)},
+           {(theme, hour): ["#########", "#...#...#", "#...#...#", "#########", "#...#...#", "#...#...#", "#...#...#", "#########"] for theme in ("dark", "none") for hour in (12, 23)})
+    barred = {}
+    for theme in ("plain", "none"):
+        for view, cursor, data in (("overview", "%6", kept("ordinary")), ("list", "%4", kept("ordinary")), ("list", "%1", kept("busy")), ("foryou", "sid-4", kept("ordinary")), ("foryou", "note-1", kept("ordinary"))):
+            c = v.picture(data, 34, 47, view, theme, "still", 0, cursor)
+            y0, y1 = next((y0, y1) for y0, y1, what in c.spans if what == cursor)
+            barred[theme, view, cursor] = {row[0][:2] for row in grid_of(c.lines())[y0:y1]}
+    w.same("in a look without areas, a thin bar in the text colour stands at the left of every row under the keyboard, in the Overview, the List and For you: the terminal's black "
+           "behind those rows cannot be seen where black is the terminal's own ground", barred, {key: {("▎", "")} for key in barred})
+
+    def desk_of(which, pane, cols, rows):
+        """The rows of one desk of the whole window, without its edges, and the Claude on it."""
+        c = v.picture(kept(which), cols, rows, "overview", "dark", "still", 4)
+        y0, y1 = next(((y0, y1) for y0, y1, what in c.spans if what == pane), (0, 0))
+        x0, x1 = next(((x0, x1) for _, x0, x1, what in c.spots if what == "desk-" + pane), (0, 0))
+        return [re.sub("[\ue0b6\ue0b4]", " ", line[x0:x1]).strip() for line in c.text()[y0 + 1:y1 - 1]], claude(kept(which), pane)
+    kinds = {}
+    for which, pane, cols, rows in (("ordinary", "%2", 100, 40), ("ordinary", "%2", 142, 47), ("busy", "%6", 120, 47), ("busy", "%10", 120, 47)):
+        desk, a = desk_of(which, pane, cols, rows)
+        named, kind, asked = (next((i for i, line in enumerate(desk) if re.search(found, line)), None) for found in (a["name"].split("-")[-1] + r"\b", a["kind"] + "$", "^" + a["why"].split()[0] + " "))
+        kinds[which, pane, cols] = (desk[kind] if kind is not None else None, None not in (named, kind, asked) and named <= kind < asked) if not re.search("Needs you +" + a["kind"], " ".join(desk)) else "beside the label"
+    w.same("on a desk too narrow for permission or question beside the label, the word stands under the name and over the question: alone on its row, or beside the figure where that row is free",
+           kinds, {("ordinary", "%2", 100): ("permission", True), ("ordinary", "%2", 142): ("permission", True), ("busy", "%6", 120): "beside the label", ("busy", "%10", 120): ("▌▌ ▐▐   permission", True)})
+    unsaid, drawn = [], 0
+    for which, panes in (("ordinary", ["%2"]), ("busy", ["%6", "%10"])):
+        for cols in range(90, 164, 3):
+            for rows in (47, 30, 24, 20, 16, 13):
+                for pane in panes:
+                    desk, a = desk_of(which, pane, cols, rows)
+                    drawn, words = drawn + 1, " ".join(" ".join(desk).split())
+                    unsaid += [(which, pane, cols, rows)] * bool(desk and (not all(word in words for word in (a["why"] + " " + a["command"]).split()) or (rows in (47, 30, 20) and a["kind"] not in words)))
+    w.record(not unsaid and drawn > 300, f"and so on {drawn} desks of 90 to 163 columns: on 20, 30 and 47 rows each says permission or question, and on lower ones too the word never costs a line of the question", str(unsaid[:8]))
+
+    cut_, facts_ = [], []
+    for which in ("busy", "ordinary", "limit"):
+        for cols in range(20, 41):
+            text = here(kept(which), "--view", "list", "--size", f"{cols}x99", "--text")
+            cut_ += [(which, cols, line.strip()) for line in text if re.match(r" +(Finished|Working|Paused)\b.*…$", line)]
+            finished = sum(a["state"] == "done" and not a["away"] for a in v.Facts(kept(which)).all)
+            facts_ += [(which, cols)] * (sum("not checked" in line for line in text) != finished or (which == "busy" and not any("quiet for 12m" in line for line in text)))
+    w.same("in a List of 20 to 40 columns, the fact beside a status word is never cut in a word: where the two do not fit on one row, it stands whole on the next", (cut_[:4], facts_[:4]), ([], []))
+    text = here(kept("busy"), "--view", "list", "--size", "24x99", "--text")
+    w.same("so at 24 columns a finished one says so on three rows, and nothing of it is lost",
+           [line.rstrip() for line in text[row_of(text, "4 dark-mode"):row_of(text, "4 dark-mode") + 4]], [" 4 dark-mode         9m", "   Finished", "   not checked", "   11 files +340 −85"])
+
+    holes, moved, lone, bare, drawn = [], [], [], [], 0
+    for which, view, cols, rows in (("busy", "overview", 34, 30), ("busy", "overview", 34, 40), ("ordinary", "overview", 34, 20), ("busy", "overview", 24, 30), ("ordinary", "list", 34, 30), ("busy", "list", 34, 30),
+                                    ("ordinary", "list", 20, 30), ("busy", "foryou", 34, 26), ("ordinary", "foryou", 24, 20)):
+        top = 0
+        while True:
+            c = v.picture(kept(which), cols, rows, view, "dark", "still", 0, None, True, True, top)
+            text, drawn = c.text(), drawn + 1
+            up = next((i for i, line in enumerate(text) if line.startswith(" ↑")), None)
+            holes += [(which, view, cols, rows, top)] * (up is not None and not text[up + 1].strip() and not any(y0 <= up + 1 < y1 for y0, y1, _ in c.spans))
+            moved += [(which, view, cols, rows, top, c.top, c.shown)] * (c.top != top or c.shown < top)
+            if top >= c.most:
+                break
+            top += 1
+    w.record(not holes and drawn > 120, f"at each of {drawn} places that a list can be scrolled to, the row under the one that says what is above is not empty: a thing that the upper edge cuts leaves no hole", str(holes[:8]))
+    w.same("and the place you scrolled to is kept as you left it, with the row that the part starts at beside it, which is never before it", moved[:4], [])
+    c = v.picture(kept("busy"), 34, 30, "overview", "dark", "still", 0, None, True, True, 3)
+    grid, text = grid_of(c.lines()), c.text()
+    under = next(i for i, line in enumerate(text) if line.startswith(" ↑")) + 1
+    half = lambda row: {cell[:3] for cell in row}
+    w.same("where the first of two cards that need you is out of view, the second keeps the half row above it, and its arm does not stand on the edge of its band",
+           (half(grid[under]), "Needs you" in text[under + 1]), ({("▄", v.DARK["WARM"], v.DARK["PANEL"])}, True))
+    c = v.picture(kept("busy"), 34, 14, "overview", "dark", "still", 0)
+    after = next(y1 for y0, y1, what in c.spans if what == "%6")
+    w.same("and where the second one is out of view, the first keeps the half row under it", (half(grid_of(c.lines())[after]), [what for _, _, what in c.spans]), ({("▀", v.DARK["WARM"], v.DARK["PANEL"])}, ["%6"]))
+    c = v.picture(with_("busy", asking={"name": "lint-rules", "detail": "It is still working."}), 34, 47, "overview", "dark", "still", 0, "%11")
+    text, span = c.text(), next((y0, y1) for y0, y1, what in c.spans if what == "%11")
+    w.record(text[1].startswith(" ↑ 2 need you") and text[2].startswith(" Finished") and span[1] <= row_of(text, "Close lint-rules?"),
+             "with the keyboard on the last Claude and the question before closing, the list starts right under the row that says who is above, and the row of the keyboard is whole above the question", "\n".join(text))
+    c = v.picture(kept("ordinary"), 20, 11, "list", "dark", "still", 0, None, True, True, 99)
+    w.record(c.top == c.most and any(line.strip() and not line.startswith(" ↑") for line in c.text()[2:8]), "a list scrolled to its end shows the end of its last thing, not an empty pane", "\n".join(c.text()))
+
+    for which in ("busy", "ordinary", "back"):
+        projects = [x["name"] for x in kept(which)["sessions"]]
+        for view in ("overview", "list", "foryou"):
+            for cols in (20, 24, 28, 34, 45):
+                for rows in range(11, 61):
+                    text = here(kept(which), "--view", view, "--size", f"{cols}x{rows}", "--text")
+                    body, drawn = [line for line in text[1:rows - 3] if line.strip() and not re.match(" [↑↓]", line)], drawn + 1
+                    if body and any(line.startswith(" ↓") for line in text) and (re.search(r"\S ─+( \d+)?$", body[-1]) or (view == "list" and body[-1].strip() in [v.cut(name, cols - 2) for name in projects])):
+                        lone.append((which, view, cols, rows, body[-1].strip()))
+                    bare += [(which, cols, rows, line.strip()) for line in text if view == "foryou" and re.match(" [↑↓] more", line)]
+    w.record(not lone and drawn > 2000, "in the three views at 20 to 45 columns and 11 to 60 rows, no heading and no project name is the last thing before the row that says what is below: one with nothing left under it goes too", str(lone[:8]))
+    w.same("and For you has no row that says more below without a number: the line of what was done today is left out of a list that scrolls", bare[:4], [])
+    w.record(any("3 done today" in line for line in here(kept("ordinary"), "--view", "foryou", "--text")), "while a For you that fits ends with what was done today")
+    narrow = [(view, cols, rows, top, line.strip()) for view in ("overview", "list") for cols in range(16, 20) for rows in (12, 20, 30) for top in (0, 12, 40)
+              for line in v.picture(kept("busy"), cols, rows, view, "dark", "still", 0, None, True, True, top).text() if re.match(" [↑↓].*…", line)]
+    w.same("a row that counts the Claudes out of sight loses its last word before it is cut, also in a pane of 16 to 19 columns, wherever it is scrolled to", narrow[:4], [])
+
+    keys_ = {label: [re.split(" {2,}", line.strip()) for line in here(data, "--size", "34x47", "--text")[-2:]]
+             for label, data in (("one put away, nobody needs you", with_("one", "%1", away=True)), ("one put away, one needs you", with_("ordinary", "%6", away=True)), ("nobody put away", kept("one")))}
+    w.same("with a Claude put away, the foot offers next who needs you only while someone does: else it has the keys of a moment without one, and the count",
+           keys_, {"one put away, nobody needs you": [["t note", "v next view"], ["f whole window", "1 put away"]], "one put away, one needs you": [["n next who needs you"], ["f whole window", "1 put away"]],
+                   "nobody put away": [["t note", "v next view"], ["f whole window"]]})
 
 
 def pictures(w):

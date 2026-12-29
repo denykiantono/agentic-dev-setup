@@ -4,7 +4,7 @@
      █     customer-portal-frontend       █                    docs-site    │  3 on their desks, at the left
      █▐▛███▜▌ Needs you question        █▐▛███▜▌ Needs you        1m    │
      ▀▜█████▛  2 signup-form    14m       ▀▜█████▛  2 changelog-script      │  Left for you ──────────────────────── 4
-       ▌▌ ▐▐                                ▌▌ ▐▐                           │  ask   Choose: one diagram, or one    6m
+       ▌▌ ▐▐                                ▌▌ ▐▐   permission              │  ask   Choose: one diagram, or one    6m
     Should a wrong email block the       Allow this command?                │        per service
     form, or only warn?                  git log v2.3.0..v2.4.0             │        architecture-overview-page
   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │

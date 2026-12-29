@@ -4,7 +4,7 @@
      █                  webshop-api             customer-portal-frontend    │  Dark mode for the portal             1h
      █▐▛███▜▌ Needs you                ▗▀▀▀▀▀▖    Finished                │  not checked · 11 files +340 −85
      ▀▜█████▛  2 retry-webhooks  2m      ▟▙███▟▙██  2 signup-form     4m    │  dark-mode · tab closed, kept here
-       ▌▌ ▐▐                             ▝▛▛▀▜▜▘▀▀  not checked             │
+       ▌▌ ▐▐   permission                ▝▛▛▀▜▜▘▀▀  not checked             │
     Allow the edit to                    4 files  +120 −31                  │  1 on its desk, at the left
     config/retry.yml?                    “check the email before the        │
     “retry failed webhooks three         form is sent”                      │  Left for you ──────────────────────── 3

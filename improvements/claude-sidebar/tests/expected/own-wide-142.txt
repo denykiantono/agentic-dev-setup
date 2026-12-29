@@ -4,11 +4,11 @@
      █ customer-portal-fronte…       █               docs-site          learning · branch main    │  3 on their desks, at the left
      █▐▛███▜▌ Needs you  14m       █▐▛███▜▌ Needs you           ▗▀▀▀▀▀▖    Finished    25m    │
      ▀▜█████▛  2 signup-form         ▀▜█████▛  2 changelog- 1m      ▟▙███▟▙██  1 rust-practice    │  Left for you ──────────────────────── 4
-       ▌▌ ▐▐                           ▌▌ ▐▐     script             ▝▛▛▀▜▜▘▀▀  not checked        │  ask   Choose: one diagram, or one    6m
-    Should a wrong email block      Allow this command?             1 file  +140 −0               │        per service
-    the form, or only warn?         git log v2.3.0..v2.4.0          “ten short exercises on       │        architecture-overview-page
-    “check the email before         “try the script on the          lifetimes”                    │
-    the form is sent”               last three releases”                                          │  ask   Do the ten exercises          25m
+       ▌▌ ▐▐   question                ▌▌ ▐▐     script             ▝▛▛▀▜▜▘▀▀  not checked        │  ask   Choose: one diagram, or one    6m
+    Should a wrong email block      permission                      1 file  +140 −0               │        per service
+    the form, or only warn?         Allow this command?             “ten short exercises on       │        architecture-overview-page
+    “check the email before         git log v2.3.0..v2.4.0          lifetimes”                    │
+    the form is sent”               “try the script on the…”                                      │  ask   Do the ten exercises          25m
   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │        rust-practice
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │
       customer-portal-frontend      docs-site · branch overvi…        customer-portal-frontend    │  note  Try the new retry settings on  1h

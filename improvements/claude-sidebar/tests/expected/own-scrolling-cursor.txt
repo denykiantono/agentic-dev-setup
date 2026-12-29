@@ -1,6 +1,5 @@
 Overview  List   For you 11
  ↑ 2 need you, above
-
  Finished  rust-practice      25m
    not checked  1 file +140 −0
    “ten short exercises on…”
@@ -35,6 +34,7 @@
  It did    Run the linter
  Open      Fix the examples
 ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
 
  n next who needs you  d changes
  x done with it  f whole window

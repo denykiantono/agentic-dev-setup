@@ -5,11 +5,11 @@
      █▐▛███▜▌ Needs you           ▗▀▀▀▀▀▖    Finished     4m      ▐█▜█▜ ━━█  Working here 9m
      ▀▜█████▛  2 retry-     2m      ▟▙███▟▙██  2 signup-form        ▜████▀━━━  1 checkout-
        ▌▌ ▐▐     webhooks           ▝▛▛▀▜▜▘▀▀  not checked          ▜▀▀▀▀▀▀▀▛    tests
-    Allow the edit to               4 files  +120 −31               2 of 5 done
-    config/retry.yml?               “check the email before         reading the test files
-    “retry failed webhooks          the form is sent”               “add tests for refunds and
-    three times, then give up”                                      partial captures”
-
+    permission                      4 files  +120 −31               2 of 5 done
+    Allow the edit to               “check the email before         reading the test files
+    config/retry.yml?               the form is sent”               “add tests for refunds and
+    “retry failed webhooks                                          partial captures”
+    three times, then give up”
 
 
 
