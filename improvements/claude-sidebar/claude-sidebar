@@ -2723,8 +2723,14 @@ class Sidebar:
         os.set_blocking(wake_w, False)
         signal.signal(signal.SIGWINCH, lambda *_: None)
         signal.set_wakeup_fd(wake_w)
-        for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            signal.signal(s, lambda *_: sys.exit(0))
+        ends = signal.SIGHUP, signal.SIGTERM, signal.SIGINT
+
+        def end(*_):
+            for s in ends:          # a window that is closed says so twice, and the second one must not stop what is still to be done
+                signal.signal(s, signal.SIG_IGN)
+            sys.exit(0)
+        for s in ends:
+            signal.signal(s, end)
         write = lambda text: (sys.stdout.write(text), sys.stdout.flush())
         try:
             socket = (tmux("display", "-p", "#{socket_path}", server=SERVER) or "").strip()
@@ -2790,7 +2796,7 @@ class Sidebar:
                         self.asking = None
                         self.say("That did not work. Try it again.")
         finally:
-            for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):           # a second one must not stop this halfway
+            for s in ends:          # also when it ends by a key
                 signal.signal(s, signal.SIG_IGN)
             # Each by itself: when its window was closed the terminal is gone, and the time of the last use has to be kept all the same.
             for last in (lambda: write("\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[0m\x1b[?25h\x1b[?1049l"),
