@@ -57,9 +57,14 @@ def tmux(*args, server=()):
     return r.stdout if r.returncode == 0 else None
 
 
+def tidy(text, limit=80):
+    """A text that is only ever drawn: without signs that have no shape, on one line."""
+    return " ".join("".join(c if c.isprintable() and c != SEP else " " for c in str(text or "")).split())[:limit]
+
+
 def clean(text, limit=80):
-    text = "".join(c if c.isprintable() and c != SEP else " " for c in str(text or ""))
-    return " ".join(text.replace("#", "").replace(";", ",").split())[:limit]
+    """A text that goes into an option or a command of tmux, or into a notification: also without the signs that mean something there."""
+    return tidy(str(text or "").replace("#", "").replace(";", ","), limit)
 
 
 def plain(text, limit=160):
@@ -114,9 +119,12 @@ def event(ev, now):
     doing    a kind of work and two or three words for it;  steps  changes to its list, or with "all" a new one;  touched  files and commands
     said     its answer;  busy  True while helpers go on;  planned  the requests it will give itself;  reason  a few words, for the status
     until    when a limit of your plan starts again, if it is one that Claude Code waits for;  error  the name of what failed
+    ended    the ids of the tools that are done;  id  the one of the tool that starts
+
+    The status needs only the first part. The rest can fail, when a field has another shape than Claude Code's pages say, and is left out then.
     """
     helper, given = ev.get("agent_id"), ev.get("tool_input")
-    what, tool, given = WHAT.get(ev.get("hook_event_name")), str(ev.get("tool_name") or ""), given if isinstance(given, dict) else {}
+    what, tool, given = WHAT.get(str(ev.get("hook_event_name"))), str(ev.get("tool_name") or ""), given if isinstance(given, dict) else {}
     rec = {"what": what, "agent": str(helper or "main"), "sid": re.sub(r"[^\w.-]", "", str(ev.get("session_id") or ""))[:80],
            "log": "" if helper else str(ev.get("transcript_path") or ""), "cwd": "" if helper else str(ev.get("cwd") or "")}      # a helper can work in a folder of its own
     if what in ("start", "end"):
@@ -128,36 +136,53 @@ def event(ev, now):
     elif what == "ask":
         rec["kind"], rec["text"], rec["command"] = asked(tool, given, str(ev.get("cwd") or ""))
     elif what == "notice":
-        rec["kind"], rec["text"] = NOTICES.get(ev.get("notification_type"), ""), str(ev.get("message") or "waiting for you")
-    elif what == "before_tool":
-        rec["doing"] = doing(tool, given)
-    elif what == "step":
-        rec["steps"] = [[str(ev.get("task_id") or ""), "pending", clean(ev.get("task_subject"))]]
-    elif what == "after_tools" and not helper:
-        rec["steps"], rec["touched"] = [], {"files": [], "commands": 0}
-        for call in ev.get("tool_calls") or []:
-            name, given = call.get("tool_name"), call.get("tool_input") if isinstance(call.get("tool_input"), dict) else {}
-            if name == "TaskUpdate":
-                rec["steps"].append([str(given.get("taskId") or ""), str(given.get("status") or ""), clean(given.get("subject"))])
-            elif name == "TodoWrite":
-                rec["steps"], rec["all"] = [[str(n), str(t.get("status") or ""), clean(t.get("content"))] for n, t in enumerate(given.get("todos") or [])], True
-            elif name in ("Edit", "Write", "NotebookEdit"):
-                rec["touched"]["files"].append(str(given.get("file_path") or given.get("notebook_path") or ""))
-            elif name == "Bash":
-                rec["touched"]["commands"] += 1
+        rec["kind"], rec["text"] = NOTICES.get(str(ev.get("notification_type")), ""), str(ev.get("message") or "waiting for you")
     elif what == "stop":
-        tasks = ev.get("background_tasks") or []
+        tasks = dicts(ev.get("background_tasks"))
         helpers = [t for t in tasks if t.get("type") not in ("shell", "monitor")]
         rec["said"], rec["busy"] = plain(ev.get("last_assistant_message"), 240), bool(helpers)
         rec["reason"] = f"{len(helpers)} still running in background" if helpers else f"{len(tasks)} still running in shell" if tasks else ""
-        rec["planned"] = [request(str(t["prompt"])) for t in ev.get("session_crons") or [] if t.get("prompt")]
     elif what == "fail":
         rec["error"] = str(ev.get("error") or "error")
         rec["until"] = limit_end(str(ev.get("last_assistant_message") or ev.get("error_details") or ""), now) if rec["error"] == "rate_limit" else 0
         rec["reason"] = "stopped: " + rec["error"].replace("_", " ")
     elif what == "interrupt":
         rec["reason"] = STOPPED if ev.get("source") == "user" else "was stopped"
+    try:
+        rec.update(details(what, ev, tool, given))
+    except Exception:
+        pass
     return rec
+
+
+def dicts(found):
+    """The entries of a list that have fields, or none when it is not a list."""
+    return [one for one in found if isinstance(one, dict)] if isinstance(found, list) else []
+
+
+def details(what, ev, tool, given):
+    """The part of that record that the status does not depend on."""
+    if what == "before_tool":
+        return {"doing": doing(tool, given), "id": str(ev.get("tool_use_id") or "")}
+    if what == "step":
+        return {"steps": [[str(ev.get("task_id") or ""), "pending", tidy(ev.get("task_subject"))]]}
+    if what == "stop":
+        return {"planned": [request(str(t["prompt"])) for t in dicts(ev.get("session_crons")) if t.get("prompt")]}
+    if what != "after_tools" or ev.get("agent_id"):
+        return {}
+    calls = dicts(ev.get("tool_calls"))
+    more = {"steps": [], "touched": {"files": [], "commands": 0}, "ended": [str(call["tool_use_id"]) for call in calls if call.get("tool_use_id")][:99]}
+    for call in calls:
+        name, given = call.get("tool_name"), call.get("tool_input") if isinstance(call.get("tool_input"), dict) else {}
+        if name == "TaskUpdate":
+            more["steps"].append([str(given.get("taskId") or ""), str(given.get("status") or ""), tidy(given.get("subject"))])
+        elif name == "TodoWrite" and isinstance(given.get("todos"), list):
+            more["steps"], more["all"] = [[str(n), str(t.get("status") or ""), tidy(t.get("content"))] for n, t in enumerate(dicts(given["todos"]))], True
+        elif name in ("Edit", "Write", "NotebookEdit"):
+            more["touched"]["files"].append(str(given.get("file_path") or given.get("notebook_path") or ""))
+        elif name == "Bash":
+            more["touched"]["commands"] += 1
+    return more
 
 
 def request(prompt):
@@ -168,7 +193,7 @@ def request(prompt):
 def asked(tool, given, folder):
     """What Claude waits for, as (permission or question, the question, what it wants to do). The last one is not cleaned: you decide on it."""
     if tool == "AskUserQuestion":
-        questions = given.get("questions") or [{}]
+        questions = dicts(given.get("questions")) or [{}]
         return "question", plain(questions[0].get("question"), 240) or "It asked you a question.", ""
     if tool == "ExitPlanMode":
         return "question", "It has a plan to review.", ""
@@ -196,15 +221,15 @@ def doing(tool, given):
     """The tool that is starting now, as (kind of work, words). The kind only chooses how a figure moves."""
     if tool in ("Read", "Edit", "Write", "NotebookEdit"):
         kind, verb = ("read", "reading ") if tool == "Read" else ("edit", "editing ")
-        name = clean(os.path.basename(str(given.get("file_path") or given.get("notebook_path") or "")))
+        name = tidy(os.path.basename(str(given.get("file_path") or given.get("notebook_path") or "")))
         return kind, verb + (name if name and width(verb + name) <= DOING else "files")
     if tool == "Bash":
-        return command_words(str(given.get("command") or ""), clean(given.get("description")))
+        return command_words(str(given.get("command") or ""), tidy(given.get("description")))
     if tool in ("Grep", "Glob"):
         return "read", "searching the code"
     if tool in ("WebFetch", "WebSearch"):
         return "read", "looking on the web"
-    return "edit", "working with a helper" if tool == "Agent" else "using a connected tool" if tool.startswith("mcp__") else fit("using " + clean(tool), DOING)
+    return "edit", "working with a helper" if tool == "Agent" else "using a connected tool" if tool.startswith("mcp__") else fit("using " + tidy(tool), DOING)
 
 
 def command_words(command, about):
@@ -315,12 +340,13 @@ def waits(lines, now):
 # Every fact about a Claude, and what empties it. Nothing else does. Facts that change with its status are options on its pane, called
 # @claude_…. The others change with every tool it uses, so they are in a file: tmux draws every window again when an option is set.
 # "request" is a request of yours that is kept, "back" one that is put back, "change" any new status, and the other words are those of a record.
+# "was" is what a Claude was before you dismissed it.
 FACTS = {"state": "end", "pid": "end", "sid": "end", "since": "start end", "why": "start end", "who": "start end", "seen": "start end",
          "task": "start end", "asked": "start end", "task_before": "start end back", "asked_before": "start end back", "task_old": "start end request",
          "said": "start end request", "kind": "start end change", "cmd": "start end change",
-         "paused": "start end change", "until": "start end change", "fired": "start end prompt", "checked": "start end", "context": "start end"}
+         "paused": "start end change", "until": "start end change", "was": "start end change", "fired": "start end prompt fail", "checked": "start end", "context": "start end"}
 LIVE = {"log": "start end", "cwd": "start end", "doing": "start end request after_tools stop fail interrupt", "steps": "start end finished",
-        "touched": "start end request", "planned": "start end stop"}
+        "touched": "start end request", "planned": "start end stop", "ended": "start end"}
 
 
 def emptied(facts, *events):
@@ -348,16 +374,37 @@ def read_json(path):
     return found if isinstance(found, dict) else {}
 
 
+def private_folder(path):
+    """Make this folder and the ones above it. What Claudes write there is only for you."""
+    mask = os.umask(0o077)
+    try:
+        os.makedirs(path, exist_ok=True)
+    finally:
+        os.umask(mask)
+
+
+def take_turn(path, wait=1.0):
+    """Wait until no other hook of the same Claude is at work, and keep the turn until this program ends. Two that start in the same moment
+    would else both decide on what was there before the other one. After this many seconds, or without the folder, it goes on without a turn."""
+    end = time.monotonic() + wait
+    try:
+        private_folder(os.path.dirname(path))
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        while time.monotonic() < end:
+            try:
+                return fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                time.sleep(0.005)
+    except OSError:
+        pass
+
+
 def edit_json(path, edit, create=True, wait=1.0):
     """Change a file that several programs write in the same moment. edit gets what is in it and gives what has to be in it,
     None to leave it as it is, or False to remove it. After this many seconds without a turn it gives up without a word."""
     end = time.monotonic() + wait
     if create:
-        mask = os.umask(0o077)          # what Claudes write here is only for you
-        try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-        finally:
-            os.umask(mask)
+        private_folder(os.path.dirname(path))
     while time.monotonic() < end:
         try:
             fd = os.open(path, os.O_RDWR | (os.O_CREAT if create else 0), 0o600)
@@ -437,19 +484,36 @@ def hook():
     ev, pid = json.load(sys.stdin), str(os.getppid())
     rec = event(ev, began)
     what, now = rec["what"], int(began)
+    live = live_file(inside.split(",")[0], pane)
+    late = what in ("before_tool", "step")          # Claude does not wait for the first of these, so they can arrive late, and change only what is still theirs
+    if what and not late:
+        take_turn(live[:-len("json")] + "lock")
     known = ["state", "who", "pid", "sid", "kind", "paused", "fired", "task", "asked", "task_before", "asked_before"]
     said = (tmux("display", "-p", "-t", pane, SEP.join("#{@claude_%s}" % key for key in known)) or "").rstrip("\n").replace("\\$", "$").split(SEP)       # tmux writes \$ for a $
     old = dict(zip(known, said + [""] * len(known)))
     # The Claude we know needs no look at the processes. The first event of a Claude is never one of these two, so they need not ask at all.
-    if not what or old["pid"] != pid and (what in ("before_tool", "step") or nested(int(pid))):
+    if not what or old["pid"] != pid and (late or nested(int(pid))):
         return
-    live, sid = live_file(inside.split(",")[0], pane), rec["sid"] or old["sid"]
+    sid = rec["sid"] or old["sid"]
     mine = lambda found: (found.get("pid"), found.get("sid")) == (pid, sid)
-    if what in ("before_tool", "step"):         # these can arrive late, so they change only what is still theirs
+
+    def note(happened, only_mine=False):
+        """Write down what happened in the file of this Claude. A damaged one starts again with nothing."""
+        def edit(found):
+            if what == "end":
+                return False
+            if only_mine and not mine(found):
+                return None
+            try:
+                return noted(found if mine(found) else {"pid": pid, "sid": sid}, rec, began, happened)
+            except Exception:
+                return noted({"pid": pid, "sid": sid}, rec, began, happened)
         try:
-            edit_json(live, lambda found: noted(found, rec, began, {what}) if mine(found) else None, create=False)
-        except OSError:
-            pass
+            edit_json(live, edit, create=what != "end" and not only_mine)
+        except Exception:
+            pass                        # without that file the list says less, but the status is still right
+    if late:
+        note({what}, only_mine=True)
         if old["paused"] and rec["agent"] == "main":            # it uses a tool, so it does not wait any more
             still = f"#{{&&:#{{&&:#{{==:#{{@claude_pid}},{pid}}},#{{==:#{{@claude_sid}},{sid}}}}},#{{@claude_paused}}}}"
             tmux("if", "-F", "-t", pane, still, f"set -p -t {pane} @claude_state work ; set -p -t {pane} @claude_why '' ; set -p -t {pane} @claude_since {now} ; "
@@ -463,7 +527,8 @@ def hook():
     near = lambda moment: moment.isdigit() and abs(now - int(moment)) <= 10
     values, happened = {}, set() if what == "start" and new is None else {what}
     if what == "prompt" and rec["text"] is not None:
-        if rec["text"] in read_json(live).get("planned", []):       # one it gave itself, as it said it would. It is not yours, and yours is not what it does now
+        planned = read_json(live).get("planned")
+        if isinstance(planned, list) and rec["text"] in planned:    # one it gave itself, as it said it would. It is not yours, and yours is not what it does now
             values["task_old"] = 1
         elif not near(old["fired"]):    # else it is how Claude Code itself goes on after a limit: then yours is still what it does
             happened.add("request")
@@ -482,10 +547,7 @@ def hook():
     values = {**dict.fromkeys(emptied(FACTS, *happened)), **{key: value for key, value in values.items() if value is not None}}
     if what != "end" and sid != old["sid"]:
         values["sid"] = sid
-    try:
-        edit_json(live, lambda found: what != "end" and noted(found if mine(found) else {"pid": pid, "sid": sid}, rec, began, happened), create=what != "end")
-    except Exception:
-        pass                            # without that file, or with a damaged one, the list says less, but the status is still right
+    note(happened)
     cmd = []
     for key, value in values.items():
         cmd += ["set", "-pu" if value is None else "-p", "-t", pane, f"@claude_{key}"]
@@ -503,8 +565,10 @@ def noted(live, rec, began, happened):
     if "doing" in gone:                 # not nothing, but from this moment on nothing: a tool that started earlier can still arrive
         live["doing"] = [int(began * 1000), "think", ""]
     live = {key: value for key, value in live.items() if key == "doing" or key not in gone}
-    live.update({key: rec[key] for key in ("log", "cwd", "planned") if rec.get(key)})
-    if main and rec["what"] == "before_tool" and began * 1000 > (live.get("doing") or [0])[0]:
+    live.update({key: rec[key] for key in ("log", "cwd", "planned", "ended") if rec.get(key)})
+    # Which of two tools started last is known by the time. That a tool is over already, by its id: the notes about the start and the end
+    # of a very quick one are made in the same moment.
+    if main and rec.get("doing") and began * 1000 > (live.get("doing") or [0])[0] and not (rec["id"] and rec["id"] in live.get("ended", [])):
         live["doing"] = [int(began * 1000), *rec["doing"]]
     for id, state, text in rec.get("steps", []) if main else []:
         if id in steps or rec["what"] == "step" or rec.get("all"):
@@ -757,7 +821,7 @@ WAITING = ["needs", "done", "turn"]         # the order in which the shortcut vi
 FIELDS = ["pane_id", "session_id", "window_id", "session_name", "window_index", "window_name", "pane_current_command", "window_active",
           "pane_active", "window_zoomed_flag", "@claude_state", "@claude_since", "@claude_seen", "@claude_pid", "@claude_why", "@claude_task",
           "@claude_said", "host", "pane_title", "automatic-rename", "@claude_sid", "@claude_kind", "@claude_cmd", "@claude_asked", "@claude_task_old",
-          "@claude_paused", "@claude_until", "@claude_checked", "@claude_context", "pane_current_path"]
+          "@claude_paused", "@claude_until", "@claude_was", "@claude_checked", "@claude_context", "pane_current_path"]
 SERVER_FIELDS = ["socket_path", "@claude_usage_5h", "@claude_usage_5h_until", "@claude_usage_week", "@claude_usage_week_until"]
 
 BARS = "\ue000\ue001\ue002\ue003"                    # mark the place of the four moving bars; ten frames a second go there
@@ -872,10 +936,12 @@ def load(mine=""):
         if not runs_claude(p["pane_current_command"]) and not (p["@claude_state"] and alive(p["@claude_pid"])):
             continue
         known = p["@claude_state"] if alive(p["@claude_pid"]) else ""
-        paused, until = known == "work" and bool(p["@claude_paused"]), number(p["@claude_until"])
+        paused, until, overdue = known == "work" and bool(p["@claude_paused"]), number(p["@claude_until"]), None
         if paused and until and now > until + OVERDUE:          # its limit is over and nothing happened, so somebody has to look
+            overdue = [number(p["@claude_since"]), until]       # what the pane still says
             known, paused, p["@claude_why"], p["@claude_since"] = "needs", False, OVER, str(until + OVERDUE)
         if known == "needs" and resumed(last_lines(p["pane_id"])):
+            overdue = None
             known, p["@claude_why"], p["@claude_since"], p["@claude_kind"], p["@claude_cmd"] = "work", "", "", "", ""
         if known == "done" and (p["@claude_seen"] == p["@claude_since"] or p["@claude_why"] == STOPPED):
             known = "turn"          # "seen" names one finish, so it can never hide a newer one
@@ -885,7 +951,7 @@ def load(mine=""):
             "target": p["pane_id"], "pid": p["@claude_pid"], "state": known if known in FADE else "idle", "why": p["@claude_why"] if known else "",
             "kind": p["@claude_kind"] if known else "", "command": unpacked(p["@claude_cmd"]) if known else "", "sid": p["@claude_sid"],
             "asked": number(p["@claude_asked"]), "folder": p["pane_current_path"], "told": bool(p["@claude_state"]),
-            "paused": paused, "until": until if paused else 0, "checked": number(p["@claude_checked"]),
+            "paused": paused, "until": until if paused else 0, "overdue": overdue, "was": p["@claude_was"], "checked": number(p["@claude_checked"]),
             "context": number(p["@claude_context"].rpartition(" ")[2]) if p["@claude_sid"] and p["@claude_context"].rpartition(" ")[0] == p["@claude_sid"] else None,
             "task": short_paths(p["@claude_task"]), "said": short_paths(p["@claude_said"]),
             "since": int(p["@claude_since"] or 0) if known else 0,
@@ -941,7 +1007,7 @@ def checkout(folder, now):
                 pass
         here = os.path.dirname(here) if os.path.dirname(here) != here else ""
     # .invalid is what Git writes there when it keeps the branch in another way, so then it is not known
-    CHECKOUTS[folder] = now, top or (os.path.realpath(folder) if folder else ""), "" if branch == ".invalid" else clean(readable(branch), 120)
+    CHECKOUTS[folder] = now, top or (os.path.realpath(folder) if folder else ""), "" if branch == ".invalid" else tidy(readable(branch), 120)
     return CHECKOUTS[folder][1:]
 
 
@@ -969,6 +1035,7 @@ def facts(data, now):
     """Add to what load() read from tmux all that the list needs and other callers do not: what the hooks noted in files, folders, branches,
     and for each Claude its status. Only the list calls this, once for every look."""
     folder = store(data["socket"]) + "/panes"
+    status_line = os.path.exists(os.path.expanduser("~/.local/bin/claude-statusline"))
     data["now"] = now
     data["usage"] = {name: [used, until] for name, (used, until) in data["usage"].items() if until > now}         # one that has started again is not known
     for a in data["agents"]:
@@ -980,16 +1047,25 @@ def facts(data, now):
         except (TypeError, ValueError, KeyError, AttributeError):       # a damaged file
             a.update(told({}, a["folder"]))
         a["top"], a["branch"] = checkout(a["folder"], now)
-        a["quiet"], a["waits"] = 0, False
+        a["quiet"], a["waits"], a["moved"] = 0, False, 0
+        a["context"] = a["context"] if status_line else None        # nobody keeps that number up to date any more
         if a["state"] == "work" and beat:
             try:
                 beat = max(beat, os.stat(str(live.get("log", ""))).st_mtime)    # only when it changed: what is in it is not ours to read
             except (OSError, ValueError):
                 pass
             a["quiet"] = int(now - beat) if now - beat >= QUIET else 0
-        if a["paused"] or a["quiet"]:
-            lines = last_lines(a["target"])
-            a["waits"], until = waits(lines, now)
+        if a["paused"] or a["quiet"] or a["overdue"]:
+            since, ends = a["overdue"] or (a["since"], a["until"])
+            lines, told_so = last_lines(a["target"]), a["paused"] or a["overdue"]
+            # The time that Claude shows is the first one after it began to wait. Counted from now, one that is over would be tomorrow's.
+            a["waits"], until = waits(lines, since if told_so else beat)
+            over = bool(until) and now > until + OVERDUE
+            if a["overdue"] and a["waits"] and not over:            # it still says that it waits, and that is worth more than the time in the error
+                a.update(state="work", why=LIMIT, since=since, paused=True, overdue=None)
+                until = until or int(now)                           # it goes on "shortly", so it gets the same time again
+            a["waits"] = a["waits"] and not a["overdue"] and (told_so or not over)
+            a["moved"] = until if a["paused"] and until != ends else 0
             a["paused"] = a["waits"] or (a["paused"] and not resumed(lines))
             full = [end for used, end in data["usage"].values() if used >= 100]
             a["until"] = until or a["until"] or max(full, default=0) if a["paused"] else 0
@@ -1001,7 +1077,7 @@ def facts(data, now):
         a["shares"] = others[0] if others else ""
     try:
         for name in os.listdir(folder):
-            if name.split(".json")[0] not in data["panes"] and now - os.stat(f"{folder}/{name}").st_mtime > 60:         # a pane can be newer than what tmux just said
+            if name.split(".")[0] not in data["panes"] and now - os.stat(f"{folder}/{name}").st_mtime > 60:         # a pane can be newer than what tmux just said
                 os.unlink(f"{folder}/{name}")
     except OSError:
         pass
@@ -1011,12 +1087,20 @@ def width(text):
     return sum(0 if unicodedata.category(c) in ("Mn", "Me") else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
 
 
+def fitting(text, room):
+    """How many signs from the start of this text fit in this many columns. Goes through it once: a command can have thousands of signs."""
+    used = 0
+    for at, sign in enumerate(text):
+        used += width(sign)
+        if used > room:
+            return at
+    return len(text)
+
+
 def fit(text, room):
-    if width(text) <= room:
+    if fitting(text, room) == len(text):
         return text
-    while text and width(text) > room - 1:
-        text = text[:-1]
-    return text.rstrip() + "…" if room > 0 else ""
+    return text[:fitting(text, room - 1)].rstrip() + "…" if room > 0 else ""
 
 
 def place(session, window, room):
@@ -1027,11 +1111,12 @@ def place(session, window, room):
 
 def pieces(word, room):
     """A word that is wider than a line, in parts that fit."""
-    parts = [word]
-    while width(parts[-1]) > room > 1:
-        rest = parts.pop()
-        end = next(i for i in range(len(rest), 0, -1) if width(rest[:i]) <= room)
-        parts += [rest[:end], rest[end:]]
+    parts, used = [""], 0
+    for sign in word:
+        used += width(sign)
+        if used > room > 1:
+            parts, used = parts + [""], width(sign)
+        parts[-1] += sign
     return parts
 
 
@@ -1045,7 +1130,7 @@ def wrap(text, room, most):
         lines.append(line)
     last = " ".join(words)
     if width(last) > room:                      # cut between words, unless that leaves the line half empty
-        whole = last
+        whole, words = last, words[:room + 1]       # more words than that never fit
         while words and width(last) > room:
             words.pop()
             last = " ".join(words).rstrip(",.:;") + "…"
@@ -1510,14 +1595,18 @@ class Sidebar:
         goes on by itself, so it needs you. Seen twice, with time between: right after the error the line may not be there yet."""
         now = self.data["now"]
 
-        def stuck(pane, since, then, why):
+        def same(fact, value):
             """tmux itself compares, so that what happens right now is not lost."""
-            same = f"#{{&&:#{{==:#{{@claude_{since[0]}}},{since[1]}}},#{{@claude_paused}}}}"
-            tmux("if", "-F", "-t", pane, same, f"set -p -t {pane} @claude_state needs ; set -p -t {pane} @claude_who main ; set -p -t {pane} @claude_since {then} ; "
+            return f"#{{&&:#{{==:#{{@claude_{fact}}},{value}}},#{{@claude_paused}}}}"
+
+        def stuck(pane, since, then, why):
+            tmux("if", "-F", "-t", pane, same(*since), f"set -p -t {pane} @claude_state needs ; set -p -t {pane} @claude_who main ; set -p -t {pane} @claude_since {then} ; "
                  f"set -p -t {pane} @claude_why '{why}' ; set -pu -t {pane} @claude_paused ; set -pu -t {pane} @claude_until", server=SERVER)
         for a in self.data["agents"]:
-            if a["why"] == OVER:            # load() worked that out from the time alone. From here on the pane says it too
-                stuck(a["target"], ("until", a["since"] - OVERDUE), a["since"], OVER)
+            if a["overdue"]:                # load() worked that out from the time alone. From here on the pane says it too
+                stuck(a["target"], ("until", a["overdue"][1]), a["since"], OVER)
+            elif a["moved"]:                # Claude shows another time than its error did. It is kept, because only the list reads what Claude shows
+                tmux("if", "-F", "-t", a["target"], same("since", a["since"]), f"set -p -t {a['target']} @claude_until {a['moved']}", server=SERVER)
         without = {(a["target"], a["since"]) for a in self.data["agents"] if a["status"] == "paused" and not a["waits"] and now - a["since"] >= 5}
         for pane, since in without:
             if now - self.unproven.get((pane, since), now) >= SEEN:
@@ -1697,16 +1786,17 @@ class Sidebar:
             return self.say("Select a Claude to dismiss")
         # tmux compares the time itself, so an answer that arrives right now is not dismissed with it
         same = f"#{{==:#{{@claude_since}},{claude['since']}}}"
-        if claude["state"] == "idle" and claude["since"] and (claude["said"] or claude["why"]):
+        if claude["state"] == "idle" and claude["since"] and (claude["was"] or claude["said"] or claude["why"]):
             # d again takes it back: it is what it was before, and an answer you had seen is Your turn
-            was = "needs" if claude["why"].startswith(("stopped: ", LIMIT)) else "done"
+            was = claude["was"] or ("needs" if claude["why"].startswith("stopped: ") else "done")           # an older version did not store it
             tmux("if", "-F", "-t", target, f"#{{&&:{same},#{{==:#{{@claude_state}},idle}}}}",
-                 f"set -p -t {target} @claude_seen {claude['since']} ; set -p -t {target} @claude_state {was}", server=SERVER)
+                 f"set -p -t {target} @claude_seen {claude['since']} ; set -p -t {target} @claude_state {was} ; set -pu -t {target} @claude_was", server=SERVER)
             self.due = 0
             return
-        if claude["state"] not in ("done", "turn") and not claude["why"].startswith(("stopped: ", LIMIT)):
+        if claude["state"] not in ("done", "turn") and (claude["state"] != "needs" or claude["kind"]):      # without a kind nothing is asked: something stopped it
             return self.say({"work": "It is still working", "needs": "It still needs an answer"}.get(claude["state"], "It is already idle"))
-        tmux("if", "-F", "-t", target, same, f"set -p -t {target} @claude_state idle", server=SERVER)
+        was = "needs" if claude["state"] == "needs" else "done"
+        tmux("if", "-F", "-t", target, same, f"set -p -t {target} @claude_state idle ; set -p -t {target} @claude_was {was}", server=SERVER)
         if self.view == "urgent":       # it moves to the bottom there; the keyboard stays, on the next one to deal with
             waiting = [t for t in self.targets if t == target or (self.find(t)[2] or {}).get("state") in WAITING]
             at = waiting.index(target)

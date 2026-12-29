@@ -429,7 +429,31 @@ def hooks(w):
         w.same(f"a Claude inside a Claude is ignored, {how}", w.state(two), "")
         subprocess.run(["bash", "-c", call], input=event, text=True, env=env)
         w.same(f"a normal one is not, {how}", w.state(two), "work")
+        # the usual case: the Claude around it is known, and working
+        fire(two, None, "SessionStart", source="startup", session_id="outer")
+        fire(two, None, "UserPromptSubmit", session_id="outer", prompt="Compare the two offers")
+        fire(two, None, "PreToolUse", session_id="outer", tool_name="Bash", tool_input={"command": "claude -p 'Read them'"})
+        kept = lambda: (w.inner("show", "-p", "-t", two), w.kept(two))
+        before = kept()
+        for name, more in (("SessionStart", dict(source="startup")), ("UserPromptSubmit", dict(prompt="Read them")), ("PreToolUse", dict(tool_name="Read", tool_input={"file_path": "/a"})),
+                           ("TaskCreated", dict(task_id="1", task_subject="x")), ("PostToolBatch", dict(tool_calls=[{"tool_name": "Edit", "tool_input": {"file_path": "/a"}}])),
+                           ("Stop", dict(last_assistant_message="Read")), ("SessionEnd", dict(reason="exit"))):
+            event = json.dumps(dict(more, hook_event_name=name, session_id="inner"))
+            subprocess.run([str(w.home / "as/claude"), "-c", f"bash -c {shlex.quote(call)}; true"], input=event, text=True, env=env)
+        w.same(f"nothing that it does changes what is known about the Claude around it, {how}", kept(), before)
         fire(two, None, "SessionEnd")
+
+    # The shapes of these fields come from web pages. One that turns out to be different costs that fact, never the status.
+    fire(two, None, "SessionStart", source="startup")
+    for want, name, more in (("work", "UserPromptSubmit", dict(prompt=["x"])), ("needs", "PermissionRequest", dict(tool_name="AskUserQuestion", tool_input={"questions": "Tea or coffee?"})),
+                             ("work", "PostToolBatch", dict(tool_calls=[{"tool_name": "TodoWrite", "tool_input": {"todos": "x"}}, "x"])),
+                             ("needs", "PermissionRequest", dict(tool_name="Bash", tool_input="x")), ("work", "PostToolBatch", dict(tool_calls="x")),
+                             ("done", "Stop", dict(session_crons=["x"], background_tasks="x", last_assistant_message=["x"])), ("work", "UserPromptSubmit", dict(prompt="x")),
+                             ("work", "Stop", dict(background_tasks=["x", {"type": "subagent"}], session_crons=5)), ("needs", "StopFailure", dict(error=["x"], last_assistant_message=5)),
+                             ("work", "UserPromptSubmit", dict(prompt="x")), ("work", "TaskCreated", dict(task_id=["x"], task_subject=5)), ("work", "PreToolUse", dict(tool_name=["x"], tool_input=["x"])),
+                             ("done", "Interrupt", dict(source=["x"])), ("needs", "Notification", dict(notification_type="permission_prompt", message=["x"])), ("idle", "SessionStart", dict(source=["x"]))):
+        fire(two, None, name, **more)
+        w.same(f"{name} with fields of another shape still says {want}: {json.dumps(more)}", w.state(two), want)
 
 
 def map_(w):
@@ -756,7 +780,7 @@ def turns(w):
     fire("SessionStart", source="startup")
     w.claude("alpha:two.1", "done", "Second task", 300, said="The second answer")
     w.claude("alpha:three.1", "done", "Third task", 200, said="The third answer")
-    w.claude("alpha:four.1", "needs", "Fourth task", 100, "Tea or coffee?")
+    w.claude("alpha:four.1", "needs", "Fourth task", 100, "Tea or coffee?", kind="question")
     w.claude("alpha:five.1", "needs", "Fifth task", 50, "stopped: rate limit")
     w.open("alpha")
     w.check("one that was not asked anything is Idle", lambda: w.word("2 one") == "Idle")
@@ -809,6 +833,19 @@ def turns(w):
     w.type("d")
     w.check("but not one that still needs an answer", lambda: "It still needs an answer" in w.left() and w.word("5 four") == "Needs you")
     w.same("and it leaves the others alone", w.word("4 three"), "Finished")
+    w.claude("alpha:four.1", "work", "Fourth task", 2, "usage limit", paused=1, until=int(time.time()) + 3600)
+    until(lambda: w.word("5 four") == "Working")
+    for _ in range(2):
+        w.type("d")
+    w.check("nor one that waits for a usage limit and goes on by itself", lambda: "It is still working" in w.left())
+    time.sleep(0.3)
+    w.same("which stays as it was, also when you press it twice", (w.state("alpha:four.1"), w.option("alpha:four.1", "paused")), ("work", "1"))
+    w.claude("alpha:four.1", "needs", "Fourth task", 1, "Your limit is over. Press Enter to go on", kind="", paused="", until="")
+    until(lambda: w.word("5 four") == "Needs you")
+    w.type("d")
+    w.check("one that stopped for any other reason can be dismissed, whatever the words are", lambda: w.word("5 four") == "Idle")
+    w.type("d")
+    w.check("and comes back as it was", lambda: w.word("5 four") == "Needs you" and w.state("alpha:four.1") == "needs")
     w.back()
     fire("UserPromptSubmit", prompt="Again")
     w.check("a dismissed one works again after a new message", lambda: w.word("2 one") == "Working")
@@ -1418,7 +1455,7 @@ def moment(states, here=0):
     sessions, agents, now = [], [], int(time.time())
     # What load() and facts() add to that. Nothing in it draws anything today.
     more = {"kind": "", "command": "", "sid": "", "asked": 0, "told": True, "paused": False, "until": 0, "checked": 0, "context": None, "work": "edit", "doing": "", "did": [], "step": "",
-            "steps": None, "touched": [0, 0], "folder": "/srv/shop", "top": "/srv/shop", "branch": "main", "shares": "", "quiet": 0, "waits": False}
+            "steps": None, "touched": [0, 0], "folder": "/srv/shop", "top": "/srv/shop", "branch": "main", "shares": "", "quiet": 0, "waits": False, "overdue": None, "moved": 0, "was": ""}
     for i, state in enumerate(states):
         at, (tab, title) = min(i * 4 // len(states), len(sessions)), WORK[i]
         if at == len(sessions):
@@ -1534,6 +1571,17 @@ def rows_(w):
         busy.picture(34, 47)
     again = (time.perf_counter() - started) / 50
     w.record(fresh < 0.05, f"drawing 12 Claudes in 47 rows takes {fresh * 1000:.1f} ms after a refresh, and {again * 1000:.1f} ms for a frame of the flourish, which keeps the layout")
+    for label, sign in (("without a space", "x"), ("of short words", "ab ")):
+        took = []
+        for n in range(5):                      # another text each time, because one that was drawn before is remembered
+            asks = moment(["needs", "work"], here=1)
+            asks["agents"][0].update(why="Allow this command?", command=(str(n) + sign * 1500)[:1500])
+            started = time.perf_counter()
+            sidebar(asks, cursor="%0").picture(34, 47)
+            took.append(time.perf_counter() - started)
+        w.record(statistics.median(took) < 0.05, f"a command of 1500 letters {label} is drawn in {statistics.median(took) * 1000:.1f} ms", str(took))
+    w.same("a long word is broken where the line is full, also when signs are two columns wide or have none", [m.pieces(word, 4) for word in ("abcdefghij", "ab漢字cd", "e\u0301" * 5, "abcd", "")],
+           [["abcd", "efgh", "ij"], ["ab漢", "字cd"], ["e\u0301" * 4, "e\u0301"], ["abcd"], [""]])
     late = moment(["needs", "needs", "work"], here=2)
     late["agents"][1]["since"] = late["now"] - 660
 
@@ -1625,11 +1673,35 @@ def facts_(w):
     fire("PostToolBatch", tool_calls=[])
     held.wait()
     w.same("also when the tools are done by then", now_(), ["think", ""])
+    for name, more in (("Stop", {}), ("StopFailure", dict(error="server_error")), ("Interrupt", dict(source="user"))):
+        fire("UserPromptSubmit", prompt="Go on")
+        use("Read", file_path="/srv/shop/export.py")
+        before = now_()
+        fire(name, **more)
+        w.same(f"{name} ends what it was doing", (before, now_()), (["read", "reading export.py"], ["think", ""]))
+    use("Read", tool_use_id="t0", file_path="/srv/a.py")            # a very quick tool: the notes about its start and its end are made at the same time, and can swap
+    w.fire(one, "PostToolBatch", tool_calls=[{"tool_name": "Read", "tool_input": {}, "tool_use_id": "t1"}, {"tool_name": "Read", "tool_input": {}, "tool_use_id": "t2"}], **about)
+    w.fire(one, "PreToolUse", tool_use_id="t1", tool_name="Read", tool_input={"file_path": "/srv/b.py"}, **about)
+    w.same("a tool that is known to be over does not start any more", now_(), ["think", ""])
+    w.fire(one, "PreToolUse", tool_use_id="t3", tool_name="Read", tool_input={"file_path": "/srv/c.py"}, **about)
+    w.same("the next one does", now_(), ["read", "reading c.py"])
+    limit = f"You've hit your session limit · resets {time.strftime('%H:%M', time.localtime(time.time() + 7200))}"
+    fire("StopFailure", error="rate_limit", last_assistant_message=limit)
     held = slowly()
     time.sleep(0.2)
+    paused = w.option(one, "paused")
     fire("SessionEnd", reason="exit")
     held.wait()
-    w.same("and one that arrives after Claude has left leaves nothing behind", (options(one), w.kept(one)), ([], None))
+    w.same("and one that arrives after Claude has left leaves nothing behind, also when that Claude was waiting for a limit", (paused, options(one), w.kept(one)), ("1", [], None))
+    fire("SessionStart", source="startup")
+    w.inner("set", "-p", "-t", one, "@claude_context", about["session_id"] + " 14")
+    fire("SessionStart", source="clear", session_id="33333333-cccc")
+    w.record("context" not in options(one), "how full the context was goes with /clear")
+    use("Edit", file_path="/srv/old.py")
+    w.same("a tool of the conversation before that is not what this one does", now_(), ["think", ""])
+    w.inner("set", "-p", "-t", one, "@claude_context", "33333333-cccc 14")
+    fire("SessionEnd", reason="exit", session_id="33333333-cccc")
+    w.same("and it goes when Claude leaves", options(one), [])
 
     fifth = "a-file-with-a-name-of-forty-letters-1.py"
     table = [("Bash", dict(command="grep -rn 'a && b' src"), "read", "searching the code"),
@@ -1643,7 +1715,7 @@ def facts_(w):
              ("Bash", dict(command="cat > notes.txt <<'EOF'\nhello\nEOF"), "edit", "running a command"),
              ("Bash", dict(command="python3 tools/tests/run.py rows; echo done"), "test", "running tests"),
              ("Bash", dict(command="test -f run.py && ./deploy", description="API check"), "edit", "API check"),
-             ("Read", dict(file_path="/srv/" + fifth), "read", "reading files"),
+             ("Read", dict(file_path="/srv/" + fifth), "read", "reading files"), ("Read", dict(file_path="/srv/C#; notes.md"), "read", "reading C#; notes.md"),
              ("Edit", dict(file_path="/srv/checkout.py"), "edit", "editing checkout.py"),
              ("NotebookEdit", dict(notebook_path="/srv/" + fifth), "edit", "editing files"),
              ("Grep", dict(pattern="total"), "read", "searching the code"), ("WebSearch", dict(query="x"), "read", "looking on the web"),
@@ -1672,8 +1744,8 @@ def facts_(w):
     w.same("3 of 3", steps(), ["completed"] * 3)
     fire("UserPromptSubmit", prompt="Now the invoices")
     w.same("and a request after that starts without steps", steps(), [])
-    fire("PostToolBatch", tool_calls=[{"tool_name": "TodoWrite", "tool_input": {"todos": [{"content": "One", "status": "completed"}, {"content": "Two", "status": "in_progress"}]}}])
-    w.same("a list that is written whole replaces the one before", w.kept(one)["steps"], [["0", "completed", "One"], ["1", "in_progress", "Two"]])
+    fire("PostToolBatch", tool_calls=[{"tool_name": "TodoWrite", "tool_input": {"todos": [{"content": "One", "status": "completed"}, {"content": "Fix #12;\x1b[31m\u202e now", "status": "in_progress"}]}}])
+    w.same("a list that is written whole replaces the one before. Its words stay as they are, without signs that have no shape", w.kept(one)["steps"], [["0", "completed", "One"], ["1", "in_progress", "Fix #12; [31m now"]])
     calls = [("Edit", {"file_path": "/a"}), ("Write", {"file_path": "/b"}), ("Edit", {"file_path": "/a"}), ("Bash", {"command": "x"}), ("Bash", {"command": "y"}), ("Read", {"file_path": "/c"})]
     fire("PostToolBatch", tool_calls=[{"tool_name": tool, "tool_input": given} for tool, given in calls])
     fire("PostToolBatch", tool_calls=[{"tool_name": "Edit", "tool_input": {"file_path": "/helper"}}], agent_id="helper1")
@@ -1687,6 +1759,15 @@ def facts_(w):
     w.same("two questions at once: the first one is shown, as a question", ask("AskUserQuestion", questions=[{"question": "Tea or coffee?"}, {"question": "Milk?"}]), ("question", "Tea or coffee?", ""))
     w.same("a plan is a question too", ask("ExitPlanMode", plan="..."), ("question", "It has a plan to review.", ""))
     w.same("a command is kept whole, with every sign and line of it", ask("Bash", command=command, description="Say hello"), ("permission", "Allow this command?", command))
+    signs = "ls \x1b[2J\x07 a\u202eb\r\n\u200bc"
+    w.same("also signs that would change your screen", ask("Bash", command=signs)[2], signs)
+    out = [subprocess.run([w.program, *more], env=w.env, input=given, capture_output=True, text=True).stdout for more, given in
+           ((("draw", "--view", "urgent", "--cursor", one), w.ask_program("json.dumps(m.load())")), (("watch",), ""))]
+    said = [c["say"] for c in json.loads(out[1].split("\n")[0])["claudes"]]
+    w.record("Allow this command? ls" in " ".join(re.sub("[▌█▄▀]", " ", plain(out[0])).split()) and "[2J" in plain(out[0]) and not re.search("[\x07\r\u202e\u200b]|\x1b(?!\\[[0-9;]*m)", out[0]),
+             "but none of them is drawn", repr(out[0]))
+    w.same("nor told to other programs", said, ["Allow this command? ls [2J ab ⏎ c"])
+    ask("Bash", command=command)
     kept = lambda text: m.unpacked(m.packed(text))
     w.record(kept("é" * 3000).endswith("é…") and len(m.packed("é" * 3000)) <= 2000 and kept("é" * 700) == "é" * 700, "a command of thousands of letters is cut, and says so")
     out = subprocess.run([w.program, "draw", "--text", "--view", "urgent", "--cursor", one], input=w.ask_program("json.dumps(m.load())"), capture_output=True, text=True).stdout
@@ -1801,6 +1882,13 @@ def limit_(w):
     screen = lambda pane, *lines: w.inner("respawn-pane", "-k", "-t", pane, "printf '%s\\n' " + " ".join(map(shlex.quote, lines)) + "; " + SLEEP)
     notice = lambda kind, **more: fire("Notification", notification_type="quota_auto_resume_" + kind, message=f"The notice {kind}", **more)
 
+    held_up = lambda pane, seconds: dict(w.hook_env(pane), PATH=str(slow) + os.pathsep + w.env["PATH"], SLOW=str(seconds))      # each question to tmux takes this much longer
+    slow = w.home / "slow-tmux"
+    slow.mkdir()
+    (slow / "tmux").write_text(f"#!/bin/sh\n{shlex.quote(TMUX)} \"$@\"\nsleep $SLOW\n")
+    (slow / "tmux").chmod(0o755)
+    put = lambda key, value, pane=one: w.inner("set", "-p", "-t", pane, "@claude_" + key, value)
+
     # which errors are a wait
     fire("SessionStart", source="startup")
     fire("UserPromptSubmit", prompt="Fix the $HOME page")
@@ -1809,7 +1897,12 @@ def limit_(w):
     w.same("a limit of your plan that ends within a day is a wait: nobody has to do anything", options("state", "why", "paused"), ("work", "usage limit", "1"))
     w.record(abs(until_ - time.time() - 7200) <= 61, "with the time in the error as its end", str(until_ - time.time()))
     fire("PostToolBatch", tool_calls=[], agent_id="helper1")
-    w.same("a helper that goes on does not end the wait", options("state", "paused"), ("work", "1"))
+    fire("PreToolUse", tool_name="Read", tool_input={}, agent_id="helper1")
+    fire("TaskCreated", task_id="1", task_subject="Of a helper", agent_id="helper1")
+    w.same("a helper that goes on does not end the wait, and its steps are not steps of this Claude", (options("state", "paused"), w.kept(one)["steps"]), (("work", "1"), []))
+    fire("TaskCreated", task_id="1", task_subject="Its own")
+    w.same("a step that it plans itself does", options("state", "why", "paused", "until"), ("work", "", "", ""))
+    fail(f"You've hit your session limit · resets {clock(7200)}")
     fire("PreToolUse", tool_name="Read", tool_input={})
     w.same("a tool of its own does", options("state", "why", "paused", "until"), ("work", "", "", ""))
     fail(f"You've hit your weekly limit · resets {time.strftime('%a', time.localtime(time.time() + 3 * 3600))} {clock(3 * 3600)}")
@@ -1836,10 +1929,29 @@ def limit_(w):
     fire("UserPromptSubmit", prompt="Continue from where you left off.")
     w.same("and the request that Claude Code makes for that does not take the place of yours", options("task", "state"), ("Fix the $HOME page", "work"))
     hit()
+    put("asked", "1000")
     fire("UserPromptSubmit", prompt="Continue from where you left off.")
     first = options("task")
     notice("fired")
-    w.same("also when that request comes before the notice", (first, options("task", "task_before", "asked") [:2], options("asked") != ("",)), (("Continue from where you left off.",), ("Fix the $HOME page", ""), True))
+    w.same("also when that request comes before the notice, and then the time of yours is back too", (first, options("task", "task_before", "asked")), (("Continue from where you left off.",), ("Fix the $HOME page", "", "1000")))
+    both = []
+    for turn in range(4):
+        hit()
+        events = [("Notification", dict(notification_type="quota_auto_resume_fired", message="x")), ("UserPromptSubmit", dict(prompt="Continue from where you left off."))]
+        for run in [w.fire(one, name, env=held_up(one, 0.15 * (turn < 2)), wait=False, **about(one), **more) for name, more in events[::1 if turn % 2 else -1]]:
+            run.wait()
+        both.append(options("task", "state", "paused"))
+    w.same("and when both come in the same moment", both, [("Fix the $HOME page", "work", "")] * 4)
+    fire("UserPromptSubmit", prompt="Fix the menu")
+    hit()
+    notice("fired")
+    w.same("a request that you typed just before the limit stays", options("task"), ("Fix the menu",))
+    put("fired", str(int(time.time()) - 60))
+    fire("UserPromptSubmit", prompt="Now the footer")
+    w.same("a minute after it went on, a request is yours again", options("task", "task_before"), ("Now the footer", "Fix the menu"))
+    put("asked", str(int(time.time()) - 60))
+    notice("fired")
+    w.same("and a request of a minute ago is not taken back", options("task"), ("Now the footer",))
     hit()
     fire("UserPromptSubmit", prompt="Forget that, tidy the menu")
     w.same("a request that you type during the wait is yours", options("task", "paused"), ("Forget that, tidy the menu", ""))
@@ -1862,12 +1974,15 @@ def limit_(w):
     w.same("while it waits, other programs hear that it works", watched()["one"], ("work", ""))
     w.inner("set", "-p", "-t", one, "@claude_until", str(int(time.time()) - 290))
     w.same("also shortly after its end", watched()["one"][0], "work")
-    w.inner("set", "-p", "-t", one, "@claude_until", str(int(time.time()) - 302))
+    hour_ago = str(int(time.time()) - 3600)
+    put("since", hour_ago)
+    put("until", str(int(time.time()) - 302))
     w.same("five minutes after the end they hear that it needs you, also without a list that looks", watched()["one"], ("needs", "usage limit: it did not go on by itself"))
 
     # with a list, which reads what Claude shows
     told = w.home / "announced.txt"
     screen(two, "Some answer", "", "> ", f"  Continuing automatically at {clock(5400)}", "  esc to cancel")
+    screen(one, "Some answer", "", "> ", f"  Continuing automatically at {clock(-302)}")
     screen(three, "Some answer", "", "> ", "  ? for shortcuts")
     screen(four, "Some answer", "", "> ", "  esc to interrupt")
     for pane in (two, three, four):
@@ -1877,18 +1992,63 @@ def limit_(w):
     known = w.facts()
     w.same("a wait that Claude shows is Paused, until the time that stands there", (known["two"]["status"], known["two"]["waits"], abs(known["two"]["until"] - time.time() - 5400) <= 61), ("paused", True, True))
     w.same("one that shows that it is busy is Working", known["four"]["status"], "work")
+    w.same("one that still shows a time that is over needs you", known["one"]["status"], "needs")
+    put("since", hour_ago, two)
+    put("until", str(int(time.time()) - 302), two)
+    known = w.facts()["two"]
+    w.same("one that shows a later time than its error did still waits, for as long as it shows", (known["status"], known["state"], known["why"], known["since"], abs(known["until"] - time.time() - 5400) <= 61),
+           ("paused", "work", "usage limit", int(hour_ago), True))
     w.open("alpha", CLAUDE_SIDEBAR_NOTIFY=str(told))
     w.type("\x1b[O")
     until(lambda: not w.focused())
     w.check("on screen a wait still reads Working", lambda: w.word("3 two") == "Working")
     w.check("a wait that Claude does not show needs you, because it will not go on by itself",
             lambda: options("state", "why", "paused", pane=three) == ("needs", "usage limit: it will not go on by itself", ""), 15)
+    w.check("the time that Claude shows is kept, so that other programs do not call you either", lambda: abs(int(options("until", pane=two)[0]) - time.time() - 5400) <= 65 and watched()["two"] == ("work", ""))
     w.check("and you are told", lambda: re.search("^Needs you: .*\tusage limit: it will not go on by itself$", told.read_text(), re.M))
     w.check("the one whose limit ended long ago is stored as well", lambda: options("state", "why", "paused") == ("needs", "usage limit: it did not go on by itself", ""))
     time.sleep(1.5)
     w.same("the one that shows its wait still waits", options("state", "paused", pane=two), ("work", "1"))
+    w.record(not re.search("did not go on", told.read_text()), "what was over long before the list looked is no news", told.read_text())
+    screen(two, "> ", "  Continuing shortly")
+    until(lambda: "shortly" in w.inner("capture-pane", "-p", "-t", two))
+    put("until", str(int(time.time()) - 302), two)
+    w.check("one that says it goes on shortly gets more time", lambda: abs(int(options("until", pane=two)[0]) - time.time()) < 20)
+    w.same("and still waits", options("state", "paused", pane=two), ("work", "1"))
+    screen(three, "Some answer", "", "> ")
+    fire("UserPromptSubmit", three, prompt="Go")
+    fail(f"You've hit your session limit · resets {clock(7200)}", three)
+    time.sleep(3)
+    w.same("right after the error the line may not be there yet, so nobody is called", options("state", "paused", pane=three), ("work", "1"))
+    screen(three, "Some answer", "", "> ", "  Continuing shortly")
+    time.sleep(4)
+    w.same("and when it appears it is a wait", options("state", "paused", pane=three), ("work", "1"))
+
+    # the same without waiting: every look and its time are made up here
+    m, sent, now = load_program(w, "claude_sidebar_waits"), [], int(time.time())
+    side = m.Sidebar()
+
+    def look(away, more=(), pane=three, since=now):
+        """What the list sends to tmux after a look at one Claude that should wait and does not show it, this long after the error."""
+        side.data = dict(moment(["work"]), now=since + away)
+        side.data["agents"][0].update({"target": pane, "since": since, "status": "paused", "paused": True, "why": "usage limit", **dict(more)})
+        sent.clear()
+        side.check_waits()
+        return len(sent)
+    m.tmux = lambda *args, server=(): sent.append(args)
+    w.same("it needs you after two looks without that line, almost a second apart, and not in the first five seconds", [look(away) for away in (1, 4.9, 5.1, 5.6, 6.2)], [0, 0, 0, 0, 1])
+    over = dict(why="usage limit: it did not go on by itself", state="needs", status="needs", paused=False)
+    w.same("once that is stored, nothing more is sent", [look(9, dict(over, overdue=[now, now])), look(9, over), look(9, over)], [1, 0, 0])
+    m.tmux = lambda *args, server=(): (sent.append(args), w.inner(*args))
+    began = int(options("since", pane=three)[0])
+    before = w.inner("show", "-p", "-t", three)
+    calls = [look(away, since=began - 60) for away in (70, 72)]
+    w.same("tmux itself compares, so what has changed since the look is not lost", (calls, w.inner("show", "-p", "-t", three)), ([0, 1], before))
+    calls = [look(away, since=began) for away in (70, 72)]
+    w.same("and the same for what has not changed does store it", (calls, options("state", "paused", pane=three)), ([0, 1], ("needs", "")))
 
     # the rest of what the list works out
+    screen(one, "> ")
     shop = w.home / "work/shop"
     for path, text in ((shop / ".git/HEAD", "ref: refs/heads/gift-cards\n"), (w.home / "work/other/.git", "gitdir: ../shop/.git/worktrees/other\n"),
                        (shop / ".git/worktrees/other/HEAD", "ref: refs/heads/orders\n"), (w.home / "work/new/.git/HEAD", "ref: refs/heads/.invalid\n")):
@@ -1898,6 +2058,13 @@ def limit_(w):
     for pane, folder in ((one, shop), (two, shop / "src"), (three, w.home / "work/other"), (four, w.home / "work/new")):
         fire("SessionStart", pane, source="startup", cwd=str(folder))
         fire("UserPromptSubmit", pane, prompt="Go", cwd=str(folder))
+    w.record("context" not in options("context") and w.facts()["one"]["context"] is None, "without the status line nobody knows how full the context is")
+    put("context", w.option(one, "sid") + " 14")
+    w.same("nor when it was removed, although its last number is still there", w.facts()["one"]["context"], None)
+    line = w.home / ".local/bin/claude-statusline"
+    line.write_text("")
+    w.same("with it the list does", w.facts()["one"]["context"], 14)
+    line.unlink()
     fire("TaskCreated", task_id="1", task_subject="Read it")
     fire("TaskCreated", task_id="2", task_subject="Change it")
     fire("PostToolBatch", cwd=str(shop), tool_calls=[{"tool_name": "TaskUpdate", "tool_input": given} for given in ({"taskId": "1", "status": "completed"}, {"taskId": "2", "status": "in_progress"})]
@@ -1905,6 +2072,13 @@ def limit_(w):
     fire("PreToolUse", cwd=str(shop), tool_name="Bash", tool_input={"command": "pytest"})
     known = w.facts()
     w.same("the branch is read from Git's own files, also in a worktree, and left out where they do not say it", [known[tab]["branch"] for tab in ("one", "two", "three", "four")], ["gift-cards", "gift-cards", "orders", ""])
+    then, head = time.time(), w.home / "work/moved/.git/HEAD"
+    head.parent.mkdir(parents=True)
+    branches = []
+    for name, later in (("fix/#12;-login", 0), ("next", 4), ("next", 6)):
+        head.write_text(f"ref: refs/heads/{name}\n")
+        branches.append(m.checkout(str(head.parents[1]), then + later)[1])
+    w.same("every sign of its name stays, and it is read again after five seconds", branches, ["fix/#12;-login"] * 2 + ["next"])
     w.same("two that are busy in one checkout name each other, whatever folder below it they are in", [known[tab]["shares"] for tab in ("one", "two", "three", "four")], ["two", "one", "", ""])
     w.same("the list knows its steps, what it does and what it touched",
            {key: known["one"][key] for key in ("steps", "did", "step", "work", "doing", "touched")}, {"steps": [1, 2], "did": ["Read it"], "step": "Change it", "work": "test", "doing": "running tests", "touched": [1, 0]})
@@ -1929,11 +2103,12 @@ def limit_(w):
             "set", "-g", "@claude_usage_week_until", str(int(time.time()) - 5))
     w.same("usage comes from what the status line stored, but not of a limit that has started again", {name: used for name, (used, _) in w.facts()[""]["usage"].items()}, {"5h": 100})
     w.record(abs(w.facts(1100)["one"]["until"] - time.time() - 3600) < 10, "a wait without a time goes on when the limit that is used up starts again")
-    (w.home / "as-claude").mkdir()
-    (w.home / "as-claude/claude").symlink_to(shutil.which("sleep"))
-    w.inner("new-window", "-d", "-t", "alpha:", "-n", "five", f"exec {w.home}/as-claude/claude 600")
-    until(lambda: "claude" in w.inner("list-panes", "-a", "-F", "#{pane_current_command}"))
-    w.same("a Claude whose hooks say nothing has no known status", w.facts()["five"]["status"], "unknown")
+    if sys.platform.startswith("linux"):        # a Mac names a program by the file it was loaded from, so there this link would be called sleep
+        (w.home / "as-claude").mkdir()
+        (w.home / "as-claude/claude").symlink_to(shutil.which("sleep"))
+        w.inner("new-window", "-d", "-t", "alpha:", "-n", "five", f"exec {w.home}/as-claude/claude 600")
+        until(lambda: "claude" in w.inner("list-panes", "-a", "-F", "#{pane_current_command}"))
+        w.same("a Claude whose hooks say nothing has no known status", w.facts().get("five", {}).get("status"), "unknown")
     left = next(w.home.glob(f".local/state/claude-sidebar/limit-inner-*/panes/{four}.json"))
     w.inner("kill-pane", "-t", four)
     w.facts()
@@ -1942,11 +2117,18 @@ def limit_(w):
     w.record(not left.exists(), "and are removed after that")
     file = w.home / f".local/state/claude-sidebar/{left.parents[1].name}/panes/{one}.json"
     whole = json.loads(file.read_text())
-    file.write_text(json.dumps(dict(whole, doing=5, steps="x")))
+    file.write_text(json.dumps(dict(whole, doing=5, steps="x", planned=5)))
     fire("UserPromptSubmit", prompt="After the damage")
     w.same("a damaged file costs only what was in it", (w.option(one, "task"), w.facts()["one"]["status"], w.facts()["one"]["doing"]), ("After the damage", "work", ""))
-    file.write_text(json.dumps(dict(whole, sid="another")))
-    w.same("notes of another conversation in this pane are not used", [w.facts(100)["one"][key] for key in ("steps", "doing", "quiet")], [None, "", 0])
+    fire("PreToolUse", tool_name="Read", tool_input={"file_path": "/srv/a.py"})
+    w.same("and from the next event on it is whole again", w.facts()["one"]["doing"], "reading a.py")
+    fail(f"You've hit your session limit · resets {clock(7200)}")
+    file.write_text(json.dumps(dict(whole, doing=5, steps="x")))
+    fire("PreToolUse", tool_name="Read", tool_input={"file_path": "/srv/b.py"})
+    w.same("also when that is a tool, which still ends a wait", (options("state", "paused"), w.facts()["one"]["doing"]), (("work", ""), "reading b.py"))
+    for label, other in (("conversation", dict(sid="another")), ("process", dict(pid="1"))):
+        file.write_text(json.dumps(dict(whole, **other)))
+        w.same(f"notes of another {label} in this pane are not used", [w.facts(100)["one"][key] for key in ("steps", "doing", "quiet")], [None, "", 0])
 
 
 def frame(w):
