@@ -1717,7 +1717,7 @@ def whole_window(c, f, t=0, top=0, header=True):
     if listed:
         sx = cols - side_w - 2
         for yy in range(2, rows - 2):                        # a line between the desks and the list
-            c.put((x0 + left_w + sx - 1) // 2, yy, "│", fg="RAISED")
+            c.put((x0 + left_w + sx - 1) // 2, yy, "│", fg="RAISED" if c.tinted else "LINE")      # a look without areas has no colour of a raised area
         end = for_you_sections(c, sx, 2, side_w, f, waiting=False, desks=True)
         c.window(rows)
         if f.usage:

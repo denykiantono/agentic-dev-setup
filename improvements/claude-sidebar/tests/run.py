@@ -3560,6 +3560,8 @@ def pictures(w):
         found = [(y, x1 - x0) for y, x0, x1, what in c.spots if what.startswith("desk-")]
         return max((sum(1 for y, _ in found if y == row) for row, _ in found), default=0), min((width for _, width in found), default=0), c.text()
     w.same("the whole window has 3 desks in a row from 142 columns, and 2 at 141 and at 110", [desks(cols)[0] for cols in (163, 142, 141, 110)], [3, 3, 2, 2])
+    lined = {theme: sum(any(sign == "│" and fg != bg for sign, fg, bg, _ in row) for row in grid_of(draw(kept("ordinary"), "--view", "wide", "--size", "163x47", "--theme", theme))) for theme in ("dark", "plain")}
+    w.record(min(lined.values()) > 30 and "│" in "".join(draw(kept("ordinary"), "--view", "wide", "--size", "163x47", "--theme", "none", "--text")), "a line stands between the desks and the list at their right, also in a look without areas", str(lined))
     w.same("the list at its right is there from 110 columns", ["To check" in "\n".join(desks(cols)[2]) for cols in (109, 110)], [False, True])
     narrow = desks(100, "ordinary", 40)[2]
     w.record("n next who needs you" in narrow[-1] and "5 hours 15%" in narrow[-2] and "week 33%" in narrow[-2], "at 100 columns usage stands on the row above the keys", "\n".join(narrow[-8:]))
