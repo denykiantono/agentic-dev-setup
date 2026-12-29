@@ -6,6 +6,11 @@
 ▌   ▌▌ ▐▐  config/retry.yml?
 ▌“retry failed webhooks three
 ▌times, then give up”
+▌It did    Read the retry code,
+▌          Add the counter
+▌Open      Write the test for
+▌          three failures
+▌Branch    retry-fix
 ▌webshop-api
 ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
  For you ────────────────────────
@@ -34,13 +39,8 @@
  “try the script on the last
  three releases”
 
-      z z  Idle
-  ▗▀▀▀▀▀▖  architecture-       3d
- ▝▜▆███▆▛▘ overview-page
- “one page that explains the
- services”
-
-
+ Idle      architecture-overv… 3d
+   “one page that explains the…”
 
 
  n next who needs you

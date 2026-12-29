@@ -2,7 +2,7 @@
 
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
      █             webshop-api        customer-portal-frontend                     webshop-api
-     █▐▛███▜▌ Needs you permissi  ▗▀▀▀▀▀▖    Finished             ▐█▜█▜ ━━█  Working
+     █▐▛███▜▌ Needs you           ▗▀▀▀▀▀▖    Finished             ▐█▜█▜ ━━█  Working
      ▀▜█████▛  2 retry-     2m      ▟▙███▟▙██  2 signup-    4m      ▜████▀━━━  1 chec… here 9m
        ▌▌ ▐▐     webhooks           ▝▛▛▀▜▜▘▀▀    form               ▜▀▀▀▀▀▀▀▛  2 of 5 done
     Allow the edit to               not checked                     reading the test files

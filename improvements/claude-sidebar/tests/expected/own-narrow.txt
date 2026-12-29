@@ -1,6 +1,6 @@
 Overview  List   For y
 ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
-  █       Needs you pe
+  █       Needs you
   █▐▛███▜▌ retry-    2m
   ▀▜█████▛ webhooks
     ▌▌ ▐▐  Allow the

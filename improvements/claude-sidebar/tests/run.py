@@ -3437,6 +3437,12 @@ def pictures(w):
     steps = {count: next(line for line in listed if f"of {count}" in line) for count in (8, 20)}
     w.same("8 steps take a cell each, and 20 only their number, so both stay inside 34 columns", ([sum(line.count(sign) for sign in "━─") for line in steps.values()], [len(line) <= 34 for line in listed if line] == [True] * len([line for line in listed if line]),
                                                                                            any("3 of 8 done" in line for line in text), any("7 of 20 done" in line for line in text)), ([8, 0], True, True, True))
+    wide_ = []
+    for done, total in ((3, 7), (3, 8), (5, 16), (5, 17)):
+        claude(long_, "%1")["steps"] = [done, total]
+        line = next(line for line in draw(long_, "--size", "60x47", "--view", "list", "--text") if f"{done} of {total}" in line)
+        wide_.append(sum(line.count(sign) for sign in "━─"))
+    w.same("where there is room, 7 steps take two cells each, 8 to 16 one each, and 17 only their number", wide_, [14, 8, 16, 0])
     for label, facts, view in (("a name", {"name": "x" * 1500}, "overview"), ("a request", {"task": "y" * 1500}, "list"), ("a question", {"why": "z" * 1500}, "overview")):
         took = []
         for n in range(5):
@@ -3462,7 +3468,8 @@ def pictures(w):
     every = moment(["needs", "done", "paused", "work", "turn", "idle"], here=3)
     every["agents"][2].update(state="work", stored="work", paused=True, waits=True, until=every["now"] + 3600, why="usage limit")
     every.update(zone=0, keyboard=True)
-    plain_, none = ("\n".join(draw(every, "--size", "34x60", "--theme", theme)) for theme in ("plain", "none"))
+    plain_, none = ("\n".join(line for data, options in ((every, ("--size", "34x60")), (kept("busy"), ("--size", "34x47", "--view", "list")), (kept("limit"), ("--view", "wide", "--size", "163x47")))
+                               for line in draw(data, *options, "--theme", theme)) for theme in ("plain", "none"))
     w.record("38;2" not in plain_ and "48;2" not in plain_ and re.search(r"\x1b\[[0-9;]*\b3[1-7]\b", plain_), "the plain look uses the terminal's own colours and no 24-bit colour", repr(plain_[:300]))
     used = {int(code or 0) for codes in re.findall(r"\x1b\[([0-9;]*)m", none) for code in codes.split(";")}
     w.same("without colour there is no colour code at all, only bold, italic, underline and reverse, and every status is still there as a word",
@@ -3533,6 +3540,20 @@ def pictures(w):
     w.record("n next who needs you" in narrow[-1] and "5 hours 15%" in narrow[-2] and "week 33%" in narrow[-2], "at 100 columns usage stands on the row above the keys", "\n".join(narrow[-8:]))
     w.same("and no desk is ever narrower than 30 columns", [cols for cols in range(90, 241) for name in ("busy", "one") if desks(cols, name)[1] < 30], [])
 
+    spilled = []
+    for cols in (100, 110, 120, 142, 163):
+        c = v.picture(kept("busy"), cols, 47, "overview", "dark", "lively", 4)
+        text = c.text()
+        for y, x0, x1, what in c.spots:
+            rows = next((range(y0, y1) for y0, y1, desk in c.spans if "desk-" + desk == what), ())
+            spilled += [(cols, what, row) for row in rows if text[row][x1:x1 + 2].strip()]
+    w.same("nothing of a desk is written beside it, also where desks are only 30 columns wide", spilled, [])
+    c = v.picture(with_("busy", "%6", why="Should the form block a wrong address, or " * 12 + "only warn?"), 163, 47, "overview", "dark", "lively", 4)
+    y0, y1 = next((y0, y1) for y0, y1, what in c.spans if what == "%6")
+    x0, x1 = next((x0, x1) for _, x0, x1, what in c.spots if what == "desk-%6")
+    desk = [line[x0:x1].rstrip() for line in c.text()[y0:y1] if line[x0:x1].strip()]
+    w.record(desk[-2].endswith("or…") and set(desk[-1]) == {"▀"} and sum("Should the form" in line for line in desk) >= 2, "a question that is longer than its desk ends with a sign that says so", "\n".join(desk))
+
     # rules of the statuses and of "For you"
     w.session("alpha", "home", "one")
     one = w.inner("display", "-p", "-t", "alpha:one", "#{pane_id}")
@@ -3543,9 +3564,9 @@ def pictures(w):
     was = told(0)
     told(0, f"m.check_work(data, '{one}', now)")            # what x does on finished work
     text = ["\n".join(draw(dict(data, zone=0, keyboard=True, client="/dev/pts/9"), "--size", "34x40", "--text")) for data in (was, told(60), told(13 * 3600))]
-    asleep = lambda picture: "z" in picture.split("\n")[2] and "Idle" in picture and "Nothing needs you." in picture
+    asleep = lambda picture: "z" in picture.split("\n")[2] and "z" in picture.split("\n")[3] and "▀" * 34 in picture         # the scene: a sleeper at its desk between a wall and a floor
     w.same("a moment made by the program from a finish, a check of it and thirteen hours draws everyone asleep, and not before",
-           [("Finished" in picture, "Your turn" in picture, asleep(picture)) for picture in text], [(True, False, False), (False, True, False), (False, False, True)])
+           [[word for word in ("Finished", "Your turn", "Idle") if word in picture] + [asleep(picture)] for picture in text], [["Finished", False], ["Your turn", False], ["Idle", True]])
     again = with_("ordinary", "%4", state="work", status="work", stored="work", doing="editing files", said="", changed=[])
     again["store"]["work"][-1]["where"] = "working"
     text = draw(again, "--size", "34x47", "--text")

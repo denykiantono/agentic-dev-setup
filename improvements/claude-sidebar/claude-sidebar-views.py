@@ -984,7 +984,8 @@ def tray_card(c, y, a, f, asked=1, pose=None, bg=None, opened=False):
     else:
         figure(c, 1, y, pose or "needs", bg=bg, colour="c_needs")
     end = pill(c, TX - 1, y, WORDS["needs"], "c_needs", bg or "PANEL")
-    c.put(end + 1, y, a["word"], fg="ON_WARM", bg=bg)
+    if end + 1 + len(a["word"]) < cols:                      # "permission" or "question", where the whole word fits
+        c.put(end + 1, y, a["word"], fg="ON_WARM", bg=bg)
     used = put_name(c, TX, y + 1, a, room - tail_of(a), bg=bg, later=room)
     time_and_here(c, cols - 1, y + 1, a, "ON_WARM", bg)
     row = y + 1 + used
@@ -1366,7 +1367,9 @@ def list_entry(c, y, a, f, roomy, picked=False, asked=1):
         c.put(word_of(c, 3, y, a), y, " · put away", fg="QUIET_TEXT")
         return y + 1 - y0
     if state == "needs":
-        c.put(pill(c, 2, y, WORDS[state], "c_needs", "PANEL") + 1, y, a["word"], fg="ON_WARM")
+        end = pill(c, 2, y, WORDS[state], "c_needs", "PANEL")
+        if end + 1 + len(a["word"]) < c.cols:
+            c.put(end + 1, y, a["word"], fg="ON_WARM")
         y += 1
         for text, fg, most in ((a["why"], "NAME", None), (a["command"], "BODY", COMMAND)):
             for line in wrap(text, room, most, whole=True):
@@ -1503,7 +1506,7 @@ def for_you_sections(c, x, y, w, f, gap=1, waiting=True, desks=False, cursor=Non
             c.put(x, row, cut(it["what"], w - len(it["age"]) - 1), fg="NAME")
             c.right(x + w, row, it["age"], fg="QUIET_TEXT")
             c.put(x, row + 1, "not checked", fg="BODY")
-            if it["changed"]:
+            if it["changed"] and 14 + len(size_text(it["changed"], " ")) <= w:      # the size, where all of it fits
                 c.put(x + 11, row + 1, " · ", fg="QUIET_TEXT")
                 c.put(x + 14, row + 1, size_text(it["changed"], " "), fg="BODY")
             row += 2
@@ -1612,7 +1615,7 @@ def tile(c, x, y, w, h, a, f, t=0):
             pill(c, tx - 1, floor - 6, WORDS[state], "c_needs", bg)
         else:
             word_of(c, tx, floor - 6, a, bg)
-        c.put(tx, floor - 5, a["word"] if needs else cut(head, right - tx), fg=quiet if needs else head_fg, bg=bg)
+        c.put(tx, floor - 5, (a["word"] if tx + len(a["word"]) <= right else "") if needs else cut(head, right - tx), fg=quiet if needs else head_fg, bg=bg)
         name_y = floor + 1
         yy = name_y + put_name(c, fx, name_y, a, inner - tail_of(a), bg=bg, later=inner, number=True) + 1
         time_and_here(c, right, name_y, a, quiet, bg)
@@ -1622,7 +1625,9 @@ def tile(c, x, y, w, h, a, f, t=0):
         span = right - tx
         figure(c, fx, floor - tall, drawn, t, **look)
         if needs:
-            c.put(pill(c, tx - 1, y + 2, WORDS[state], "c_needs", bg) + 1, y + 2, a["word"], fg=quiet, bg=bg)
+            end = pill(c, tx - 1, y + 2, WORDS[state], "c_needs", bg)
+            if end + 1 + len(a["word"]) <= right:            # "permission" or "question", where the whole word fits on the desk
+                c.put(end + 1, y + 2, a["word"], fg=quiet, bg=bg)
             head = ""
         else:
             end = word_of(c, tx, y + 2, a, bg)
@@ -1651,7 +1656,10 @@ def tile(c, x, y, w, h, a, f, t=0):
     if big and under and room > len(asked):
         under.append(("", None, False))
     under += [(line, "ASKED_WARM" if needs else "ASKED", True) for line in asked]
-    for text, fg, italic in under[:max(last - yy, 0)]:
+    shown = under[:max(last - yy, 0)]
+    for i, (text, fg, italic) in enumerate(shown):
+        if i == len(shown) - 1 and len(shown) < len(under):  # a desk has a fixed height: say that the question or command goes on
+            text = text[:fitting(text, inner - 1)].rstrip() + "…"
         if text:
             c.put(fx, yy, cut(text, inner), fg=fg, bg=bg, italic=italic)
         yy += 1

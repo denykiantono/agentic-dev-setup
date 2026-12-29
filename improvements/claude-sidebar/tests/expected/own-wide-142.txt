@@ -2,7 +2,7 @@
 
   ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  To check ──────────────────────────── 3
      █ customer-portal-fronte…       █               docs-site          learning · branch main    │  3 on their desks, at the left
-     █▐▛███▜▌ Needs you question   █▐▛███▜▌ Needs you permissi  ▗▀▀▀▀▀▖    Finished           │
+     █▐▛███▜▌ Needs you            █▐▛███▜▌ Needs you           ▗▀▀▀▀▀▖    Finished           │
      ▀▜█████▛  2 signup-   14m       ▀▜█████▛  2 changelog- 1m      ▟▙███▟▙██  1 rust-     25m    │  Left for you ──────────────────────── 4
        ▌▌ ▐▐     form                  ▌▌ ▐▐     script             ▝▛▛▀▜▜▘▀▀    practice         │  ask   Choose: one diagram, or one    6m
     Should a wrong email block      Allow this command?             not checked                   │        per service
