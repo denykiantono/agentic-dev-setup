@@ -8,7 +8,7 @@ Nothing of yours is touched: everything happens in a temporary home folder, on t
 servers of its own. The sidebar is put there by the real installer, so that is tested too.
 Claude and Ghostty are simulated: events are sent by hand and another tmux plays the terminal.
 """
-import importlib.machinery, importlib.util, json, os, platform, re, shlex, shutil, statistics, subprocess, sys, tempfile, threading, time
+import base64, importlib.machinery, importlib.util, json, os, platform, re, shlex, shutil, statistics, subprocess, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -110,15 +110,26 @@ class Window:
         for tab in tabs[1:]:
             self.inner("new-window", "-d", "-t", name + ":", "-n", tab, run)
 
-    def claude(self, pane, state, title=None, ago=0, why="", task="", said="", seen=False):
+    def claude(self, pane, state, title=None, ago=0, why="", task="", said="", seen=False, command="", **more):
+        """A stand-in for a Claude with this status. More are other facts that a hook keeps on the pane: sid, kind, paused, until and so on."""
         since = int(time.time()) - ago
-        values = {"why": why, "task": task, "said": said, "pid": os.getpid(), "since": since, "seen": since if seen else "", "state": state}
+        values = {"why": why, "task": task, "said": said, "pid": os.getpid(), "since": since, "seen": since if seen else "",
+                  "cmd": base64.b64encode(command.encode()).decode(), **more, "state": state}
         args = []
         for key, value in values.items():
             args += ["set", "-p", "-t", pane, "@claude_" + key, value, ";"]
         self.inner(*args[:-1])
         if title:
             self.inner("select-pane", "-t", pane, "-T", "✳ " + title)
+
+    def option(self, pane, key):
+        """What is kept on this pane, as @claude_KEY."""
+        return self.inner("display", "-p", "-t", pane, "#{@claude_" + key + "}")
+
+    def kept(self, pane):
+        """What the hook keeps in a file about the Claude in this pane, or None without a file."""
+        file = next(self.home.glob(f".local/state/claude-sidebar/{self.names['inner']}-*/panes/{pane}.json"), None)
+        return json.loads(file.read_text()) if file else None
 
     def start(self, command, cols=160, rows=60, unset=(), **env):
         """Run a command in the simulated terminal, the way Ghostty would."""
@@ -145,6 +156,29 @@ class Window:
         if at:
             self.inner("switch-client", "-c", self.client(), "-t", at)
             self.wait_for(f"the session {at}", lambda: self.at().startswith(at))
+
+    def hook_env(self, pane, **more):
+        """What Claude Code gives a hook of the Claude in this pane."""
+        return dict(self.env, TMUX=self.inner("display", "-p", "#{socket_path},#{pid},0"), TMUX_PANE=pane, **more)
+
+    def fire(self, pane, name, text=None, env=None, wait=True, **event):
+        """Send an event in the way the installed settings tell Claude to. text is sent instead of an event. wait=False goes on at once."""
+        call = json.loads((self.home / ".claude/settings.json").read_text())["hooks"][name][0]["hooks"][0]
+        text = json.dumps(dict(event, hook_event_name=name)) if text is None else text
+        run = subprocess.Popen([call["command"], *call["args"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env or self.hook_env(pane))
+        if not wait:
+            run.stdin.write(text)
+            run.stdin.close()
+            return run
+        out, err = run.communicate(text)
+        return subprocess.CompletedProcess(call["command"], run.returncode, out, err)
+
+    def ask_program(self, what):
+        """What a function of the installed program gives, asked in the environment of this window. The program is called m there."""
+        script = ("import importlib.machinery, importlib.util, json, sys, time\nsys.dont_write_bytecode = True\nloader = importlib.machinery.SourceFileLoader('m', sys.argv[1])\n"
+                  "m = importlib.util.module_from_spec(importlib.util.spec_from_loader('m', loader))\nloader.exec_module(m)\nprint(" + what + ")")
+        done = subprocess.run([sys.executable, "-c", script, self.program], env=self.env, capture_output=True, text=True, timeout=30)
+        return done.stdout if not done.returncode else done.stderr
 
     # ---- look
 
@@ -327,17 +361,7 @@ def hooks(w):
     w.session("a", "one", "two")
     one, two = w.inner("list-panes", "-s", "-t", "a", "-F", "#{pane_id}").split()
     server = w.inner("display", "-p", "#{socket_path}") + ",1,0"
-    settings = json.loads((w.home / ".claude/settings.json").read_text())
-
-    def fire(pane, event, name=None, **more):
-        """Send an event in the way the installed settings tell Claude to."""
-        if name:
-            event = dict(more, hook_event_name=name)
-            call = settings["hooks"][name][0]["hooks"][0]
-        else:
-            call = settings["hooks"]["Stop"][0]["hooks"][0]
-        return subprocess.run([call["command"], *call["args"]], input=event if isinstance(event, str) else json.dumps(event), text=True,
-                              capture_output=True, env=dict(w.env, TMUX=server, TMUX_PANE=pane))
+    fire = lambda pane, event, name=None, **more: w.fire(pane, name or "Stop", event if name is None else None, **more)
 
     def after(label, want, name, **more):
         fire(one, None, name, **more)
@@ -346,10 +370,12 @@ def hooks(w):
     note = lambda key: w.inner("display", "-p", "-t", one, "#{@claude_" + key + "}")
     after("a new session is idle", "idle|", "SessionStart", source="startup")
     after("a message sets Working", "work|", "UserPromptSubmit")
-    after("a permission request sets Needs you, with unsafe characters removed", "needs|Bash: Build the page,", "PermissionRequest",
+    after("a permission request sets Needs you", "needs|Allow this command?", "PermissionRequest",
           tool_name="Bash", tool_input={"command": "npm run build; echo #{x}", "description": "Build the page;"})
-    after("a subagent finishing does not hide the request", "needs|Bash: Build the page,", "PostToolBatch", agent_id="sub1")
-    after("a late notification keeps the reason", "needs|Bash: Build the page,", "Notification", notification_type="permission_prompt", message="x")
+    after("the name of a file has unsafe characters removed", "needs|Allow the edit to notes,1.txt?", "PermissionRequest", tool_name="Write", tool_input={"file_path": "notes;#1.txt"})
+    after("and the next request takes its place", "needs|Allow this command?", "PermissionRequest", tool_name="Bash", tool_input={"command": "npm run build"})
+    after("a subagent finishing does not hide the request", "needs|Allow this command?", "PostToolBatch", agent_id="sub1")
+    after("a late notification keeps the reason", "needs|Allow this command?", "Notification", notification_type="permission_prompt", message="x")
     after("tools finishing clears the request", "work|", "PostToolBatch")
     after("a background helper still counts as working, and the note says what it waits for", "work|1 still running in background", "Stop", background_tasks=[{"type": "subagent"}])
     after("a dev server does not count as working", "done|1 still running in shell", "Stop", background_tasks=[{"type": "shell"}])
@@ -1541,8 +1567,199 @@ def facts_(w):
     data["now"] += 3600
     w.record(any("1h ago" in line for line in drawn("--text")), "so with another time in the moment they are different", "\n".join(drawn("--text")))
 
+    # what a hook keeps
+    w.session("alpha", "home", "one", "two", "three")
+    one, two, three = (w.inner("display", "-p", "-t", "alpha:" + tab, "#{pane_id}") for tab in ("one", "two", "three"))
+    about = dict(session_id="11111111-aaaa", transcript_path=str(w.home / "talk.jsonl"), cwd=str(w.home / "work"))
+    fire = lambda name, pane=one, **more: w.fire(pane, name, **{**about, **more})
+    use = lambda tool, pane=one, **given: fire("PreToolUse", pane, tool_name=tool, tool_input=given)
+    now_ = lambda: (w.kept(one) or {}).get("doing", [0, "", ""])[1:]
+    options = lambda pane: re.findall(r"^@claude_(\w+)", w.inner("show", "-p", "-t", pane) or "", re.M)
+
+    use("Read", file_path="/tmp/early.txt")
+    w.same("a tool of a Claude that is not known yet leaves nothing behind", (options(one), w.kept(one)), ([], None))
+    fire("SessionStart", source="startup")
+    fire("UserPromptSubmit", prompt="Tidy the export")
+    w.same("the conversation, its file, its folder and the time of the request are kept",
+           (w.option(one, "sid"), w.kept(one)["log"], w.kept(one)["cwd"], abs(int(w.option(one, "asked")) - time.time()) < 5), (about["session_id"], about["transcript_path"], about["cwd"], True))
+    file = next(w.home.glob(f".local/state/claude-sidebar/facts-inner-*/panes/{one}.json"))
+    w.same("only for you to read", [oct(path.stat().st_mode & 0o777) for path in (file, file.parent, file.parents[1], file.parents[2])], ["0o600", "0o700", "0o700", "0o700"])
+    use("Read", file_path="/srv/shop/export.py")
+    w.same("before each tool it notes what it is doing, with the kind of work", now_(), ["read", "reading export.py"])
+    fire("PreToolUse", tool_name="Edit", tool_input={"file_path": "/srv/shop/other.py"}, agent_id="helper1")
+    w.same("what a helper does is not what this Claude does", now_(), ["read", "reading export.py"])
+    fire("PostToolBatch", tool_calls=[])
+    w.same("when the tools are done, it thinks", now_(), ["think", ""])
+    # An event that Claude does not wait for can arrive late. This one starts first, and is held up after it asked tmux whose pane this is.
+    slow = w.home / "slow"
+    slow.mkdir()
+    (slow / "tmux").write_text(f"#!/bin/sh\n{shlex.quote(TMUX)} \"$@\"\nsleep 0.6\n")
+    (slow / "tmux").chmod(0o755)
+    late = lambda: dict(w.hook_env(one), PATH=str(slow) + os.pathsep + w.env["PATH"])
+    slowly = lambda: w.fire(one, "PreToolUse", env=late(), wait=False, tool_name="Read", tool_input={"file_path": "/srv/old.py"}, **about)
+    held = slowly()
+    time.sleep(0.2)
+    use("Edit", file_path="/srv/new.py")
+    held.wait()
+    w.same("an older one that arrives later changes nothing", now_(), ["edit", "editing new.py"])
+    held = slowly()
+    time.sleep(0.2)
+    fire("PostToolBatch", tool_calls=[])
+    held.wait()
+    w.same("also when the tools are done by then", now_(), ["think", ""])
+    held = slowly()
+    time.sleep(0.2)
+    fire("SessionEnd", reason="exit")
+    held.wait()
+    w.same("and one that arrives after Claude has left leaves nothing behind", (options(one), w.kept(one)), ([], None))
+
+    fifth = "a-file-with-a-name-of-forty-letters-1.py"
+    table = [("Bash", dict(command="grep -rn 'a && b' src"), "read", "searching the code"),
+             ("Bash", dict(command="grep -rn total src | head -5", description="Find where the total is made"), "read", "find where the total"),
+             ("Bash", dict(command="git status --short"), "read", "reading files"),
+             ("Bash", dict(command="cd shop && git -C . log -3 2>/dev/null", description="Show the last commits"), "read", "show the last commits"),
+             ("Bash", dict(command="pytest -q tests/checkout"), "test", "running tests"),
+             ("Bash", dict(command="cd shop && CI=1 npm run test:unit", description="Check the shop"), "test", "running tests"),
+             ("Bash", dict(command="make build"), "edit", "running a command"),
+             ("Bash", dict(command="make build", description="Build the whole project again"), "edit", "build the whole"),
+             ("Bash", dict(command="cat > notes.txt <<'EOF'\nhello\nEOF"), "edit", "running a command"),
+             ("Bash", dict(command="python3 tools/tests/run.py rows; echo done"), "test", "running tests"),
+             ("Bash", dict(command="test -f run.py && ./deploy", description="API check"), "edit", "API check"),
+             ("Read", dict(file_path="/srv/" + fifth), "read", "reading files"),
+             ("Edit", dict(file_path="/srv/checkout.py"), "edit", "editing checkout.py"),
+             ("NotebookEdit", dict(notebook_path="/srv/" + fifth), "edit", "editing files"),
+             ("Grep", dict(pattern="total"), "read", "searching the code"), ("WebSearch", dict(query="x"), "read", "looking on the web"),
+             ("Agent", dict(prompt="x"), "edit", "working with a helper"), ("mcp__shop__orders", {}, "edit", "using a connected tool"),
+             ("Skill", {}, "edit", "using Skill")]
+    fire("SessionStart", source="startup")
+    said = []
+    for tool, given, *_ in table:
+        use(tool, **given)
+        said.append(now_())
+    w.same(f"{len(table)} tools and commands give these kinds of work and words", said, [want for *_, given, a, b in table for want in [[a, b]]])
+    w.record(all(m.width(words) <= 22 for _, words in said), "none of them is wider than the room beside the figure", str(said))
+
+    writers = ("[m.os.fork() or (m.edit_json('/tmp/x', lambda found: (time.sleep(0.03), {**found, str(n): n})[1]), m.os._exit(0)) for n in range(8)], "
+               "[m.os.wait() for n in range(8)], len(m.read_json('/tmp/x')))").replace("/tmp/x", str(w.home / "written/by-many.json"))
+    w.same("eight that write the same file in the same moment lose nothing of each other", w.ask_program("(" + writers + "[-1]").strip(), "8")
+    steps = lambda: [state for _, state, _ in w.kept(one).get("steps", [])]
+    for run in [w.fire(one, "TaskCreated", wait=False, task_id=str(n), task_subject=f"Step {n}", **about) for n in (1, 2, 3)]:
+        run.wait()
+    update = lambda *ids, state="completed": fire("PostToolBatch", tool_calls=[{"tool_name": "TaskUpdate", "tool_input": {"taskId": n, "status": state}} for n in ids])
+    update("1")
+    w.same("three steps that are made in the same moment and one that is done: 1 of 3", (sorted(steps()), len(steps())), (["completed", "pending", "pending"], 3))
+    fire("UserPromptSubmit", prompt="And the totals")
+    w.same("a new request keeps steps that are not all done", len(steps()), 3)
+    update("2", "3")
+    w.same("3 of 3", steps(), ["completed"] * 3)
+    fire("UserPromptSubmit", prompt="Now the invoices")
+    w.same("and a request after that starts without steps", steps(), [])
+    fire("PostToolBatch", tool_calls=[{"tool_name": "TodoWrite", "tool_input": {"todos": [{"content": "One", "status": "completed"}, {"content": "Two", "status": "in_progress"}]}}])
+    w.same("a list that is written whole replaces the one before", w.kept(one)["steps"], [["0", "completed", "One"], ["1", "in_progress", "Two"]])
+    calls = [("Edit", {"file_path": "/a"}), ("Write", {"file_path": "/b"}), ("Edit", {"file_path": "/a"}), ("Bash", {"command": "x"}), ("Bash", {"command": "y"}), ("Read", {"file_path": "/c"})]
+    fire("PostToolBatch", tool_calls=[{"tool_name": tool, "tool_input": given} for tool, given in calls])
+    fire("PostToolBatch", tool_calls=[{"tool_name": "Edit", "tool_input": {"file_path": "/helper"}}], agent_id="helper1")
+    w.same("the files it changed and the number of its commands since your request are counted", w.kept(one)["touched"], {"files": ["/a", "/b"], "commands": 2})
+
+    # what it asks
+    command = "echo a; b # c\n  second line \\$HOME " + "x" * 500
+    ask = lambda tool, **given: (fire("PermissionRequest", tool_name=tool, tool_input=given), tuple(m.unpacked(w.option(one, "cmd")) if key == "cmd" else w.option(one, key) for key in ("kind", "why", "cmd")))[1]
+    w.same("two questions at once: the first one is shown, as a question", ask("AskUserQuestion", questions=[{"question": "Tea or coffee?"}, {"question": "Milk?"}]), ("question", "Tea or coffee?", ""))
+    w.same("a plan is a question too", ask("ExitPlanMode", plan="..."), ("question", "It has a plan to review.", ""))
+    w.same("a command is kept whole, with every sign and line of it", ask("Bash", command=command, description="Say hello"), ("permission", "Allow this command?", command))
+    kept = lambda text: m.unpacked(m.packed(text))
+    w.record(kept("é" * 3000).endswith("é…") and len(m.packed("é" * 3000)) <= 2000 and kept("é" * 700) == "é" * 700, "a command of thousands of letters is cut, and says so")
+    out = subprocess.run([w.program, "draw", "--text", "--view", "urgent", "--cursor", one], input=w.ask_program("json.dumps(m.load())"), capture_output=True, text=True).stdout
+    w.record("Allow this command? echo" in out and re.search(r"a; b # c ⏎\s+▌? ?second line|a; b # c ⏎ second", re.sub(r"\n█▌ ", " ", out)) and "\\$HOME" in out and "…" in out,
+             "it is drawn on one line, with a sign where a line ends and where it is cut", out)
+    for label, tool, given, want in (("a web page", "WebFetch", dict(url="https://example.com/a#b", prompt="x"), ("Allow a web page?", "https://example.com/a#b")),
+                                     ("a web search", "WebSearch", dict(query="trains to Bergen"), ("Allow a web search?", "trains to Bergen")),
+                                     ("a file in its folder", "Edit", dict(file_path=about["cwd"] + "/config/retry.yml"), ("Allow the edit to config/retry.yml?", "")),
+                                     ("a file elsewhere", "Write", dict(file_path="/etc/hosts"), ("Allow the edit to /etc/hosts?", "")),
+                                     ("a notebook", "NotebookEdit", dict(notebook_path=about["cwd"] + "/sums.ipynb"), ("Allow the edit to sums.ipynb?", "")),
+                                     ("a connected tool", "mcp__calendar__add_event", dict(minutes=30, title="Dentist"), ("Allow add_event from calendar?", "Dentist")),
+                                     ("any other tool", "Skill", dict(description="Make a page"), ("Allow Skill?", "Make a page"))):
+        w.same(f"it says what is to be allowed: {label}", ask(tool, **given), ("permission", *want))
+    fire("PostToolBatch", tool_calls=[])
+    w.same("once the tool is done, none of that is left", [w.option(one, key) for key in ("state", "why", "kind", "cmd")], ["work", "", "", ""])
+    fire("Notification", notification_type="elicitation_dialog", message="Which calendar?")
+    w.same("a connected tool that asks is a question", [w.option(one, key) for key in ("kind", "why")], ["question", "Which calendar?"])
+    fire("PostToolBatch", tool_calls=[])
+    fire("Notification", notification_type="permission_prompt", message="Claude needs your permission")
+    w.same("a permission that only a notice tells about is a permission", w.option(one, "kind"), "permission")
+
+    # your requests
+    task = lambda: w.option(one, "task")
+    fire("Stop", last_assistant_message="All invoices are there.")
+    fire("UserPromptSubmit", prompt='<pasted_content name="log">\nTotal: 12\n</pasted_content>\nWhy is this total wrong?')
+    w.same("a request that starts with pasted text is kept, without the marks around that text", task(), "Total: 12 Why is this total wrong?")
+    w.same("and the answer to the request before it is gone", w.option(one, "said"), "")
+    w.same("so is what it touched for that", w.kept(one).get("touched"), None)
+    fire("Stop", last_assistant_message="A rounding error.", session_crons=[{"schedule": "0 9 * * *", "prompt": "Look at the build again"}])
+    fire("UserPromptSubmit", prompt="<task-notification>done</task-notification>")
+    w.same("what Claude Code writes to itself is not kept, and your request stays", (task(), w.option(one, "task_old"), w.option(one, "said")), ("Total: 12 Why is this total wrong?", "", "A rounding error."))
+    fire("UserPromptSubmit", prompt="Look at the build again")
+    w.same("nor is a request that it planned itself", (task(), w.option(one, "task_old")), ("Total: 12 Why is this total wrong?", "1"))
+    w.same("then the list quotes none", json.loads(w.ask_program("json.dumps([a['task'] for a in m.load()['agents']])")), [""])
+    fire("UserPromptSubmit", prompt="Now the refunds")
+    w.same("the next one of yours counts again", (task(), w.option(one, "task_old")), ("Now the refunds", ""))
+    fire("PostToolBatch", tool_calls=[], agent_id="helper1", cwd="/srv/helper", transcript_path="/srv/helper.jsonl")
+    w.same("the folder of a helper is not the folder of this Claude", (w.kept(one)["cwd"], w.kept(one)["log"]), (about["cwd"], about["transcript_path"]))
+    fire("SessionStart", source="compact")
+    w.same("making the conversation shorter changes nothing", (task(), w.option(one, "state")), ("Now the refunds", "work"))
+    fire("SessionStart", source="clear", session_id="22222222-bbbb")
+    w.same("a new conversation starts with nothing", (sorted(options(one)), sorted(w.kept(one))), (["pid", "sid", "since", "state", "who", "why"], ["cwd", "doing", "log", "pid", "sid", "steps"]))
+
+    # what it costs
+    fire("SessionStart", pane=three, source="startup")
+    fire("UserPromptSubmit", pane=three, prompt="Work on")
+    count = w.home / "ps-count"
+    (w.home / "counted").mkdir()
+    (w.home / "counted/ps").write_text(f'#!/bin/sh\necho x >> {shlex.quote(str(count))}\nexec {shlex.quote(shutil.which("ps"))} "$@"\n')
+    (w.home / "counted/ps").chmod(0o755)
+    env = dict(w.hook_env(three), CLAUDE_SIDEBAR_PS="1", PATH=str(w.home / "counted") + os.pathsep + w.env["PATH"])
+    for name, more in (("PreToolUse", dict(tool_name="Read", tool_input={})), ("PostToolBatch", {}), ("Stop", {}), ("UserPromptSubmit", dict(prompt="More"))):
+        w.fire(three, name, env=env, **about, **more)
+    w.record(not count.exists() and w.option(three, "task") == "More", "events of a Claude that is known need no list of processes, as on a Mac")
+    w.fire(two, "PreToolUse", env=dict(env, TMUX_PANE=two), tool_name="Read", tool_input={}, **about)
+    w.record(not count.exists(), "nor do the ones before each tool of one that is not")
+    w.fire(two, "SessionStart", env=dict(env, TMUX_PANE=two), source="startup", **about)
+    w.record(count.exists(), "the first event of a new one looks once whether a Claude started it")
+
+    w.inner("set", "-g", "status", "off")
+    w.start(f"{shlex.quote(TMUX)} -L {w.names['inner']} attach -t alpha")
+    until(w.client)
+    sent = w.home / "redrawn.log"
+    time.sleep(0.5)
+    w.term("pipe-pane", "-t", "term", "cat >> " + shlex.quote(str(sent)))
+    for n in range(10):
+        use("Read", three, file_path=f"/srv/{n}.py")
+        fire("PostToolBatch", three, tool_calls=[])
+    time.sleep(0.3)
+    w.same("20 events of tools send nothing to your terminal", sent.read_text() if sent.exists() else "", "")
+    w.inner("set", "-p", "-t", three, "@claude_test", "1")
+    w.check("while one option that is set does", lambda: sent.exists() and sent.read_text())
+    w.inner("set", "-pu", "-t", three, "@claude_test")
+    w.inner("detach-client")
+
+    took = []
+    for n in range(15):
+        started = time.perf_counter()
+        fire("PostToolBatch", three, tool_calls=[])
+        took.append((time.perf_counter() - started) * 1000)
+    w.record(statistics.median(took) < 150, f"an event that changes nothing takes {statistics.median(took):.0f} ms, the middle of 15")
+    w.claude(two, "done", "Second", 60)
+    folder = w.home / ".local/state/claude-sidebar"
+    folder.chmod(0)
+    started = time.perf_counter()
+    answer = subprocess.run([w.program, "next", "--say"], env=w.env, capture_output=True, text=True).stdout
+    wait = time.perf_counter() - started
+    fire("UserPromptSubmit", three, prompt="Without the folder")
+    folder.chmod(0o700)
+    w.record(answer.startswith("done\talpha") and wait < 0.3, f"who is up next is known in {wait * 1000:.0f} ms, also when the folder with the notes cannot be read", answer)
+    w.same("and the status is still kept then", (w.option(three, "task"), w.option(three, "state")), ("Without the folder", "work"))
+
     # the helpers of these checks themselves
-    w.session("alpha", "home")
     try:
         w.open("alpha", word="No such word", wait=1)
         w.record(False, "a word that never comes stops the checks that wait for it")
@@ -1685,6 +1902,7 @@ def install(w):
         return {name: f.read_text(encoding="utf-8", errors="replace") for name, f in files.items() if not name.startswith("Library/Caches/")}
 
     folder, run = home("empty", SETUP_SYSTEM="Linux")
+    state = folder / ".local/state/claude-sidebar/default-0123abcd/panes/%0.json"
     w.same("check says when it is not installed", run("check").returncode, 1)
     run("--dry-run")
     w.same("--dry-run changes nothing", contents(folder), {})
@@ -1695,8 +1913,15 @@ def install(w):
     w.same("check notices an old version", run("check").returncode, 1)
     run()
     w.same("and installing updates it", contents(folder), first)
+    hooks_ = json.loads(first[".claude/settings.json"])["hooks"]
+    w.same("it asks Claude Code to tell it 11 kinds of event, and Claude waits for all of them but the one before every tool",
+           (len(hooks_), [name for name, groups in hooks_.items() if groups[0]["hooks"][0].get("async")]), (11, ["PreToolUse"]))
+    state.parent.mkdir(parents=True)
+    state.write_text('{"cwd": "/home/somebody/secret-plan"}')
     run("uninstall")
     w.same("uninstalling leaves nothing behind", contents(folder), {})
+    w.record(not state.parents[2].exists() and not [f for f in folder.rglob("*") if f.is_file() and "secret-plan" in f.read_text(errors="replace")],
+             "also no copy in the backups of what the hooks noted about running Claudes")
 
     mine = {".tmux.conf": "set -g mouse on\n\n# Plugins\nset -g @plugin 'tmux-plugins/tpm'\nrun '~/.tmux/plugins/tpm/tpm'\n",
             ".config/ghostty/config.ghostty": "font-size = 14\ninitial-command = fish\n",

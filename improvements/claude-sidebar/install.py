@@ -10,7 +10,7 @@ Only its own lines are added to or removed from your files. Every file it change
 is first copied to ~/.local/share/agentic-dev-setup/backups. Where Ghostty is a snap, it
 also adds the small file without which GNOME drops Ghostty's notifications.
 """
-import os, pwd, re, sys
+import os, pwd, re, shutil, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -21,6 +21,7 @@ from settings_files import BIN, HOME, MAC, PLUGINS, SETTINGS, Block, find, find_
 if HOME != Path(pwd.getpwuid(os.getuid()).pw_dir) and HOME not in Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config").parents:
     del os.environ["XDG_CONFIG_HOME"]       # a trial in another home folder: this still points to your real settings
 PROGRAM = BIN / "claude-sidebar"
+STATE = HOME / ".local/state/claude-sidebar"        # what the hooks note about running Claudes, one folder for each tmux server
 OURS = re.compile(r"claude[- ]sidebar", re.I)
 
 
@@ -47,9 +48,10 @@ APP_OURS = "# Added by the Claude sidebar (agentic-dev-setup), which also remove
 # The Claude Code events that tell the sidebar what each Claude is doing. Never name the
 # ExitPlanMode tool in a matcher here: that switches off Claude's own plan screen, and
 # PermissionRequest already covers permissions, questions and plans.
-EVENTS = {"SessionStart": None, "UserPromptSubmit": None, "PermissionRequest": None, "PostToolBatch": None,
+EVENTS = {"SessionStart": None, "UserPromptSubmit": None, "PermissionRequest": None, "PreToolUse": None, "PostToolBatch": None, "TaskCreated": None,
           "Notification": "permission_prompt|elicitation_dialog|elicitation_url_dialog",
           "Stop": None, "StopFailure": None, "Interrupt": None, "SessionEnd": None}
+NO_WAITING = ("PreToolUse",)        # Claude does not wait for these: they come before every tool, and only say what it is doing
 
 
 def needs():
@@ -93,7 +95,8 @@ def hooks(found, install):
             kept[event] = left
     if install:
         call = {"type": "command", "command": str(PROGRAM), "args": ["hook"], "timeout": 5}
-        wanted = {event: {**({"matcher": matcher} if matcher else {}), "hooks": [call]} for event, matcher in EVENTS.items()}
+        wanted = {event: {**({"matcher": matcher} if matcher else {}), "hooks": [{**call, "async": True} if event in NO_WAITING else call]}
+                  for event, matcher in EVENTS.items()}
         ours = [g for groups in (found.get("hooks") or {}).values() for g in groups if any(OURS.search(h.get("command", "")) for h in g.get("hooks", []))]
         if len(ours) == len(wanted) and all(group in (found.get("hooks") or {}).get(event, []) for event, group in wanted.items()):
             return found                # already there: keep its place, or two improvements would move each other's hooks forever
@@ -161,8 +164,20 @@ def warnings():
                 yield f"{short(path)} already has '{line.strip()}': {means}."
 
 
+def forget():
+    """Remove the notes about running Claudes. Not through the list of files, because every file there is first copied to the backups."""
+    if STATE.is_dir():
+        shutil.rmtree(STATE, ignore_errors=True)
+        print("Removed: " + short(STATE))
+
+
 if __name__ == "__main__":
-    start(__doc__, "The sidebar", plan, needs, warnings, [PROGRAM],
-          "To see it: quit Ghostty completely and open it again. Claude sessions that are already open appear after their next message."
-          "\nIf tmux or the sidebar was already running, first run: claude-sidebar reload ; tmux source-file " + short(tmux_conf()),
-          "Removed. Quit Ghostty completely and open it again; your tmux sessions keep running. tmux forgets the sidebar's keys when it is restarted.")
+    try:
+        start(__doc__, "The sidebar", plan, needs, warnings, [PROGRAM],
+              "To see it: quit Ghostty completely and open it again. Claude sessions that are already open appear after their next message."
+              "\nIf tmux or the sidebar was already running, first run: claude-sidebar reload ; tmux source-file " + short(tmux_conf()),
+              "Removed. Quit Ghostty completely and open it again; your tmux sessions keep running. tmux forgets the sidebar's keys when it is restarted.")
+    except SystemExit as end:
+        if sys.argv[1:] == ["uninstall"] and not end.code:
+            forget()
+        raise
