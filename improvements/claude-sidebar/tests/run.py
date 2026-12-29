@@ -4656,8 +4656,10 @@ def pictures(w):
     empty.mkdir(parents=True)
     link_tmux_files(empty)
     said = subprocess.run([sys.executable, str(TOOL / "install.py"), "--dry-run"], env=dict(ENV, HOME=str(empty), SETUP_SYSTEM="Linux"), capture_output=True, text=True).stdout
-    w.record("~/.local/bin/claude-sidebar-views.py" in said and "def picture" not in said and "CREATURE" not in said and not [f for f in empty.rglob("*") if f.is_file()],
-             "the installer's dry run in an empty home names the file that draws, and prints none of its text", said[:3000])
+    w.record("~/.local/bin/claude-sidebar-views.py" in said, "the installer's dry run in an empty home names the file that draws", said[:3000])
+    w.record("def picture" not in said and "CREATURE" not in said, "and prints none of its text", said[:3000])
+    made = sorted(str(f.relative_to(empty)) for f in empty.rglob("*") if f.is_file())          # Apple's own Python keeps a cache in the home folder
+    w.same("and leaves no file in that home", [name for name in made if not name.startswith("Library/Caches/")], [])
 
 
 GROUPS = {"hooks": (hooks, "map"), "map": (map_, "map"), "manage": (manage, "map"), "cards": (cards, "map"), "notify": (notify, "map"),
