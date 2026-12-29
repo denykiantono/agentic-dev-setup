@@ -35,7 +35,7 @@
  “add tests for refunds and
  partial captures”
 
-      z z  status not known
+           status not known
   ▗▀▀▀▀▀▖  architecture-overview-
  ▝▜▆███▆▛▘ page
  “one page that explains the

@@ -527,7 +527,8 @@ def quarters(c, x, y, rows, colours, bg=None):
 def figure(c, x, y, state, t=0, bg=None, size="side", colour=None, screen=True, kind="edit", mode="calm", phase=0, still=False):
     """Draw the creature in the flat colour of its status. state may also be a pose that it has only while it moves. size: 'side' (Needs
     you 4 rows, the others 3) or 'big' (double size). mode: 'calm' or 'lively'. screen=False: the screen of a Working one is off.
-    Returns the rows it takes."""
+    One whose status is not known is the grey figure of Idle without the z's: nobody knows that it sleeps. Returns the rows it takes."""
+    asleep = state == "idle"
     if state not in POSES and state != "work":
         state = "idle"
     colour = colour or ("FIGURE_GREY" if state == "idle" else "c_" + state)
@@ -539,7 +540,7 @@ def figure(c, x, y, state, t=0, bg=None, size="side", colour=None, screen=True, 
     under = bg or c.at(x, y)
     palette = dict(PARTS, X=colour, e=under)
     if size == "big":
-        return big_figure(c, x, y, state, rows, palette, st if screen else None)
+        return big_figure(c, x, y, state, rows, palette, st if screen else None, asleep)
     quarters(c, x, y, rows, palette, bg=bg)
     if st and screen:
         if st["bar"]:                                        # a thick bar: tests run
@@ -550,12 +551,13 @@ def figure(c, x, y, state, t=0, bg=None, size="side", colour=None, screen=True, 
     if state == "idle":
         for cell in SHUT_EYES:                               # a shut eye: a short dark line across one cell
             c.put(x + cell, y + 2, "▆", fg=colour, bg=under)
+    if asleep:
         c.put(x + 5, y, "z", fg="QUIET_TEXT", bg=bg)
         c.put(x + 7, y, "z", fg="FAINT", bg=bg)
     return (len(rows) + 1) // 2
 
 
-def big_figure(c, x, y, state, rows, palette, st=None):
+def big_figure(c, x, y, state, rows, palette, st=None, asleep=False):
     """The same creature at double size: every quarter-cell pixel becomes a whole cell (18 cells wide, 6 rows; Needs you 8). Half blocks
     give the screen three lines of text and the sleeper its shut eyes."""
     px = [list(r.ljust(18, ".")) for r in rows for _ in (0, 1)]
@@ -572,7 +574,7 @@ def big_figure(c, x, y, state, rows, palette, st=None):
     if state == "done":                                      # the sheet it holds out: two lines of writing on it
         c.put(x + 15, y + 2, "━━", fg=palette["s"], bg=palette["p"])
         c.put(x + 15, y + 3, "━", fg=palette["s"], bg=palette["p"])
-    if state == "idle":
+    if asleep:
         c.put(x + 10, y + 2, "z", fg="QUIET_TEXT")
         c.put(x + 13, y + 1, "z", fg="FAINT")
     return len(rows)

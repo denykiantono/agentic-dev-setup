@@ -3503,6 +3503,17 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     one["agents"][0].update(told=False, since=0, status="unknown")
     text = words(one, "--size", "34x30")
     w.record("status not known" in text and "Idle" not in text and "Working" not in text, "one alone whose status is not known says so beside its figure", text[:300])
+    grey = v.DARK["FIGURE_GREY"]
+    for label, data, cols, rows in (("in the sidebar", with_("ordinary", "%6", status="unknown", told=False, since=0), 34, 60), ("alone", with_("one", "%1", status="unknown", state="idle", stored="idle", told=False, since=0), 34, 47),
+                                    ("on a desk", with_("ordinary", "%6", status="unknown", told=False, since=0), 163, 47), ("on a small desk", with_("ordinary", "%6", status="unknown", told=False, since=0), 100, 40)):
+        c = v.picture(data, cols, rows, "overview", "dark", "lively", 4)
+        grid, drawn = grid_of(c.lines()), {}
+        for pane in ("%6", "%5") if label != "alone" else ("%1",):
+            y0, y1 = next((y0, y1) for y0, y1, what in c.spans if what == pane)
+            x0, x1 = next(((x0, x1) for _, x0, x1, what in c.spots if what == "desk-" + pane), (0, cols))
+            mine = [row[x0:x1] for row in grid[y0:y1]]
+            drawn[pane] = (sum(fg == grey or bg == grey for row in mine for _, fg, bg, _ in row) > 8, sum(sign == "z" and not row[x - 1][0].strip() and not row[x + 1][0].strip() for row in mine for x, (sign, _, _, _) in enumerate(row[:-1]) if x))
+        w.same(f"one whose status is not known is the grey figure without the z's of sleep, and an Idle one beside it keeps them: {label}", drawn, {"%1": (True, 0)} if label == "alone" else {"%6": (True, 0), "%5": (True, 2)})
     hidden = with_("one", "%1", away=True)
     text = words(hidden, "--size", "34x30")
     w.record("1 put away, still working." in text and "No Claude is running." not in text, "when the only Claude is put away, the Overview says that, and not that none is running", text[:300])
