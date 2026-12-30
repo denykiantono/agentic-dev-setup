@@ -6996,14 +6996,27 @@ def demo(w):
     parts, made, left, running, done = shown("one", "--seconds", "0", act=press_q)
     w.same("with --seconds 0 it stays until the key that it names, and leaves nothing either", (len(made), left, running, "or wait" in words(parts), done), (1, [], [], False, 0))
 
+    def keys_in_the_list():
+        """Whether the keyboard is in the demo's list by now: the demo's own tmux says which pane has it. A fixed wait after Ctrl-b a was
+        too short on a slow computer: the key that followed went to the page beside the list."""
+        for folder in Path("/tmp").glob(f"sidebar-demo-{current[0]}-*"):
+            for socket in folder.glob(f"tmux-*/sidebar-demo-{current[0]}-frame"):
+                try:
+                    panes = subprocess.run([TMUX, "-S", str(socket), "list-panes", "-a", "-F", "#{pane_active} #{pane_title}"], env=ENV, capture_output=True, text=True, timeout=5).stdout
+                except (subprocess.TimeoutExpired, OSError):
+                    return False
+                return "1 Claude sidebar" in panes.split("\n")
+        return False
+
     def from_the_list(master, text):
         if "Usage" in text and "Esc, then Ctrl-b and q ends it" in text and not pressed:
-            pressed.append("f")
+            pressed.append("a")
             time.sleep(1)
             os.write(master, b"\x02a")
-            time.sleep(1)
+        elif pressed == ["a"] and keys_in_the_list():
+            pressed.append("f")
             os.write(master, b"f")
-        elif pressed and "back to the sidebar" in words([(0, text)]):
+        elif len(pressed) == 2 and "back to the sidebar" in words([(0, text)]):
             for keys in (b"\x1b", b"\x02q"):
                 time.sleep(1)
                 os.write(master, keys)
@@ -7014,13 +7027,20 @@ def demo(w):
     w.record("back to the sidebar" in words(parts) and (len(made), left, done) == (1, [], 0) and time.monotonic() - started < 40, "those keys end it from the whole window too", f"{time.monotonic() - started:.0f} seconds, {(made, left, done)}")
 
     def whole_window(master, text):
-        if "changelog-script" in text and "Esc, then Ctrl-b and q ends it" in text:
+        if "changelog-script" in text and "Esc, then Ctrl-b and q ends it" in text and not wide:
+            wide.append("a")
             time.sleep(1)
             os.write(master, b"\x02a")
-            time.sleep(0.5)
+        elif wide == ["a"] and keys_in_the_list():
+            wide.append("f")
             os.write(master, b"f")
+        elif len(wide) == 2 and "Left for you" in words([(0, text)]):
+            for keys in (b"\x1b", b"\x02q"):          # it has been seen: no need to wait for the demo's own end
+                time.sleep(0.5)
+                os.write(master, keys)
             return "pressed"
-    parts, made, left, running, done = shown("--set", "theme=light", "--set", " motion = calm", "--set", "ends=round", "--seconds", "5", act=whole_window)
+    wide = []
+    parts, made, left, running, done = shown("--set", "theme=light", "--set", " motion = calm", "--set", "ends=round", "--seconds", "40", act=whole_window)
     w.record({254, 255} <= behind(parts) and not {254, 255} & dark[0] and ("\ue0b6" in words(parts), dark[1]) == (True, False) and (left, done) == ([], 0),
              "--set gives the list a setting before it starts: the light look, and round label ends", f"{behind(parts)}, without it {dark}, {(made, left, done)}")
     w.record("back to the sidebar" in words(parts) and "Left for you" in words(parts), "and after Ctrl-b, a the key f shows the whole window there", words(parts)[-1500:])
