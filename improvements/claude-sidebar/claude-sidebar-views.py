@@ -339,6 +339,7 @@ class Screen:
         self.columns = {}                                # which columns a thing has, where that is not the whole width: (first, after)
         self.heads = []                                  # the rows of the headings
         self.short = set()                               # who needs you and is drawn without its figure, because its card is not in view whole
+        self.asks = {}                                   # the rows of what a card asks: (first, after), so that a cut through them can say so
         self.at_right = {}                               # in the row of view names: the columns where date and clock begin, as far as they are there
         self.order = []                                  # every thing of the list from top to bottom, also what is out of sight
         self.follow = None                               # the thing that has to be in sight although the keyboard is not on it
@@ -498,7 +499,7 @@ class Dry(Screen):
 
     def __init__(self, like):
         self.cols, self.rows, self.bg, self.look, self.motion, self.round, self.tinted = like.cols, like.rows, like.bg, like.look, like.motion, like.round, like.tinted
-        self.cells, self.spans, self.spots, self.heads, self.follow = [], [], [], [], None
+        self.cells, self.spans, self.spots, self.heads, self.follow, self.asks = [], [], [], [], None, {}
 
     def put(self, x, y, text, fg=None, bg=None, bold=False, italic=False, under=False):
         return x + width(text)
@@ -912,13 +913,14 @@ def surface(c, x, y, w, h, colour, under="PANEL"):
     c.put(x, y + h - 1, "▀" * w, fg=colour, bg=under)
 
 
-def lift(c, x, y0, y1, w, colour="RAISED", edge=None):
+def lift(c, x, y0, y1, w, colour="RAISED", edge=None, halves=True):
     """Put a raised band behind rows y0 .. y1-1 that are drawn already; half rows above and below. In a look without areas a thin bar
     down its left edge marks it: also where the terminal's black is the band, which cannot be seen in a terminal whose own ground is
-    black."""
+    black. halves=False: without the two half rows, for a band whose rows are marked in another way."""
     c.tint(y0, y1, colour, x, w)
-    c.put(x, y0 - 1, "▄" * w, fg=colour, bg="PANEL")
-    c.put(x, y1, "▀" * w, fg=colour, bg="PANEL")
+    if halves:
+        c.put(x, y0 - 1, "▄" * w, fg=colour, bg="PANEL")
+        c.put(x, y1, "▀" * w, fg=colour, bg="PANEL")
     if edge and not c.tinted:
         for yy in range(y0, y1):
             c.put(x, yy, "▎", fg=edge)
@@ -1266,11 +1268,12 @@ def tray_card(c, y, a, f, asked=1, pose=None, bg=None, opened=False):
     word = a["word"] if end + 1 + len(a["word"]) < cols else ""           # "permission" or "question", where the whole word fits.
     c.put(end + 1, y, word, fg="ON_WARM", bg=bg)             # The time does not take its place: it says what kind of thing waits
     used, _ = name_and_time(c, tx, y + 1, a, room, "ON_WARM", bg, later=room, free=cols - 1 - end - (len(word) + 1 if word else 0), own=True)
-    row = y + 1 + used
+    row = first = y + 1 + used
     for text, fg, most in ((a["why"], "NAME", None), (a["command"], "BODY", COMMAND)):
         for line in wrap(text, room, most, whole=True):
             c.put(tx, row, line, fg=fg, bg=bg)
             row += 1
+    c.asks[a["id"]] = (first, row)
     row = row if bare else max(row, y + 4)
     if asked:
         row += put_asked(c, 1, row, a, cols - 2, bg, fg="ASKED_WARM", most=asked)
@@ -1341,9 +1344,10 @@ def rich_row(c, y, a, f, t=0, bg=None, asked=1, event=False):
     return row - y
 
 
-def word_and_name(c, y, a, apart=True, quiet="QUIET_TEXT"):
+def word_and_name(c, y, a, apart=True, quiet="QUIET_TEXT", two=False):
     """The first line of a Claude without a figure, as compact_row() describes it: the status word, the name, "here" and the time, and
-    the row that a long name gets for itself. Returns the rows used, and whether the name would be whole with a row for it."""
+    the row that a long name gets for itself. two: a name that is cut beside the time and has more to read on two rows is broken over
+    two, as a row with a figure breaks it. Returns the rows used, and whether the name would be whole with a row for it."""
     cols, state = c.cols, a["state"]
     if state in WORDS:
         c.put(1, y, WORDS[state], fg="w_" + state)
@@ -1357,18 +1361,35 @@ def word_and_name(c, y, a, apart=True, quiet="QUIET_TEXT"):
         time_and_here(c, cols - 1, y, a, quiet)
         c.put(at, y + 1, cut(name, cols - 1 - at), fg="NAME", bold=True)
         return 2, wants
-    return name_and_time(c, TX, y, a, beside, quiet, most=1)[0], wants
+    most = 2 if two and name_lines(name, beside - tail, None, 2)[1] < name_lines(name, beside - tail, None, 1)[1] else 1
+    return name_and_time(c, TX, y, a, beside, quiet, most=most)[0], wants
 
 
-def short_card(c, y, a, most=2):
+def short_asks(a, room, most):
+    """What one that needs you asks, for its short form, on at most `most` lines of this room: (line, role). The question, and after
+    it the command that it wants to run, on as many lines as its card gives it. A last line that is not the end says so with "…".
+    One line for a permission that needs more is the word "permission": the start of "Allow this command?" says no more than that."""
+    if most < 1:
+        return []
+    why, command = wrap(a["why"], room), wrap(a["command"], room, COMMAND, whole=True)
+    if a["word"] == "permission" and most == 1 and len(why) + len(command) > 1:
+        return [(a["word"], "ON_WARM")]
+    if len(why) > most or not command:
+        return [(line, "NAME") for line in wrap(a["why"], room, most)]
+    if len(why) == most:                                     # the command has no row: the question says that something follows
+        return [(line, "NAME") for line in why[:-1]] + [(why[-1][:fitting(why[-1], room - 1)].rstrip() + "…", "NAME")]
+    return [(line, "NAME") for line in why] + [(line, "BODY") for line in wrap(a["command"], room, min(most - len(why), COMMAND), whole=True)]
+
+
+def short_card(c, y, a, most=2, two=False):
     """A Claude that needs you without its figure, for the place where its card is not in view whole: the first line of a row without
-    a figure, and under it, set in by two columns, its question on at most `most` lines, the last one cut. One that asks for a
-    permission has that word there: what it wants to do is on its card. The rows have the ground of the tray, or its thin bar in a look
-    without tinted areas. Returns the rows used."""
-    used = word_and_name(c, y, a, quiet="ON_WARM")[0]
-    lines = [a["word"]] if a["word"] == "permission" else wrap(a["why"], c.cols - 4, most)
-    for line in lines:
-        c.put(3, y + used, line, fg="ON_WARM" if a["word"] == "permission" else "NAME")
+    a figure, and under it, set in by two columns, what it asks on at most `most` lines, as short_asks() says: two where rows are
+    short, and as many as its question and its command have where rows are free. With no line at all it is its name alone, for a
+    place with a single row. two: a name that is cut beside the time stands on two rows. The rows have the ground of the tray, or
+    its thin bar in a look without tinted areas. Returns the rows used."""
+    used = word_and_name(c, y, a, quiet="ON_WARM", two=two)[0]
+    for line, fg in short_asks(a, c.cols - 4, most):
+        c.put(3, y + used, line, fg=fg)
         used += 1
     if c.tinted:
         c.tint(y, y + used, "WARM")
@@ -1661,14 +1682,15 @@ def overview(c, f, t=0, cursor=None, top=0, less=0):
             second = 0                                       # it scrolls: a row more for a whole name costs nothing then
     c.level = lv
 
-    def short(page, id, y, room):
+    def short(page, id, y, room, more=0, two=False):
         """A Claude that needs you whose card the lower edge cuts, and those after it: the short form, where it fits in the rows that
-        are left. First with two lines for its question, then with one. After the last of them (no id) the lower half row of the tray,
-        where a row is left for it."""
+        are left. First with two lines for what it asks, then with one, and in a single row its name alone. more, two: so many lines
+        more for what it asks, and a second row for a name that is cut: for rows that are left over when each has its short form.
+        After the last of them (no id) the lower half row of the tray, where a row is left for it."""
         if id is None:
             return page.put(0, y, "▀" * page.cols, fg="WARM", bg="PANEL") if page.tinted and room > 0 else 0
         a = next((a for a in f.shown if a["id"] == id and a["state"] == "needs"), None)
-        return next((short_card(page, y, a, most) for most in (2, 1) if a and short_card(dry, 0, a, most) <= room), 0)
+        return next((short_card(page, y, a, most + more, two) for most in (2, 1, 0) if a and short_card(dry, 0, a, most) <= room), 0)
     draw = lambda airy: lambda page: compose(page, f, lv, second, t, cursor, names, airy)
     usage = lambda end: bool(f.usage and (reserve or low - end >= 12) and end + 1 + usage_rows(f) <= low)
     # Rows without a figure stand together by status, with a free row between the statuses, as the design draws them where rows are
@@ -1684,7 +1706,7 @@ def overview(c, f, t=0, cursor=None, top=0, less=0):
         for page, how in zip(tried, (False, True)):
             page.follow, page.hold = c.follow, c.hold
             page.end = scrolled(page, f, draw(how), 1, limit, cursor, 0, whole=False, short=short)
-        in_view = lambda page: ({what for _, _, what in page.spans}, page.short, page.part, page.edges)
+        in_view = lambda page: ({(what, y1 - y0 if what in page.short else 0) for y0, y1, what in page.spans}, page.part, page.edges)
         airy = in_view(tried[1]) == in_view(tried[0])
     if tried and not top:                                    # the picture is there already
         end = tried[airy].end
@@ -1760,18 +1782,38 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0, whole=True, short=Non
             partly.remove(one)
             c.spans.append(one)
     c.part = sum(y0 < high or y1 > low for y0, y1, _ in c.spans)
+    for y0, y1, what in c.spans:                             # what a card asks, cut by the lower edge: its last line in view says that
+        asks = [y - at for y in c.asks.get(what, (0, 0))]    # it goes on
+        if y1 > low and asks[0] <= low - 1 < asks[1] - 1:
+            line = c.cells[low - 1]
+            x = max(x for x, cell in enumerate(line) if cell[0].strip())
+            line[min(x + 1, c.cols - 2)] = ("…",) + line[x][1:]
     for y0, y1, what in partly:
         c.cells[max(y0, high):min(y1, low)] = [c.blank() for _ in range(max(y0, high), min(y1, low))]
         above.append(what) if y0 < high else below.insert(0, what)           # the lower edge cuts one thing at most, and that one comes before all below
-        y = y0
+        y, fitted = y0, []                                   # [who, the rows of its short form, lines more, a second row for its name]
         while short and y0 >= high and below:                # in a shorter form it is whole, and so are those after it while rows are left
-            used = short(c, below[0], y, low - y)
+            used = short(measure, below[0], y, low - y)
             if not used:
                 break
-            c.spans.append((y, y + used, below[0]))
-            c.short.add(below.pop(0))
+            fitted.append([below.pop(0), used, 0, False])
             y += used
-        if y > y0:
+        # Rows that are left over then, but for the one that closes the band: first to what they ask, from the top down, until each
+        # says all of it, and then to a name that is cut. So a taller pane never says less than a lower one.
+        spare = low - y - (1 if fitted and short(measure, None, y, low - y) else 0)
+        for one in fitted:
+            while spare > 0 and short(measure, one[0], 0, one[1], one[2] + 1) > one[1] + one[2]:
+                one[2], spare = one[2] + 1, spare - 1
+        for one in fitted:
+            if spare > 0 and short(measure, one[0], 0, one[1], one[2], True) > one[1] + one[2]:
+                one[3], spare = True, spare - 1
+        y = y0
+        for what, least, more, two in fitted:
+            used = short(c, what, y, least, more, two)
+            c.spans.append((y, y + used, what))
+            c.short.add(what)
+            y += used
+        if fitted:
             short(c, None, y, low - y)
     kept, heads = {y for y0, y1, _ in c.spans for y in range(y0, y1)}, {y - at for y in c.heads}
     for y, step, signs, half in ((high, 1, " ▀▎", "▄"),) * (at > 0) + ((low - 1, -1, " ▄▎", "▀"),) * (at < most):
@@ -1907,8 +1949,9 @@ def list_rows(c, f, air=1, cursor=None, asked=2):
                 cards.append([first, y, "WARM" if warm else "PICKED" if picked else "RAISED", bar])
         for first, after, colour, bar in cards:
             edge = {"WARM": "c_needs", "PICKED": "NAME"}.get(colour)
-            if roomy:
-                lift(c, 0, first, after, cols, colour, edge=edge)
+            if roomy:                                        # Without colour a band cannot be seen, and the half rows of the keyboard's row
+                lift(c, 0, first, after, cols, colour, edge=edge, halves=not (bar and c.look == "none"))        # would be two solid
+                                                             # lines in the colour of the text: with the bar, a frame that is open at the right
             elif colour != "RAISED":                         # no room for half rows: the band is the rows themselves
                 c.tint(first, after, colour)
                 if not c.tinted:
@@ -2318,7 +2361,8 @@ def picture(moment, cols, rows, view="overview", theme="dark", motion="lively", 
             freer = Screen(c.cols, c.rows, c.look, c.motion, c.round)
             freer.follow, freer.hold = c.follow, c.hold
             draw(freer, 1)
-            if (freer.way, freer.edges, freer.part, freer.short) == (c.way, c.edges, 0, c.short) and {what for _, _, what in freer.spans} == {what for _, _, what in c.spans}:
+            in_view = lambda page: {(what, y1 - y0 if what in page.short else 0) for y0, y1, what in page.spans}       # a short form says as much as before
+            if (freer.way, freer.edges, freer.part) == (c.way, c.edges, 0) and in_view(freer) == in_view(c):
                 c = freer
     c.window(c.rows)
     top_bar(c, None if stopped(moment) else f, view)

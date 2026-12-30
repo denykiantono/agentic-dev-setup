@@ -13,10 +13,10 @@
 
  Needs you           1m
    changelog-script
-   permission
+   Allow this command?
+   git log
+   v2.3.0..v2.4.0
 ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
-
-
 
 
 

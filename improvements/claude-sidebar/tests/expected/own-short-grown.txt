@@ -1,0 +1,22 @@
+Overview  List   For you 11
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+  █       Needs you question
+  █▐▛███▜▌ signup-form        14m
+  ▀▜█████▛ Should a wrong email
+    ▌▌ ▐▐  block the form, or
+           only warn?
+ “check the email before the…”
+ customer-portal-frontend
+
+ Needs you changelog-script    1m
+   Two of the old release notes
+   name a tag that no longer
+   exists. Should the script skip
+   those releases, list them at
+   the end under a heading of
+   their own, or stop and ask yo…
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ ↓ 3 finished, 5 more below
+
+ n next who needs you
+ f whole window        2 put away

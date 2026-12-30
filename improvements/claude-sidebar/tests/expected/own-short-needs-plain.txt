@@ -9,8 +9,8 @@
 ▎customer-portal-frontend
 ▎
 ▎Needs you changelog-script    1m
-▎  permission
-
+▎  Allow this command?
+▎  git log v2.3.0..v2.4.0
  ↓ 3 finished, 5 more below
 
  n next who needs you

@@ -29,12 +29,12 @@
 
 
  docs-site
-▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+
 ▌1 architecture-overview-page  3d
 ▌  Idle
 ▌  “one page that explains the
 ▌  services”
-▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
 
  2 changelog-script           31m
    Working  ━━━━━━━━──── 4 of 6
