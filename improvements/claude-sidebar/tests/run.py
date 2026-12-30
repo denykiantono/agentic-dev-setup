@@ -5020,6 +5020,29 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
                 whole_ += sum(name in with_keys for name in names)
                 cut_ += [(label, cols, rows, name) for name in names if name in with_keys and name not in away_]
     w.record(not cut_ and whole_ > 400, f"nor a name: one that stands whole with the keyboard in the list is whole with the keyboard elsewhere, at 24 to 40 columns and 16 to 50 rows ({whole_} names)", "\n".join(map(str, cut_[:8])))
+
+    # a name that is too long for a row of its own: cut beside its time in a list that is full, as the design draws it, and whole on two rows where a row is left over
+    on_two = lambda c: any(a.rstrip().endswith("architecture-       3d") and b.strip() == "overview-page" for a, b in zip(c.text(), c.text()[1:]))
+    is_cut = lambda c: any("architecture-overv… 3d" in line for line in c.text())
+    for on in (False, True):
+        roomy, full = (v.picture(dict(kept("ordinary"), keyboard=on), 34, rows, "overview", "dark", "still") for rows in (43, 30))
+        w.same(f"without a figure a name that is cut beside its time stands whole on two rows where the list has a row left over, as a row with a figure breaks it, and stays cut where the list is full: "
+               f"ordinary at 34x43 and at 34x30, with the keyboard {'in the list' if on else 'elsewhere'}",
+               ((on_two(roomy), is_cut(roomy), roomy.way[2]), (on_two(full), is_cut(full), full.way[2], full.end >= full.low)), ((True, False, 1), (False, True, 0, True)))
+    narrow = v.picture(kept("limit"), 24, 47, "overview", "dark", "still")
+    w.same("two rows that would still not have all of it are not taken: in a pane of 24 columns that name stays on one row", (narrow.way[2], narrow.longer, [line.strip() for line in narrow.text() if "architec" in line]),
+           (0, 0, ["Idle      architec… 3d"]))
+    wrong, two_, cut_ = [], 0, 0
+    for name in ("one", "ordinary", "busy", "quiet", "limit", "back"):
+        for cols in (24, 28, 30, 34, 41, 48, 60):
+            for rows in range(10, 61):
+                for on in (False, True):
+                    c = v.picture(dict(kept(name), keyboard=on), cols, rows, "overview", "dark", "still")
+                    if isinstance(c.way, tuple) and len(c.way) == 3:           # the list of Claudes was drawn
+                        two_, cut_ = two_ + bool(c.way[2]), cut_ + (c.longer > c.way[2])
+                        wrong += [(name, cols, rows, on, c.way, c.longer, c.end, c.low)] * (c.longer > c.way[2] and c.end < c.low)
+    w.record(not wrong and two_ > 100 and cut_ > 500, f"in every moment, at 24 to 60 columns and 10 to 60 rows, such a name is cut only where the list reaches down to the last rows: {two_} pictures have it on two rows, "
+             f"{cut_} have it cut", "\n".join(map(str, wrong[:8])))
     wrong, free, tight = [], 0, 0
     said_ = lambda c: {(what, y1 - y0) for y0, y1, what in c.spans if what in c.short}         # who is in the short form, and on how many rows
     for name in ("one", "ordinary", "busy", "quiet", "limit", "back"):
@@ -5160,9 +5183,9 @@ def pictures(w):
     w.record(not uneven and airy > 40 and close > 60, f"where Claudes have no figure, a free row stands between Finished, Working and the rest, and between two of one status either everywhere or nowhere: in {airy} pictures "
              f"of 34 and 48 columns everywhere, because rows were left over, and in {close} nowhere, and none of those has the rows for it", "\n".join(map(str, uneven[:8])))
     ordinary = {"%4": 0, "%1": 1, "%6": 1, "%5": 2}
-    gaps = {rows: bare_rows(v.picture(kept("ordinary"), 34, rows, "overview", "dark", "still"), ordinary) for rows in (24, 27, 30)}
-    w.same("the ordinary moment in a pane of 24 rows, which is a window of 80x25, has a free row between its two Working rows as between the others, also at 27 rows; at 30, where the block For you takes the rows, the two stand together",
-           gaps, {24: ([1], [1]), 27: ([1], [1, 1]), 30: ([0], [1, 1])})
+    gaps = {rows: bare_rows(v.picture(kept("ordinary"), 34, rows, "overview", "dark", "still"), ordinary) for rows in (24, 27, 28, 30)}
+    w.same("the ordinary moment in a pane of 24 rows, which is a window of 80x25, has a free row between its two Working rows as between the others, also at 28 rows; at 27 the one row that is left over "
+           "goes to the name that was cut, and at 30, where the block For you takes the rows, the two stand together", gaps, {24: ([1], [1]), 27: ([0], [1, 1]), 28: ([1], [1, 1]), 30: ([0], [1, 1])})
     text = v.picture(kept("ordinary"), 34, 24, "overview", "dark", "still").text()
     w.same("and the row that says who is below stands right under the last of them", [line.strip()[:8] for line in text[19:21]], ["“try the", "↓ 1 Clau"])
     busy_ = bare_rows(v.picture(kept("busy"), 34, 47, "overview", "dark", "still"), {a["target"]: {"done": 0, "work": 1}.get(a["status"], 2) for x in kept("busy")["sessions"] for tab in x["windows"].values() for a in tab["agents"]})

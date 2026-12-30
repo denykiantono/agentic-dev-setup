@@ -34,14 +34,14 @@
  “try the script on the last
  three releases”
 
- Idle      architecture-overv… 3d
+ Idle      architecture-       3d
+           overview-page
    “one page that explains the…”
 
  Usage ──────────────────────────
  5 hours  ━━━━━━━━━━━━━━━━━  100%
           starts again at 17:30
  week     ━━━━━━━━━━━━━━━━━   44%
-
 
  n next who needs you
  v next view  f whole window

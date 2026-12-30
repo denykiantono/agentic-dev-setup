@@ -1344,10 +1344,11 @@ def rich_row(c, y, a, f, t=0, bg=None, asked=1, event=False):
     return row - y
 
 
-def word_and_name(c, y, a, apart=True, quiet="QUIET_TEXT", two=False):
+def word_and_name(c, y, a, apart=True, quiet="QUIET_TEXT", two=False, whole=False):
     """The first line of a Claude without a figure, as compact_row() describes it: the status word, the name, "here" and the time, and
     the row that a long name gets for itself. two: a name that is cut beside the time and has more to read on two rows is broken over
-    two, as a row with a figure breaks it. Returns the rows used, and whether the name would be whole with a row for it."""
+    two, as a row with a figure breaks it; whole: only where the two rows have all of it. Returns the rows used, whether the name
+    would be whole with a row for it, and whether it is one that two rows are for."""
     cols, state = c.cols, a["state"]
     if state in WORDS:
         c.put(1, y, WORDS[state], fg="w_" + state)
@@ -1360,9 +1361,10 @@ def word_and_name(c, y, a, apart=True, quiet="QUIET_TEXT", two=False):
     if tight or (wants and apart):
         time_and_here(c, cols - 1, y, a, quiet)
         c.put(at, y + 1, cut(name, cols - 1 - at), fg="NAME", bold=True)
-        return 2, wants
-    most = 2 if two and name_lines(name, beside - tail, None, 2)[1] < name_lines(name, beside - tail, None, 1)[1] else 1
-    return name_and_time(c, TX, y, a, beside, quiet, most=most)[0], wants
+        return 2, wants, False
+    one, both = (name_lines(name, beside - tail, None, most)[1] for most in (1, 2))
+    more = both < one and (both[0] < 3 or not whole)
+    return name_and_time(c, TX, y, a, beside, quiet, most=2 if two and more else 1)[0], wants, more
 
 
 def short_asks(a, room, most):
@@ -1399,17 +1401,18 @@ def short_card(c, y, a, most=2, two=False):
     return used
 
 
-def compact_row(c, y, a, f, apart=True):
+def compact_row(c, y, a, f, apart=True, two=False):
     """One Claude without a figure, for when there are many. Line 1: the status word where the figure stood, the name in bold, "here"
     and the time. A name that does not fit beside those two but fits without them stands whole on the next row, where the pane has a
     row for it (apart). Where the two leave it fewer than 6 columns it always has that row. That row starts at the column of the
     names, and at that of the lines below in a pane under BARE columns, which is too narrow for a column of names, and where only that
     makes the name whole: wherever no time stands beside it, and else for a name that a pane of 34 columns has whole in its column. A
-    name too long for its row is cut beside the time, as the design draws it. The lines under it are set in by two columns: what it does now (or what it left), a warning,
-    and the request on one line. Idle and Your turn: name line and request. Returns the rows used, and whether the name would be
-    whole with a row for it."""
+    name too long for its row is cut beside the time, as the design draws it where rows are short; where the list has a row left over
+    (two) and the two rows have all of it, it is broken over two rows instead, as a row with a figure breaks it. The lines under it are set in by two columns: what it does now (or what it left), a warning,
+    and the request on one line. Idle and Your turn: name line and request. Returns the rows used, whether the name would be
+    whole with a row for it, and whether it is one that two rows show more of."""
     cols, state = c.cols, a["state"]
-    used, wants = word_and_name(c, y, a, apart)
+    used, wants, more = word_and_name(c, y, a, apart, two=two, whole=True)
     row, x, room = y + used, 3, cols - 4
     if put_parts(c, x, row, caption_parts(a), room, sep="  " if state == "done" else " · "):
         row += 1
@@ -1417,7 +1420,7 @@ def compact_row(c, y, a, f, apart=True):
         c.put(x, row, cut("same folder as %s" % a["shares"], room), fg="WARN")
         row += 1
     row += put_asked(c, x, row, a, room)
-    return row - y, wants
+    return row - y, wants, more
 
 
 def opened_row(c, y, a, f, t=0):
@@ -1553,26 +1556,28 @@ def lone_row(c, y, a, f):
     return end
 
 
-def compose(c, f, level, second=99, t=0, cursor=None, names=99, airy=False):
+def compose(c, f, level, second=99, t=0, cursor=None, names=99, airy=False, twos=0):
     """Fill the sidebar overview in the order of need and return the row after the last one used.
     How rows give way when rows run out (overview() takes the first that fits):
       0  every row rich: figure, three lines beside it, the request whole under it; asks written out
       1  Idle and Your turn without a figure: name line and request
          then second lines of requests go, one row at a time from the bottom (`second` rows keep theirs),
          and then the rows that rows without a figure give to a name too long to stand beside its time (`names` rows keep
-         theirs, from the top; c.wanted says how many would like one)
+         theirs, from the top; c.wanted says how many would like one).
+         A name that is too long for a row of its own as well is cut beside its time. Where two rows have all of it, it is
+         broken over two where the list has rows left over (`twos` of them, from the top; c.longer says how many would like one)
       2  asks are counted, not written out        3  Finished without a figure: three lines
       4  Working and Paused without a figure      5  the "For you" block is only the count on its tab
     A Needs you card keeps its figure (from BARE columns on), its whole question and its request at every level. The row under the
     cursor is always opened. A band (tray, opened row, the one desk, the scene) brings its own half rows and nothing more: the next
     thing starts right after it. Everything else is one blank row apart."""
-    cols, ag, c.wanted, c.close = c.cols, f.shown, 0, 0
+    cols, ag, c.wanted, c.close, c.longer = c.cols, f.shown, 0, 0, 0
     of = lambda *states: [a for a in ag if a["state"] in states]
     needs, done, busy, rest = of("needs"), of("done"), of("paused", "work"), of("turn", "idle", "unknown")
     asleep = not f.unknown and all(a["state"] == "idle" for a in ag or f.hidden)       # everyone in view is Idle. One whose status is not known may be awake, also one that is put away
     if len(ag) == 1 and not needs and not asleep:            # one Claude: its desk, then what waits for the person
         return for_you_block(c, hero_card(c, 1, ag[0], f, t), f)
-    y, blank, left = 1, True, [second, names]
+    y, blank, left = 1, True, [second, names, twos]
 
     def gap():                                               # a blank row, unless a band or a heading came last
         nonlocal y, blank
@@ -1622,8 +1627,9 @@ def compose(c, f, level, second=99, t=0, cursor=None, names=99, airy=False):
                 c.close += bool(i and blank)                 # it follows one of its own status without a free row between them
                 if i == 0 or not blank or airy:
                     gap()
-                used, wants = compact_row(c, y, a, f, left[1] > 0)
+                used, wants, more = compact_row(c, y, a, f, left[1] > 0, left[2] > 0)
                 c.wanted, left[1] = c.wanted + wants, left[1] - wants
+                c.longer, left[2] = c.longer + more, left[2] - more
                 c.mark(y, y + used, a["id"])
                 y += used
             else:
@@ -1691,7 +1697,12 @@ def overview(c, f, t=0, cursor=None, top=0, less=0):
             return page.put(0, y, "▀" * page.cols, fg="WARM", bg="PANEL") if page.tinted and room > 0 else 0
         a = next((a for a in f.shown if a["id"] == id and a["state"] == "needs"), None)
         return next((short_card(page, y, a, most + more, two) for most in (2, 1, 0) if a and short_card(dry, 0, a, most) <= room), 0)
-    draw = lambda airy: lambda page: compose(page, f, lv, second, t, cursor, names, airy)
+    # A name that is cut beside its time is broken over two rows, as a row with a figure breaks it, where those two have all of it and
+    # the list has rows left over: after every second line of a request, and before the free rows between Claudes of one status. In a
+    # list that is full it stays cut, as the design draws it.
+    plain = compose(dry, f, lv, second, t, cursor, names)
+    twos = min(dry.longer, limit - plain) if plain < limit else 0
+    draw = lambda airy: lambda page: compose(page, f, lv, second, t, cursor, names, airy, twos)
     usage = lambda end: bool(f.usage and (reserve or low - end >= 12) and end + 1 + usage_rows(f) <= low)
     # Rows without a figure stand together by status, with a free row between the statuses, as the design draws them where rows are
     # short. Rows that are left over go between the rows of one status, so that the free rows stand evenly: between all of them or
@@ -1713,7 +1724,7 @@ def overview(c, f, t=0, cursor=None, top=0, less=0):
         vars(c).update(vars(tried[airy]))
     else:
         end = scrolled(c, f, draw(airy), 1, limit, cursor, top, whole=False, short=short)
-    c.way, c.airy = (lv, min(names, c.wanted)), airy         # how far it gave way, and how many long names have a row for themselves
+    c.way, c.airy = (lv, min(names, c.wanted), twos), airy   # how far it gave way, how many long names have a row for themselves, and how many a second row
     if usage(end):
         end += 1 + usage_block(c, 1, end + 1, c.cols - 2, f)
     c.end, c.low = end, low

@@ -10,12 +10,12 @@ moments as they are stored here, which hold only what the program can know: thos
 
 ## Equal in every cell
 
-`side-overview-ordinary`, `side-overview-busy`, `side-overview-back`, `side-overview-limit`, `side-list-ordinary`,
-`side-list-busy`, `side-overview-light`, `full-overview-busy`, `extra-side-overview-limit-light`,
+`side-overview-ordinary`, `side-overview-busy`, `side-overview-back`, `side-list-ordinary`,
+`side-list-busy`, `side-overview-light`, `full-overview-busy`,
 `extra-side-overview-busy-light`, and every frame of `side-overview-ordinary-anim` and `full-overview-busy-anim`.
 
-`side-overview-plain` and `extra-side-overview-limit-plain`: equal, once the design's colour values are read as
-the names of the terminal's 16 colours (the design draws this look with the values of one theme).
+`side-overview-plain`: equal, once the design's colour values are read as the names of the terminal's 16 colours
+(the design draws this look with the values of one theme). `extra-side-overview-limit-plain` is read the same way.
 
 `window-ordinary-bar`: equal to row 0 of the design's whole window.
 `window-ordinary-sidebar`: equal to rows 1 to 46 of it, columns 0 to 33. In a real window the sidebar is one row
@@ -36,6 +36,8 @@ whole sidebar. Its frame 0, the picture before anything happens, is not stored: 
 | `side-overview-quiet` | 22 to 35 | `It did` is its last answer as it is stored, and there is no `Open`, so the rows below stand three higher. The row `5 hours 0%` is there, as in the design: a usage window whose end has passed counts as 0% | this Claude kept its answer and no steps |
 | `side-overview-selected` | 36 to 42 | `It did` is the two newest steps it has done, the newest last, and `Open` the step it is at, one row shorter together | as in `side-overview-one` |
 | `side-overview-selected` | 31, column 6 | one half cell of the hand has the colour of the band it stands on | on the plan's list of differences added on 29 Dec 2026, not yet seen by the person. The design's picture leaves the panel's colour in that cell, a dark dot on the lighter band |
+| `side-overview-limit`, `extra-side-overview-limit-light`, `extra-side-overview-limit-plain` | 36 to 43 | the name of the Idle row stands whole on two rows, `architecture-` beside its time and `overview-page` under it, where the design cuts it beside its time (`architecture-overv… 3d`); the rows below stand one lower, into the row that the design leaves free under the usage | on the plan's list of differences of 29 and 30 Dec 2026, not yet seen by the person. A name that two rows have whole is broken over two, as a row with a figure breaks it, wherever the list has a row left over; in a list that is full it is cut as the design cuts it (`side-overview-back`) |
+| `side-overview-selected` | 41 to 43 | the same name on two rows, into one of the two rows that the design leaves free under the list | the same |
 | `side-foryou-ordinary` | 26 | `ended, kept here` where the design has `tab closed, kept here` | the program knows that a conversation ended, not that its tab was closed; the whole `conversation ended, kept here` does not fit beside the label, so it is said shorter, and still says that the thing is kept. The short form is on the plan's list of differences added on 29 Dec 2026, not yet seen by the person |
 | `full-overview-ordinary`, and its 8 frames in `full-overview-ordinary-anim` | 20 | `conversation ended, kept here` where the design has `tab closed, kept here` | the same |
 
@@ -66,5 +68,8 @@ cannot (`own-no-keyboard-no-free-row`); the keys for the next view and the whole
 (`own-keys-wider`, `own-overview-80-busy`, `own-needs-cursor`). The design's panes of 34 columns keep their last rows. And the
 free rows between Claudes without a figure: the design's busy picture has them together by status, with a free row between the
 statuses, and it has no row left over. Where rows are left over, each two of one status get a free row between them as well, all
-of them or none (`own-even-rows`, also in light, and `own-even-rows-no-keyboard`; `own-keys-wider` has it too). All of these
+of them or none (`own-even-rows`, also in light, and `own-even-rows-no-keyboard`; `own-keys-wider` has it too). And the name of a
+Claude without a figure that is too long for its row: whole on two rows where the list has a row left over (`own-name-two-rows`,
+also in light), which comes before the free rows between two of one status (`own-name-before-even-rows`), and cut beside its time
+where the list is full (`own-name-cut-full`). All of these
 are on the plan's list of differences of 29 and 30 Dec 2026, not yet seen by the person.

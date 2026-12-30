@@ -20,7 +20,8 @@
    running tests · 4 of 6
    “try the script on the last…”
 
- Idle      architecture-overv… 3d
+ Idle      architecture-       3d
+           overview-page
    “one page that explains the…”
 
  Ctrl-b a  keys to this list
