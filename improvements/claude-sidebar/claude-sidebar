@@ -1308,11 +1308,11 @@ def used_last():
     yours, seen = {one["session"]: one["tty"] for one in open_windows() if one["yours"]}, []
     for line in (tmux("list-clients", "-F", "#{session_id} #{client_activity} #{client_flags}", server=["-L", OUTER]) or "").splitlines():
         session, used, flags = line.split(" ", 2)
-        if session in yours:
-            seen.append(("focused" in flags, int(used or 0), yours[session]))
+        if session in yours:        # The time counts, and tmux's mark of the window you are in only where two have the same: a terminal that
+            seen.append((int(used or 0), "focused" in flags, yours[session]))       # never says that you left it keeps that mark for ever
     if not seen:
         return ""
-    _, used, mine = max(seen)
+    used, _, mine = max(seen)
     others = [(int(used_ or 0), name) for used_, _, name in (line.partition(" ") for line in (tmux("list-clients", "-F", "#{client_activity} #{client_name}", server=SERVER) or "").splitlines())
               if name not in yours.values()]
     return max(others)[1] if others and max(others)[0] > used else mine

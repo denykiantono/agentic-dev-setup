@@ -6010,6 +6010,16 @@ def two(w):
     until(lambda: wide(1))
     run("next")
     w.check("and so does next", lambda: narrow(1) and page(1) != "alpha:two" and page(2) == "beta:home")
+    # A terminal that never says that you left it (one on another computer, say) keeps tmux's mark of the window you are in for ever.
+    in_(2, lambda: w.type("\x1b[I"))
+    time.sleep(1.2)
+    in_(1, lambda: w.type("\x1b[I "))
+    in_(1, lambda: w.type("\x1b[O"))             # as a click on the bar of the desktop does, right before it starts go
+    time.sleep(0.2)
+    run("go", ids["alpha:two"])
+    w.check("go acts on the window that you used last, also when another one still counts as the one you are in because its terminal never said that you left",
+            lambda: page(1) == "alpha:two" and page(2) == "beta:home", 3)
+    in_(2, lambda: w.type("\x1b[O"))
 
     # both of them covered
     for number in (1, 2):
