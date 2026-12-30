@@ -6419,8 +6419,9 @@ def used(w):
     w.check("a list in a terminal of its own says after f that the width decides there", lambda: "The width decides here: from 90 columns on the list is the whole window." in w.flat())
     w.term("resize-window", "-t", "term", "-x", 120, "-y", 47)
     until(lambda: "Left for you" in w.screen())
-    time.sleep(4.2)                     # the sentence of f is gone by then
-    w.record("The width decides here" not in w.screen(), "(it no longer says so)", w.screen())
+    # The sentence of f goes after 4 seconds, with the list's next look. A fixed wait of 4.2 was too short on a slow computer: that look came later.
+    gone = until(lambda: "The width decides here" not in w.screen(), 15)
+    w.record(gone, "(it no longer says so)", w.screen())
     w.type("v")
     w.check("so does v where that list is so wide that it has the desks", lambda: "The width decides here: from 90 columns on" in w.screen())
     w.term("resize-window", "-t", "term", "-x", 34, "-y", 47)
@@ -6944,18 +6945,20 @@ def demo(w):
 
     current = []
 
-    def shown(*options, act=lambda master, text: None):
+    def shown(*options, act=lambda master, text: None, limit=60):
         """Everything that this terminal gets, each part with its time, the folders that were seen while it ran (a demo that ends at once can be gone
-        before anybody looks), those that are left, what still runs, and how it ended."""
+        before anybody looks), those that are left, what still runs, and how it ended. After `limit` seconds nothing is pressed any more, but the
+        terminal is read until the demo has ended: a program that writes to a terminal that nobody reads can wait for ever, and on a slow
+        computer a demo was still running when its time here was over. One that does not end at all is ended here, and the check says so."""
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 47, 163, 0, 0))
         start = "import fcntl, os, sys, termios\nfcntl.ioctl(0, termios.TIOCSCTTY, 0)\nos.execv(sys.executable, [sys.executable, *sys.argv[1:]])"
         run = subprocess.Popen([sys.executable, "-c", start, str(HERE / "demo.py"), *options], stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True)
         os.close(slave)
         current[:] = [run.pid]
-        parts, made, acted, end = [], set(), None, time.monotonic() + 60
-        while time.monotonic() < end:
-            if acted == "closed":
+        parts, made, acted, end, gone = [], set(), None, time.monotonic() + limit, False
+        while time.monotonic() < end + 50:      # 50: a demo that hangs while it ends is ended by its own alarm before that (END_BY_FORCE)
+            if acted == "closed" or gone:
                 if run.poll() is not None:
                     break
                 time.sleep(0.05)
@@ -6966,11 +6969,30 @@ def demo(w):
                 except OSError:                 # nobody has the other end any more
                     part = b""
                 if not part:
-                    break
+                    gone = True
+                    continue
                 parts.append((time.monotonic(), part.decode("utf-8", "replace")))
+            if time.monotonic() >= end:         # only read on
+                if run.poll() is not None:
+                    break
+                continue
             made.update(Path("/tmp").glob(f"sidebar-demo-{run.pid}-*"))         # its own: somebody can look at another demo meanwhile
             acted = acted or act(master, "".join(part for _, part in parts))
-        done = run.wait(20)
+        try:
+            done = run.wait(20 if gone or acted == "closed" else 5)
+        except subprocess.TimeoutExpired:       # ended here with what it started, so that the group goes on and the check can say what it saw
+            done = "it did not end"
+            for folder in Path("/tmp").glob(f"sidebar-demo-{run.pid}-*"):
+                for socket in folder.glob("tmux-*/*"):
+                    subprocess.run([TMUX, "-S", str(socket), "kill-server"], env=ENV, capture_output=True, timeout=15)
+            try:
+                os.killpg(run.pid, signal.SIGKILL)          # a group of its own: start_new_session above
+            except OSError:
+                pass
+            run.wait(10)
+            for folder in Path("/tmp").glob(f"sidebar-demo-{run.pid}-*"):
+                made.add(folder)
+                shutil.rmtree(folder, ignore_errors=True)
         if acted != "closed":
             os.close(master)
         running = [line for line in subprocess.run(["ps", "-A", "-ww", "-o", "args="], capture_output=True, text=True).stdout.split("\n") if f"sidebar-demo-{run.pid}" in line]
@@ -6996,54 +7018,71 @@ def demo(w):
     parts, made, left, running, done = shown("one", "--seconds", "0", act=press_q)
     w.same("with --seconds 0 it stays until the key that it names, and leaves nothing either", (len(made), left, running, "or wait" in words(parts), done), (1, [], [], False, 0))
 
-    def keys_in_the_list():
-        """Whether the keyboard is in the demo's list by now: the demo's own tmux says which pane has it. A fixed wait after Ctrl-b a was
-        too short on a slow computer: the key that followed went to the page beside the list."""
+    asked = []              # what the demo's own tmux said last about its panes: a check that fails shows it
+
+    def keyboard():
+        """Where the keyboard is in the demo by now: "list", "page", or "" as long as the demo's own tmux does not say. A fixed wait after
+        a key that moves it (Ctrl-b a to the list, Esc back to the page) was too short on a slow computer: the key that followed went to
+        the other side. The list is known as the program knows it, by the command it was started with, and by the title it gives itself."""
         for folder in Path("/tmp").glob(f"sidebar-demo-{current[0]}-*"):
             for socket in folder.glob(f"tmux-*/sidebar-demo-{current[0]}-frame"):
                 try:
-                    panes = subprocess.run([TMUX, "-S", str(socket), "list-panes", "-a", "-F", "#{pane_active} #{pane_title}"], env=ENV, capture_output=True, text=True, timeout=5).stdout
-                except (subprocess.TimeoutExpired, OSError):
-                    return False
-                return "1 Claude sidebar" in panes.split("\n")
-        return False
+                    panes = subprocess.run([TMUX, "-S", str(socket), "list-panes", "-a", "-F", "#{pane_active}\t#{pane_title}\t#{pane_start_command}"],
+                                           env=ENV, capture_output=True, text=True, timeout=5)
+                except (subprocess.TimeoutExpired, OSError) as error:
+                    asked[:] = [repr(error)]
+                    return ""
+                found = [(active, "list" if title == "Claude sidebar" or started.strip("\"' ").endswith(" list") else "page", started[:60])
+                         for active, title, started in ((line.split("\t") + ["", ""])[:3] for line in panes.stdout.split("\n") if line)]
+                asked[:] = [found or panes.stderr.strip()]          # without the titles: that of a page is the computer's name
+                return next((which for active, which, _ in found if active == "1"), "")
+        asked[:] = ["its tmux is not there"]
+        return ""
 
     def from_the_list(master, text):
         if "Usage" in text and "Esc, then Ctrl-b and q ends it" in text and not pressed:
             pressed.append("a")
             time.sleep(1)
             os.write(master, b"\x02a")
-        elif pressed == ["a"] and keys_in_the_list():
+        elif pressed == ["a"] and keyboard() == "list":
             pressed.append("f")
             os.write(master, b"f")
-        elif len(pressed) == 2 and "back to the sidebar" in words([(0, text)]):
-            for keys in (b"\x1b", b"\x02q"):
-                time.sleep(1)
-                os.write(master, keys)
+        elif pressed == ["a", "f"] and "back to the sidebar" in words([(0, text)]):
+            pressed.append("Esc")
+            time.sleep(1)
+            os.write(master, b"\x1b")
+        elif pressed == ["a", "f", "Esc"] and keyboard() == "page":         # Ctrl-b q is a key of the page's tmux: the list would not know it
+            pressed.append("q")
+            os.write(master, b"\x02q")
             return "pressed"
     pressed = []
     started = time.monotonic()
-    parts, made, left, running, done = shown("one", "--seconds", "45", act=from_the_list)
-    w.record("back to the sidebar" in words(parts) and (len(made), left, done) == (1, [], 0) and time.monotonic() - started < 40, "those keys end it from the whole window too", f"{time.monotonic() - started:.0f} seconds, {(made, left, done)}")
+    parts, made, left, running, done = shown("one", "--seconds", "90", act=from_the_list, limit=120)        # 90: its own end is far away, so the keys ended it
+    w.record("back to the sidebar" in words(parts) and (len(made), left, done) == (1, [], 0) and time.monotonic() - started < 75, "those keys end it from the whole window too",
+             f"{time.monotonic() - started:.0f} seconds, {(made, left, done)}, pressed {pressed}, its tmux said last {asked}, and the terminal ended with\n{words(parts)[-800:]}")
 
     def whole_window(master, text):
         if "changelog-script" in text and "Esc, then Ctrl-b and q ends it" in text and not wide:
             wide.append("a")
             time.sleep(1)
             os.write(master, b"\x02a")
-        elif wide == ["a"] and keys_in_the_list():
+        elif wide == ["a"] and keyboard() == "list":
             wide.append("f")
             os.write(master, b"f")
-        elif len(wide) == 2 and "Left for you" in words([(0, text)]):
-            for keys in (b"\x1b", b"\x02q"):          # it has been seen: no need to wait for the demo's own end
-                time.sleep(0.5)
-                os.write(master, keys)
+        elif wide == ["a", "f"] and "Left for you" in words([(0, text)]):
+            wide.append("Esc")                          # it has been seen: no need to wait for the demo's own end
+            time.sleep(0.5)
+            os.write(master, b"\x1b")
+        elif wide == ["a", "f", "Esc"] and keyboard() == "page":
+            wide.append("q")
+            os.write(master, b"\x02q")
             return "pressed"
     wide = []
-    parts, made, left, running, done = shown("--set", "theme=light", "--set", " motion = calm", "--set", "ends=round", "--seconds", "40", act=whole_window)
+    parts, made, left, running, done = shown("--set", "theme=light", "--set", " motion = calm", "--set", "ends=round", "--seconds", "40", act=whole_window, limit=90)
     w.record({254, 255} <= behind(parts) and not {254, 255} & dark[0] and ("\ue0b6" in words(parts), dark[1]) == (True, False) and (left, done) == ([], 0),
              "--set gives the list a setting before it starts: the light look, and round label ends", f"{behind(parts)}, without it {dark}, {(made, left, done)}")
-    w.record("back to the sidebar" in words(parts) and "Left for you" in words(parts), "and after Ctrl-b, a the key f shows the whole window there", words(parts)[-1500:])
+    w.record("back to the sidebar" in words(parts) and "Left for you" in words(parts), "and after Ctrl-b, a the key f shows the whole window there",
+             f"pressed {wide}, its tmux said last {asked}, and the terminal ended with\n{words(parts)[-1500:]}")
     parts, made, left, running, done = shown("--set", "theme=pink")
     w.record("theme can be: dark, light, plain, none" in words(parts) and (left, done) == ([], 1), "a setting that there is not is refused before anything is played", f"{(made, left, done)} {words(parts)[-600:]}")
 
@@ -7099,6 +7138,10 @@ GROUPS = {"hooks": (hooks, "list"), "map": (map_, "list"), "manage": (manage, "l
           "names": (names, "list"), "poke": (poke, "list"), "leave": (leave, "list"), "tabs": (tabs, "list"), "rows": (rows_, "list"), "facts": (facts_, "list"), "limit": (limit_, "list"), "store": (store_, "list"), "change": (change, "list"),
           "frame": (frame, "list"), "ghostty": (ghostty, "list"), "install": (install, "list"), "pictures": (pictures, "list"), "live": (live, ""), "bar": (bar, ""), "ends": (ends, ""), "whole": (whole, ""), "two": (two, "overview"), "used": (used, ""), "steady": (steady, "overview"), "ending": (ending, "overview"), "demo": (demo, "")}
 
+# Groups that run alone, after the others. This one starts hundreds of lists at once: beside it, checks of another group that measure
+# times failed on a slow computer.
+ALONE = ("ending",)
+
 
 def run_group(name):
     test, view = GROUPS[name]
@@ -7129,8 +7172,10 @@ def main(names):
             del os.environ[key]
         os.environ["HOME"] = ENV["HOME"]
         print(f"{subprocess.run([TMUX, '-V'], capture_output=True, text=True).stdout.strip()}, Python {sys.version.split()[0]}, {sys.platform}", flush=True)
-        with ThreadPoolExecutor(min(len(names), max(2, (os.cpu_count() or 2) // 2))) as pool:
-            results = list(pool.map(run_group, names))
+        beside = [name for name in names if name not in ALONE]
+        with ThreadPoolExecutor(min(max(1, len(beside)), max(2, (os.cpu_count() or 2) // 2))) as pool:
+            results = list(pool.map(run_group, beside))
+        results += [run_group(name) for name in names if name in ALONE]
     finally:
         for _ in range(30):                 # a hook's child can still be writing: a folder that is not empty must not make a run red in which every check passed
             shutil.rmtree(folder, ignore_errors=True)
