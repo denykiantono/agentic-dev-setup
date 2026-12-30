@@ -1531,7 +1531,7 @@ def moment(states, here=0):
     # What load() and facts() add to that. Nothing in it draws anything today.
     more = {"kind": "", "command": "", "sid": "", "asked": 0, "told": True, "paused": False, "until": 0, "checked": 0, "context": None, "work": "edit", "doing": "", "did": [], "step": "",
             "steps": None, "touched": [0, 0], "folder": "/srv/shop", "top": "/srv/shop", "branch": "main", "shares": "", "quiet": 0, "waits": False, "overdue": None, "moved": 0,
-            "away": False, "approved": 0, "unanswered": 0, "unseen": False, "changed": [], "asks": [], "entry": ""}
+            "away": False, "approved": 0, "unanswered": 0, "unseen": False, "was": "", "changed": [], "asks": [], "entry": ""}
     for i, state in enumerate(states):
         at, (tab, title) = min(i * 4 // len(states), len(sessions)), WORK[i]
         if at == len(sessions):
@@ -2751,7 +2751,20 @@ def store_(w):
     do("m.edit_store(data['socket'], lambda kept: kept['work'].clear(), now)")
     raced = json.loads(w.ask_program(f"json.dumps((lambda data: (m.tmux('set', '-p', '-t', '{panes['late']}', '@claude_sid', 'talk-late', server=m.SERVER), m.facts(data, time.time()), [one['name'] for one in data['store']['work']])[-1])(m.load()))"))
     w.same("what a hook writes between the look and the store counts for more", ("late" in raced, [key for key, one in kept()["work"].items() if one["name"] == "late"]), (False, []))
-    for tab in ("early", "read", "late"):
+    # an event that changes no status, such as a conversation that was made shorter, before the list has looked and after it
+    for tab, seen, last in (("folded", False, 200), ("unlooked", False, 190), ("unlooked-read", True, 180)):
+        panes[tab] = w.inner("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "alpha:", "-n", tab, "-c", work, SLEEP)
+        w.claude(panes[tab], "done", task=f"Work for {tab}", said="Did it", ago=last, seen=seen, sid="")
+        if tab == "folded":
+            w.facts()
+        fire("SessionStart", tab, source="compact")
+    found, entries = w.facts(), lambda tab: [(one["id"], one["where"]) for one in w.facts()[""]["store"]["work"] if one["name"] == tab]
+    w.same("after /compact such a Claude is there once: its work is still to check, also when the list had not looked yet, and an answer that you had read stays Your turn",
+           {tab: (found[tab]["status"], [where for _, where in entries(tab)]) for tab in ("folded", "unlooked", "unlooked-read")},
+           {"folded": ("done", ["finished"]), "unlooked": ("done", ["finished"]), "unlooked-read": ("turn", [])})
+    finish("folded", "Go on")
+    w.same("and so it is after its next finish", entries("folded"), [("talk-folded", "finished")])
+    for tab in ("early", "read", "late", "folded", "unlooked", "unlooked-read"):
         w.inner("kill-window", "-t", panes[tab])
     do("m.edit_store(data['socket'], lambda kept: kept['work'].clear(), now)")
 
@@ -3015,6 +3028,14 @@ def store_(w):
         w.same("and here nothing changed", (kept()["last"]["talk-t9"]["task"], kept()["work"]["talk-t9"]["closed"]), ("On the first tmux", 0))
         fire("UserPromptSubmit", "t11", prompt="Another one")
         fire("Stop", "t11", last_assistant_message="Two")
+        # Claudes of the version before this one, whose status claude-comeback puts back: see below. The list never saw the last one there.
+        moments = {}
+        for tab, seen, last in (("api", False, 600), ("twin", False, 600), ("guide", True, 500), ("bills", False, 400)):
+            panes[tab] = w.inner("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "alpha:", "-n", tab, "-c", work, SLEEP)
+            w.claude(panes[tab], "done", "The same title", ago=last, seen=seen, sid="")
+            moments[tab] = int(w.option(panes[tab], "since"))
+            if tab == "guide":
+                w.facts()
         w.inner("kill-server")
         until(lambda: w.inner("list-sessions") is None)
         w.session("gamma", "home", "one", folder=work)
@@ -3023,6 +3044,23 @@ def store_(w):
         panes = {"back": w.inner("list-panes", "-t", "gamma:one", "-F", "#{pane_id}")}
         fire("SessionStart", "back", source="resume", session_id="talk-t9")
         fire("Stop", "back", session_id="talk-t9", last_assistant_message="One")          # as another program does that puts the status back
+        # The process that each of them had. The one called twin had the same title and finished in the same second, but as another process.
+        for tab, pid, apart in (("api", os.getpid(), 1), ("twin", 1, 0), ("guide", os.getpid(), 1), ("bills", os.getpid(), 1)):
+            panes[tab] = w.inner("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "gamma:", "-n", tab, "-c", work, SLEEP)
+            fire("SessionStart", tab, source="resume")
+            since = moments[tab] + apart
+            w.inner("set", "-p", "-t", panes[tab], "@claude_state", "done", ";", "set", "-p", "-t", panes[tab], "@claude_since", since, ";",
+                    "set", "-p", "-t", panes[tab], "@claude_seen", since if tab == "guide" else "", ";", "set", "-p", "-t", panes[tab], "@comeback_was", f"{pid} {since}")
+        found = w.facts()
+        there = lambda *tabs: sorted((one["id"], one["where"]) for one in found[""]["store"]["work"] if one["name"] in tabs)
+        w.same("work that finished before an update and comes back after a restart is there once, with its conversation, also when the list had never seen it",
+               ([found[tab]["status"] for tab in ("api", "bills")], there("api", "bills"), [found[tab]["entry"] for tab in ("api", "bills")]),
+               (["done", "done"], [("talk-api", "finished"), ("talk-bills", "finished")], ["talk-api", "talk-bills"]))
+        w.same("an answer that you had read before the update stays Your turn then too", (found["guide"]["status"], options("checked", tab="guide"), "talk-guide" in kept()["work"]), ("turn", options("since", tab="guide"), False))
+        w.same("two Claudes are never taken for one: the entry of another process stays by itself", (len([one for one in kept()["work"].values() if not one["sid"]]), found["twin"]["entry"]), (1, "talk-twin"))
+        for tab in ("api", "twin", "guide", "bills"):
+            w.inner("kill-window", "-t", panes[tab])
+        do("m.edit_store(data['socket'], lambda kept: [kept['work'].pop(key) for key, one in list(kept['work'].items()) if key not in ('talk-t9', 'talk-t11')], now)")
         w.facts(200)
         w.same("after three minutes, what did not come back is closed, and what did is not", [kept()["work"][key]["closed"] > 0 for key in ("talk-t9", "talk-t11")], [False, True])
         w.same("and checking that reaches the living Claude", (do("m.check_work(data, 'talk-t9', now)"), options("checked", tab="back") == options("since", tab="back"), w.facts()["one"]["status"]), (True, True, "turn"))
@@ -5381,6 +5419,14 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
                     wrong += [(name, view, cols, rows, bad)] * bool(bad)
     w.record(not wrong and free > 800 and tight > 100, f"so it is in every view, at 34 and 48 columns and 12 to 60 rows: in {free} pictures the three last rows have a free row above them, over the list as a pane with one row less shows it, "
              f"and in {tight} they have none, because the list would then give way further, show less, say less of what a Claude asks, show a thing in part, or leave its last band open", "\n".join(map(str, wrong[:8])))
+    wrong = []
+    for name, rows, view, on, header in product(sorted(file.stem for file in MOMENTS.glob("*.json")), (1, 2), ("overview", "list", "foryou"), (False, True), (False, True)):
+        try:
+            text = v.picture(dict(kept(name), keyboard=on), 34, rows, view, "dark", "still", header=header).text()
+            wrong += [(name, rows, view, on, header, len(text))] * (len(text) != rows)
+        except Exception as error:
+            wrong.append((name, rows, view, on, header, repr(error)))
+    w.record(not wrong, "every moment can be drawn in a pane of one row and of two, in every view, with the keyboard in it and elsewhere", f"{len(wrong)}: " + "\n".join(map(str, wrong[:8])))
     lists = {cols: v.picture(elsewhere("ordinary"), cols, 30, "list", "dark", "still").text() for cols in (24, 28, 34)}
     w.same("so the last card of a List that scrolls is closed above the row that says what is below", [line.rstrip() for line in lists[34][25:28]], ["▀" * 34, " ↓ 2 Claudes below", " Ctrl-b a  keys to this list"])
     w.same("and the row that names the key to the list has fewer words in a narrower pane, before one is cut", [lists[cols][27].strip() for cols in (28, 24)], ["Ctrl-b a  keys to the list", "Ctrl-b a  keys here"])

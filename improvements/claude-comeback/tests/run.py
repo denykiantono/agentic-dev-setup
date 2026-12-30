@@ -353,6 +353,8 @@ def basics(folder):
     record(until(lambda: w.option(mine["pane"], "@claude_state") == "done") and w.option(mine["pane"], "@claude_said") == "Done. The login page works again."
            and w.option(mine["pane"], "@claude_task") == "Fix the login page", "the sidebar shows the finished one as Finished again, with what Claude said",
            [w.option(mine["pane"], o) for o in ("@claude_state", "@claude_said", "@claude_task")])
+    same("and it notes on that tab which process finished then, and when: by that the sidebar knows work again that has no conversation there",
+         w.option(mine["pane"], "@comeback_was"), f"{A['pid']} {w.option(mine['pane'], '@claude_since')}")
     record(until(lambda: w.option(other["pane"], "@claude_state") == "needs") and w.option(other["pane"], "@claude_why") == CUT_OFF,
            "and the one that was cut off under Needs you, saying so", [w.option(other["pane"], o) for o in ("@claude_state", "@claude_why")])
     same("the mark it used for that is gone again", [w.option(s["pane"], "@comeback_id") for s in back], ["", ""])

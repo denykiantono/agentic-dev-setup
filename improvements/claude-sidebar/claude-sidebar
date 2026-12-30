@@ -843,7 +843,9 @@ def hook():
                       kind=rec["kind"] if new[0] == "needs" and rec.get("kind") in ("permission", "question") else None,
                       paused=1 if rec.get("until") else None, until=rec.get("until") or None, cmd=packed(rec["command"]) if rec.get("command") else None)
     values = {**dict.fromkeys(emptied(FACTS, *happened)), **{key: value for key, value in values.items() if value is not None}}
-    if what != "end" and sid != old["sid"]:
+    # Finished work of the version before this one has no conversation yet. It gets one together with its entry in the store, see remember(), so
+    # not from an event that changes no status: a pane that has one is not looked at as old any more.
+    if what != "end" and sid != old["sid"] and (new or old["sid"] or old["state"] != "done"):
         values["sid"] = sid
     note(happened)
     cmd = []
@@ -1626,7 +1628,7 @@ FIELDS = ["pane_id", "session_id", "window_id", "session_name", "window_index", 
           "pane_active", "window_zoomed_flag", "@claude_state", "@claude_since", "@claude_seen", "@claude_pid", "@claude_why", "@claude_task",
           "@claude_said", "host", "pane_title", "automatic-rename", "@claude_sid", "@claude_kind", "@claude_cmd", "@claude_asked", "@claude_task_old",
           "@claude_paused", "@claude_until", "@claude_checked", "@claude_context", "pane_current_path",
-          "@claude_answered", "@claude_changed", "@claude_away"]
+          "@claude_answered", "@claude_changed", "@claude_away", "@comeback_was"]
 SERVER_FIELDS = ["socket_path", "pid", "start_time", "@claude_usage_5h", "@claude_usage_5h_until", "@claude_usage_week", "@claude_usage_week_until"]
 
 NEWS = 30                   # seconds. What happened longer ago is not announced: after a restart yesterday's answers are no news
@@ -1746,6 +1748,7 @@ def load(mine=""):
         # takes this mark away, so it is never about the one before.
         checked = number(p["@claude_checked"])
         checked = number(p["@claude_since"]) if checked and abs(number(p["@claude_since"]) - checked) <= 2 else checked
+        was, _, then = p["@comeback_was"].partition(" ")            # claude-comeback put this finish back, and the Claude was this process then
         if known == "needs" and not (p["@claude_kind"] or p["@claude_sid"] or p["@claude_why"].startswith(("stopped: ", LIMIT))):
             p["@claude_kind"] = "question"          # stored by an older version, which did not say whether it asks something
         # stored: what the pane says. state: what the others who ask hear. What you are done with is idle for them: they must not call you for it.
@@ -1762,7 +1765,7 @@ def load(mine=""):
             "asked": number(p["@claude_asked"]), "folder": p["pane_current_path"], "told": bool(p["@claude_state"]),
             "stored": stored, "away": away, "approved": approved, "unanswered": unanswered,
             "unseen": stored == "done" and bool(checked) and str(checked) == p["@claude_since"] and p["@claude_seen"] != p["@claude_since"], "changed": [int(n) for n in p["@claude_changed"].split()] if re.fullmatch(r"\d+ \d+ \d+", p["@claude_changed"]) else [],
-            "paused": paused, "until": until if paused else 0, "overdue": overdue, "checked": checked,
+            "paused": paused, "until": until if paused else 0, "overdue": overdue, "checked": checked, "was": was if then == p["@claude_since"] else "",
             "context": number(p["@claude_context"].rpartition(" ")[2]) if p["@claude_sid"] and p["@claude_context"].rpartition(" ")[0] == p["@claude_sid"] else None,
             "task": short_paths(p["@claude_task"]), "said": short_paths(p["@claude_said"]),
             "since": int(p["@claude_since"] or 0) if known else 0,
@@ -1903,15 +1906,21 @@ def facts(data, now):
 
 def from_before(data, kept, now):
     """Work that finished under a version before this one, which kept nothing about it: only the pane tells of it, and names no conversation. What
-    you had read then was Your turn there and stays so, and the rest is work to check like any other."""
-    old = [a for a in data["agents"] if a["stored"] == "done" and not a["sid"] and a["why"] != STOPPED and a["checked"] != a["since"]
-           and now - a["since"] < KEEP and f"{a['target']}:{a['pid']}" not in kept["work"]]
-    for a in [a for a in old if a["state"] == "turn"]:
+    you had read then was Your turn there and stays so, and the rest is work to check like any other.
+    After a restart claude-comeback puts such a finish back on another pane, which does name the conversation, and says which process it was of."""
+    key = lambda a: a["sid"] or f"{a['target']}:{a['pid']}"
+    old = [a for a in data["agents"] if a["stored"] == "done" and (not a["sid"] or a["was"] and a["sid"] not in kept["last"]) and a["why"] != STOPPED and a["checked"] != a["since"]
+           and now - a["since"] < KEEP and key(a) not in kept["work"]]
+
+    def before(a, kept):
+        """Its entry from before that restart. One process that finished in one moment is one Claude, so this never takes two for one."""
+        return next((id for id, one in kept["work"].items() if a["was"] and not one["sid"] and one["pid"] == a["was"] and abs(one["since"] - a["since"]) <= 2), None)
+    for a in [a for a in old if a["state"] == "turn" and not before(a, kept)]:
         pane, since = a["target"], a["since"]
         if change_if(pane, f"#{{&&:#{{==:#{{@claude_since}},{since}}},#{{==:#{{@claude_state}},done}}}}", f"set -p -t {pane} @claude_checked {since}"):
             a["checked"] = since
             a["status"] = standing(a, now)
-    old = [a for a in old if a["state"] == "done"]
+    old = [a for a in old if a["state"] == "done" or before(a, kept)]
     if not old:
         return False
 
@@ -1919,9 +1928,9 @@ def from_before(data, kept, now):
         # A hook writes the pane first and the store after it, so what the pane says now, with the store in hand, is not behind it.
         still = (tmux("list-panes", "-a", "-F", "#{pane_id} #{@claude_pid} #{@claude_since} #{@claude_state} #{@claude_sid}", server=SERVER) or "").splitlines()
         for a in old:
-            if f"{a['target']} {a['pid']} {a['since']} done " in still:
-                kept["work"][f"{a['target']}:{a['pid']}"] = {**WORK, "pane": a["target"], "server": data["server"], "pid": a["pid"], "since": a["since"], "asked": a["asked"], "name": tidy(a["name"]),
-                                                             "title": tidy(a["title"]), "project": tidy(a["session"]), "top": a["top"]}
+            if f"{a['target']} {a['pid']} {a['since']} done {a['sid']}" in still:
+                known = kept["work"].pop(before(a, kept), None) or {**WORK, "since": a["since"], "asked": a["asked"], "name": tidy(a["name"]), "title": tidy(a["title"]), "project": tidy(a["session"]), "top": a["top"]}
+                kept["work"][key(a)] = {**known, "sid": a["sid"], "pane": a["target"], "server": data["server"], "pid": a["pid"], "ended": "", "closed": 0}
     return edit_store(data["socket"], change, now)
 
 

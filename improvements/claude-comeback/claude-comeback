@@ -450,7 +450,7 @@ def hook():
                 if old.get("at_save"):          # until the next save, a second restart rebuilds the same tabs: the place still holds
                     rec.setdefault("at_save", old["at_save"])
                 if row["@comeback_id"] == sid:
-                    status = dict(rec)
+                    status = dict(rec, was=old.get("pid"))
         rec.update(place(row), id=sid, pid=pid, last_alive=now, ended=None, ended_by_user=False, closed=False,
                    transcript=str(ev.get("transcript_path") or rec.get("transcript") or ""))
         prompt = str(ev.get("prompt") or "").strip()
@@ -510,6 +510,8 @@ def show_status(pane, pid, rec):
                 put("said", ours)
             if rec.get("seen"):
                 put("seen", rec["ended_turn_at"])
+            if rec.get("was"):          # the sidebar can have work of this finish that names no conversation, only the process: see from_before() there
+                cmd.append(["set", "-p", "-t", pane, "@comeback_was", f"{rec['was']} {rec['ended_turn_at']}"])
         tmux(*[word for one in cmd for word in one + [";"]][:-1])
     finally:
         os._exit(0)

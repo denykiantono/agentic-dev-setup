@@ -2383,7 +2383,8 @@ def picture(moment, cols, rows, view="overview", theme="dark", motion="lively", 
             freer.follow, freer.hold = c.follow, c.hold
             draw(freer, 1)
             in_view = lambda page: {(what, y1 - y0 if what in page.short else 0) for y0, y1, what in page.spans}       # a short form says as much as before
-            closed = lambda page: page.cells[page.low - 1 - (page.shown < page.most)][0][0] == "▀"         # the last band has its lower half row
+            above = lambda page: page.low - 1 - (page.shown < page.most)
+            closed = lambda page: above(page) >= 0 and page.cells[above(page)][0][0] == "▀"         # the last band has its lower half row. A pane of one row or two has no such row
             if (freer.way, freer.edges, freer.part) == (c.way, c.edges, 0) and in_view(freer) == in_view(c) and closed(freer) >= closed(c):
                 c = freer
     c.window(c.rows)
