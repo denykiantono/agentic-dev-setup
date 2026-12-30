@@ -110,7 +110,7 @@ tmux source-file ~/.tmux.conf
 
 ## Requirements
 
-tmux 3.4 or newer and Python 3.9. The sidebar and Claude comeback add their lines when they are installed.
+tmux 3.4 or newer, and Python 3.9 or newer at `/usr/bin/python3` (on a Mac it comes with `xcode-select --install`). The sidebar and Claude comeback add their lines when they are installed.
 
 ## Checking it
 

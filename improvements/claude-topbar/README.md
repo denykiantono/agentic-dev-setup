@@ -15,7 +15,7 @@
 | Grey, asleep: **All quiet** | Nobody works or waits. **No Claude open** when there is none at all |
 | Grey: **Cannot read the list** | Reading it failed three times. It is tried again every half a minute; `claude-sidebar watch` in a terminal shows what is wrong. If the bar says **claude-sidebar is not installed** or **claude-sidebar is too old** instead, run `./install claude-sidebar` |
 
-The list has the same words and colours as the sidebar, most urgent first. Each card says what the conversation is about, the start of the answer (two lines) or of the question (three lines), then the session and tab, the status and since when. A blue "here" instead of the time marks the tab you are in. A click on a card brings Ghostty to the front on that Claude; if that fails, for example because its tab was just closed, a notification says so. At the bottom you choose the dance: **Calm** or **Lively**.
+The list has the sidebar's words and colours, most urgent first, but not Paused: a Claude that waits for a usage limit counts as Working here. Each card says what the conversation is about, the start of the answer (two lines) or of the question (three lines), then the session and tab, the status and since when. A blue "here" instead of the time marks the tab you are in. A click on a card brings Ghostty to the front on that Claude; if that fails, for example because its tab was just closed, a notification says so. At the bottom you choose the dance: **Calm** or **Lively**.
 
 **Finished** goes away here once you have opened the answer. In the sidebar it stays until you check the work with `x`; work that you checked there counts as idle here.
 

@@ -4,6 +4,8 @@
 
 **What it does:** it puts a list at the left of your terminal that is always there. For every Claude it says what it is doing, what it needs from you, and since when. It also keeps what a Claude left for you after its tab is closed, and notifies you when you are in another app.
 
+All commands on this page that name a file of this repo are for its top folder.
+
 To look at it first, with made-up Claudes (see [Trying it without installing](#trying-it-without-installing)):
 
 ```sh
@@ -16,7 +18,7 @@ To install it, or to update it:
 ./install claude-sidebar
 ```
 
-After installing, quit Ghostty completely and open it again: the sidebar opens by itself in its first window. In another Ghostty window, and in any other terminal, type `claude-sidebar` when you want it.
+After an update, do what the last lines of the installer say. After installing it for the first time, quit Ghostty completely and open it again: the sidebar opens by itself in its first window. In another Ghostty window, and in any other terminal, type `claude-sidebar` when you want it.
 
 To take it out again:
 
@@ -30,6 +32,7 @@ A few words that this page uses:
 
 - **Session, tab, pane:** tmux calls a group of tabs a *session* and a tab a *window*. A *pane* is one part of a tab that you split. The list shows a session as a project, with its tabs under it.
 - **Prefix:** the key that you press before a tmux key. It is `Ctrl-b`, unless you chose another. This page writes `Ctrl-b`; the last rows of the list name yours. `Ctrl-b a` means: press Ctrl-b, let go, press a.
+- **Your page:** the part of the window at the right of the list, where your tabs and Claudes are.
 - **Hook:** a command that Claude Code runs by itself when something happens, for example when it finishes. This is how the list knows.
 
 ## What you see
@@ -98,9 +101,11 @@ From the top down: who needs you, then what is in For you, then what is finished
 
 `status not known` stands with a Claude that was already open when you installed the sidebar. It gets a status with its next message.
 
-**Blue only ever means "you are here"**, and that is also the word `here`: the tab that is in front of you.
+**Blue only ever means "you are here"**: the word `here` stands at the tab that is in front of you, and in the List a blue bar at the left marks the row that the keyboard is on. A row that needs you has a bright bar there instead. With more than six Claudes, the looks dark and light mark that row with a lighter band only.
 
-Yellow words are a warning: `quiet for 12m` when a busy Claude has shown no sign of life for ten minutes or more, and `same folder as …` when two Claudes are in the same Git checkout, or in the same folder outside Git. That counts Claudes that work, are paused or need you, whether or not they change files there.
+These are the colours of the looks dark and light. In the look `plain`, Needs you is a yellow label and Paused is white: see [Settings](#settings).
+
+Yellow words under a Claude are a warning: `quiet for 12m` when a busy Claude has shown no sign of life for ten minutes or more, and `same folder as …` when two Claudes are in the same Git checkout, or in the same folder outside Git. That counts Claudes that work, are paused or need you, whether or not they change files there.
 
 **List** has every session with its tabs, always in the same order, also the tabs without a Claude. Each Claude has its tab number, its name, its status and since when. Up to six Claudes get a card with more about them.
 
@@ -306,7 +311,7 @@ They are in `~/.config/claude-sidebar/settings`, one `name = value` on a line, w
 
 | Name | Values, the default first | What it does |
 | --- | --- | --- |
-| `theme` | `dark`, `light`, `plain`, `none` | The colours. `plain` uses the 16 colours of your own terminal and no filled areas. `none` uses no colour at all. With the variable `NO_COLOR` set you also get `none`, unless you chose a theme here. |
+| `theme` | `dark`, `light`, `plain`, `none` | The colours. `plain` uses the 16 colours of your own terminal. Needs you is yellow there and Paused is white, and the only filled areas are that label and, in the List and For you, the row that the keyboard is on. `none` uses no colour at all. With the variable `NO_COLOR` set you also get `none`, unless you chose a theme here. |
 | `motion` | `lively`, `calm`, `still` | How much the figures move. `still` stops all of it. |
 | `ends` | `auto`, `round`, `square` | The ends of the coloured labels, such as Needs you. See below. |
 | `for_you` | `off`, `on` | Whether each Claude is told to leave you a list. See [For you](#for-you). |
@@ -337,7 +342,7 @@ Everything in the list comes from Claude Code, tmux or Git. No model writes a su
 - **The changes:** at your request the program notes what the files are like, through a copy of Git's index. What you had staged stays as it is. The noted files are kept in the repository's own store, which Git cleans by itself.
 - **`Ctrl+Shift+T`, `Ctrl+Tab` and `Ctrl+Shift+Tab`** work in two steps: Ghostty sends a code for the key, and tmux acts on it. So that `Ctrl+Shift+T` and `Ctrl+Shift+Tab` also arrive with a newer tmux, the installer switches on `extended-keys`, a tmux setting, where it is off.
 - **What the installer changes:** it adds lines to your settings of tmux and Ghostty, and hooks to the settings of Claude Code: in `~/.claude`, or in the folder that the variable `CLAUDE_CONFIG_DIR` of your shell names. It says so when that variable names a folder that it cannot use, or when the settings of Claude Code name another one. Uninstalling takes the hooks out of every folder that it put them in. A line, key or hook of your own that only names the sidebar stays, and uninstalling says which those are. Every file is copied to the backups first. Two of the lines for Ghostty change something outside the sidebar too: Ghostty no longer asks before it closes a window (`confirm-close-surface = false`), and on a Mac it quits when its last window is closed (`quit-after-last-window-closed = true`).
-- **After an update:** `claude-sidebar reload` starts the open lists again, and `tmux source-file ~/.tmux.conf` loads the keys. Then close the window (on a Mac, quit Ghostty) and open it again.
+- **After an update:** `claude-sidebar reload` starts the open lists again, and `tmux source-file ~/.tmux.conf` loads the keys. Only if something still looks wrong after that, close the window (on a Mac, quit Ghostty) and open it again. If you had the version that had no `For you` yet, some letters in the list do something else now: `x` marks work as checked (`X` closes), `d` shows the changes, `n` goes to the next who needs you, and `s` makes a session. Work that finished before the update is kept as work to check, but for answers that you had already looked at: those stay Your turn.
 
 For scripts, and for the other parts of this kit:
 
@@ -354,10 +359,9 @@ For scripts, and for the other parts of this kit:
 `claude-sidebar draw --help` lists its options: the view, the size, the look, the movement, the row that the keyboard is on, and only words without colours. The pictures on this page were made with it:
 
 ```sh
-cd improvements/claude-sidebar
-python3 claude-sidebar draw --view overview --size 34x44 --text < tests/moments/ordinary.json
-python3 claude-sidebar draw --view wide --size 110x34 --text < tests/moments/ordinary.json
-python3 claude-sidebar draw --view overview --size 34x36 --cursor %4 --text < tests/moments/back.json
+python3 improvements/claude-sidebar/claude-sidebar draw --view overview --size 34x44 --text < improvements/claude-sidebar/tests/moments/ordinary.json
+python3 improvements/claude-sidebar/claude-sidebar draw --view wide --size 110x34 --text < improvements/claude-sidebar/tests/moments/ordinary.json
+python3 improvements/claude-sidebar/claude-sidebar draw --view overview --size 34x36 --cursor %4 --text < improvements/claude-sidebar/tests/moments/back.json
 ```
 
 ## Why it is the way it is
@@ -465,7 +469,7 @@ So the key is delivered. The keyboard does not arrive because the frame's tmux d
 **How the key works.** `tmux.conf` in this folder binds it:
 
 ```
-bind a run-shell -b "$HOME/.local/bin/claude-sidebar focus #{client_tty}"
+bind -N "Claude sidebar: keyboard to the list, and back" a run-shell -b "$HOME/.local/bin/claude-sidebar focus #{client_tty}"
 ```
 
 `focus()` in `claude-sidebar` asks the tmux around the sidebar (the frame) for its panes. It takes the window in which your page has the terminal that it was given: `pane_tty` has to equal `client_tty`. There it runs `select-pane` on the pane of the list, and sends the list the sign that the keyboard came. When it finds no such window it shows `The sidebar is not open here. Run: claude-sidebar`.
@@ -481,19 +485,15 @@ bind a run-shell -b "$HOME/.local/bin/claude-sidebar focus #{client_tty}"
    tmux -S FRAME_SOCKET list-panes -a -F '#{pane_tty} #{pane_active} #{pane_start_command}'
    ```
 
-   When both answer, the terminal in the first answer has to be the `pane_tty` of the pane that is not the list. When the second one does not answer, look at its process. This prints two process ids, one on a line, the server and the program that shows it in your window:
+   When both answer, the terminal in the first answer has to be the `pane_tty` of the pane that is not the list. When the second one does not answer, look at its process. This prints a line for each process that has to do with it:
 
    ```sh
-   pgrep -f 'sidebar-demo-.*-frame'
+   ps -A -ww -o pid,ppid,stat,%cpu,command | grep '[s]idebar-demo-.*-frame'
    ```
 
-   Their commands are the same. The server is the one with 1 under `PPID`, because it cut itself loose from the program that started it:
+   There are at least two: the server, and the program that shows it in your window, with the same command. While the server does not answer there is also a command of the list that waits for it, with a new id every few seconds. The server is the one with 1 under `PPID`, the second number, because it cut itself loose from the program that started it.
 
-   ```sh
-   ps -o pid,ppid,stat,%cpu -p ID1,ID2
-   ```
-
-   `%CPU` says whether it spins or waits. `sample`, which comes with macOS, says where it is stuck:
+   The fourth, `%CPU`, says whether it spins or waits. `sample`, which comes with macOS, says where it is stuck:
 
    ```sh
    sample SERVER_ID 5

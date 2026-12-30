@@ -16,7 +16,8 @@ For other programs and for tmux keys:
                               state, session, tab number, tab name and title, with a tab between them
   claude-sidebar tab N        open tab number N of the session you are in, or say that there is none
   claude-sidebar poke         you went to another tab: let the list show that at once
-  claude-sidebar changes ID   show what is different in its files since your request, in the program that Git shows long texts with
+  claude-sidebar changes ID   show what is different in its files since you last checked its work,
+                              in the program that Git shows long texts with
   claude-sidebar draw         draw the list once, from a moment given as JSON on stdin: for the checks and for pictures.
                               draw --help lists what it understands
 
@@ -27,7 +28,7 @@ In the sidebar:
   n               go to the next Claude that needs you, the longest wait first
   u               go to whoever is up next: Needs you, then Finished, and last what you have looked at
                   but not checked, or stopped
-  d               the changes in its files since your request
+  d               the changes in its files since you last checked its work
   x               done with it: finished work is checked, and any other Claude is put away
                   until it needs you. On one that you put away, in the List, x brings it back
   X               close it. This always asks first, and only y closes
@@ -68,6 +69,7 @@ WIDTH = 34
 SIDE_ENV = ["-e", "CLAUDE_SIDEBAR_FRAME=1"] + (["-e", "CLAUDE_SIDEBAR_SERVER=" + SERVER[1]] if SERVER else [])
 # macOS has no /proc, so processes are looked up with ps there. CLAUDE_SIDEBAR_PS=1 tests that on Linux.
 PROC = os.path.isdir("/proc/self") and not os.environ.get("CLAUDE_SIDEBAR_PS")
+PROGRAM = os.path.abspath(__file__)
 
 
 def tmux(*args, server=()):
@@ -648,7 +650,11 @@ def store_file(socket):
 
 
 def edit_store(socket, change, now, create=True):
-    """Change the store: change gets what is in it. What is too old goes in the same step. False when it could not be written."""
+    """Change the store: change gets what is in it. What is too old goes in the same step. False when it could not be written, and when this
+    program itself is gone: it was uninstalled while a list was open, and what was deleted then must not come back."""
+    if not os.path.exists(PROGRAM):
+        return False
+
     def edit(found):
         kept, before = shaped(found, now), json.dumps(shaped(found))
         change(kept)
@@ -865,10 +871,13 @@ def remember(socket, pane, pid, sid, rec, old, place, new, now):
         # waited is not known, because what it does next can have taken an hour.
         waited = max(0, (number(old["answered"]) or (now if old["kind"] == "question" else 0)) - since)
     finish = what == "stop" and new[0] == "done"
-    if not (waited or finish or what in ("start", "end")):
+    unnamed = f"{pane}:{pid}" if sid and not old["sid"] and old["pid"] == pid else ""       # it was open before an update: its work, if any, gets its conversation now
+    if not (waited or finish or unnamed or what in ("start", "end")):
         return
 
     def change(kept):
+        if unnamed and unnamed in kept["work"]:
+            kept["work"][key] = {**kept["work"].pop(unnamed), "sid": sid}
         there = kept["work"].get(key)
         if waited:
             count(kept, now, "waited", waited)
@@ -1146,7 +1155,7 @@ def changed_since(one, socket):
         found = git.different(base)
     except (NoSize, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
         return "No changes to show: Git could not say what is different.", None, None, None
-    return "" if found[0] or found[1] else "Nothing is different since its request.", git, base, found
+    return "" if found[0] or found[1] else "Nothing is different since you last checked its work.", git, base, found
 
 
 def change_parts(git, base, found, colours):
@@ -1892,11 +1901,38 @@ def facts(data, now):
         pass
 
 
+def from_before(data, kept, now):
+    """Work that finished under a version before this one, which kept nothing about it: only the pane tells of it, and names no conversation. What
+    you had read then was Your turn there and stays so, and the rest is work to check like any other."""
+    old = [a for a in data["agents"] if a["stored"] == "done" and not a["sid"] and a["why"] != STOPPED and a["checked"] != a["since"]
+           and now - a["since"] < KEEP and f"{a['target']}:{a['pid']}" not in kept["work"]]
+    for a in [a for a in old if a["state"] == "turn"]:
+        pane, since = a["target"], a["since"]
+        if change_if(pane, f"#{{&&:#{{==:#{{@claude_since}},{since}}},#{{==:#{{@claude_state}},done}}}}", f"set -p -t {pane} @claude_checked {since}"):
+            a["checked"] = since
+            a["status"] = standing(a, now)
+    old = [a for a in old if a["state"] == "done"]
+    if not old:
+        return False
+
+    def change(kept):
+        # A hook writes the pane first and the store after it, so what the pane says now, with the store in hand, is not behind it.
+        still = (tmux("list-panes", "-a", "-F", "#{pane_id} #{@claude_pid} #{@claude_since} #{@claude_state} #{@claude_sid}", server=SERVER) or "").splitlines()
+        for a in old:
+            if f"{a['target']} {a['pid']} {a['since']} done " in still:
+                kept["work"][f"{a['target']}:{a['pid']}"] = {**WORK, "pane": a["target"], "server": data["server"], "pid": a["pid"], "since": a["since"], "asked": a["asked"], "name": tidy(a["name"]),
+                                                             "title": tidy(a["title"]), "project": tidy(a["session"]), "top": a["top"]}
+    return edit_store(data["socket"], change, now)
+
+
 def kept_for_you(data, now):
     """What the store says, for the list. Only the list notices that a tab is closed: no hook tells that."""
     path = store_file(data["socket"])
     found = read_again(path)[0]
     kept = shaped(found)
+    if from_before(data, kept, now):
+        found = read_again(path)[0]
+        kept = shaped(found)
     living = {a["sid"] for a in data["agents"] if a["sid"]}
 
     def gone(one, server, panes):

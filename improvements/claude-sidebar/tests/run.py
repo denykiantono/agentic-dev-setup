@@ -154,9 +154,10 @@ class Window:
             self.inner("new-window", "-d", "-t", name + ":", "-n", tab, run)
 
     def claude(self, pane, state, title=None, ago=0, why="", task="", said="", seen=False, command="", **more):
-        """A stand-in for a Claude with this status. More are other facts that a hook keeps on the pane: sid, kind, paused, until and so on."""
+        """A stand-in for a Claude with this status. More are other facts that a hook keeps on the pane: sid, kind, paused, until and so on.
+        A finished one has a conversation: without one, the list takes it for one of the version before this one."""
         since = int(time.time()) - ago
-        values = {"why": why, "task": task, "said": said, "pid": os.getpid(), "since": since, "seen": since if seen else "",
+        values = {"why": why, "task": task, "said": said, "pid": os.getpid(), "since": since, "seen": since if seen else "", "sid": f"talk-{pane}" if state == "done" else "",
                   "cmd": base64.b64encode(command.encode()).decode(), **more, "state": state}
         args = []
         for key, value in values.items():
@@ -2729,6 +2730,29 @@ def store_(w):
     fire("Interrupt", "t4", source="user")
     w.same("one that you stopped yourself has nothing to check", (status("t4"), do(f"m.check_work(data, '{panes['t4']}', now)"), "talk-t4" in kept()["work"]), ("turn", False, False))
 
+    # A Claude of the version before this one: nothing on its pane names a conversation, and its finish is not in the store
+    for tab, seen, last in (("early", False, 600), ("read", True, 500), ("shut", False, 400), ("late", False, 300)):
+        panes[tab] = w.inner("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "alpha:", "-n", tab, "-c", work, SLEEP)
+        w.claude(panes[tab], "done", task=f"Work for {tab}", said="Did it", ago=last, seen=seen, sid="")
+    before, known = today(), f"{panes['early']}:{os.getpid()}"
+    found = w.facts()
+    w.same("work that finished before an update is to check too: in For you, on its row and in the counts, and it counts for no day",
+           ({tab: (found[tab]["status"], shelf().get(tab)) for tab in ("early", "shut")}, found["early"]["entry"], today(), {key: kept()["work"].get(known, {}).get(key) for key in ("since", "project", "title")}),
+           ({"early": ("done", "finished"), "shut": ("done", "finished")}, known, before, {"since": int(options("since", tab="early")[0]), "project": "alpha", "title": "Work for early"}))
+    w.same("and one whose answer you had read then stays Your turn", (status("read"), options("checked", tab="read") == options("since", tab="read"), "read" in shelf()), ("turn", True, False))
+    w.inner("kill-window", "-t", panes["shut"])
+    w.same("when its tab is closed it stays", shelf().get("shut"), "closed")
+    fire("UserPromptSubmit", "early", prompt="Go on")
+    w.same("the next request gives that work its conversation: it is at work again, and nothing else is kept", (shelf().get("early"), "talk-early" in kept()["work"], known in kept()["work"]), ("working", True, False))
+    fire("Stop", "early", last_assistant_message="Did more")
+    w.same("and its next finish takes the place of the one before", ([key for key, one in kept()["work"].items() if one["name"] == "early"], status("early")), (["talk-early"], "done"))
+    do("m.edit_store(data['socket'], lambda kept: kept['work'].clear(), now)")
+    raced = json.loads(w.ask_program(f"json.dumps((lambda data: (m.tmux('set', '-p', '-t', '{panes['late']}', '@claude_sid', 'talk-late', server=m.SERVER), m.facts(data, time.time()), [one['name'] for one in data['store']['work']])[-1])(m.load()))"))
+    w.same("what a hook writes between the look and the store counts for more", ("late" in raced, [key for key, one in kept()["work"].items() if one["name"] == "late"]), (False, []))
+    for tab in ("early", "read", "late"):
+        w.inner("kill-window", "-t", panes[tab])
+    do("m.edit_store(data['socket'], lambda kept: kept['work'].clear(), now)")
+
     # put away
     away = lambda tab, more="": do(f"m.put_away(data, '{panes[tab]}')" + more)
     w.same("a Claude that you do not need now can be put away", (away("t4"), options("away", tab="t4"), w.facts()["t4"]["away"], w.facts()["t4"]["status"], watched()["t4"]), ("", (str(os.getpid()),), True, "turn", "idle"))
@@ -3678,6 +3702,19 @@ def install(w):
     plain = lambda *what: subprocess.run([sys.executable, "-c", alone, str(TOOL / "install.py"), *what], env=dict(ENV, HOME=str(folder), PATH=ENV["PATH"].replace(ENV["HOME"] + "/.local/bin", "/nowhere")), capture_output=True, text=True).stdout
     said = plain(), plain("uninstall")
     w.record("To see it: open a terminal and type claude-sidebar." in said[0] and "Removed" in said[1] and not any("uit Ghostty" in one for one in said), "and its last lines do not tell you to quit a Ghostty that is not there", "\n".join(said))
+    folder, run = home("last-lines", SETUP_SYSTEM="Linux")
+    program, load_ = folder / ".local/bin/claude-sidebar", "claude-sidebar reload ; tmux source-file ~/.tmux.conf"
+    last = lambda: run().stdout.split("\n\n", 1)[-1].splitlines()
+    fresh = last()
+    program.write_text("#!/usr/bin/python3\n# the version before the file that draws\n")
+    (program.parent / "claude-sidebar-views.py").unlink()
+    first = last()
+    program.write_text(program.read_text() + "# another version\n")
+    second = last()
+    letters = [any(re.search(r"\bx marks .*X closes.*\bd shows .*\bn goes .*\bs makes ", line) for line in lines) for lines in (fresh, first, second)]
+    w.same("after an update its last lines begin with what loads it into the open windows, and a first install begins with opening the terminal",
+           [(load_ in lines[0], lines[0].startswith("To see it: "), any(load_ in line for line in lines)) for lines in (fresh, first, second)], [(False, True, True), (True, False, True), (True, False, True)])
+    w.same("only an update from the version with other letters says which letters do something else now, and so does the README", (letters, "`x` marks work as checked" in (TOOL / "README.md").read_text(encoding="utf-8")), ([False, True, False], True))
     line = 'export PATH="$HOME/.local/bin:$PATH"'
     w.record(line in said[0] and line in (TOOL / "README.md").read_text(encoding="utf-8"), "where ~/.local/bin is not on the PATH it gives the line that adds it, and so does the README", said[0])
 
@@ -6613,7 +6650,7 @@ def used(w):
         w.type("q")
         w.check("and q in it closes the box", lambda: "Changes of" not in w.screen())
     w.keyboard()
-    for name, says in (("checkout-tests", "Nothing is different since its request."), ("architecture-", "they are counted from your request until you check the work.")):
+    for name, says in (("checkout-tests", "Nothing is different since you last checked its work."), ("architecture-", "they are counted from your request until you check the work.")):
         if not w.in_sidebar():
             w.keyboard()
         w.go_to(name)
@@ -6825,9 +6862,26 @@ def used(w):
     w.check("and one that starts to need you", lambda: re.search("Needs you +changelog-script", w.left()))
     time.sleep(1.5)
     w.record("Update not complete." in w.left() and w.width() == 34, "and neither of them ends the list", w.screen())
+
     views_.write_text(whole)
     subprocess.run([w.program, "reload"], env=w.env)
     w.check("after the whole update it is itself again", lambda: w.view() == "Overview" and "Update" not in w.left())
+
+    # uninstalled while the list is open
+    if not w.in_sidebar():
+        w.keyboard()
+    state, lists = w.home / ".local/state/claude-sidebar", family(w.frame("list-panes", "-a", "-F", "#{pane_pid}").split())
+    there = state.exists()
+    done = subprocess.run([sys.executable, str(TOOL / "install.py"), "uninstall"], env=w.env, capture_output=True, text=True)
+    w.same("uninstalling deletes what the sidebar kept, also while the list is open", (there, done.returncode, state.exists()), (True, 0, False))
+    w.type("vvt")
+    until(lambda: "Your note:" in w.left())
+    w.type("buy milk\r")
+    w.check("a note that you type in that list then is not lost without a word", lambda: "Could not keep the note." in w.flat())
+    w.type("\x1b")
+    w.frame("kill-server")
+    until(lambda: not any(map(alive, lists)), 16)
+    w.same("and that list, still used and then closed, does not bring the deleted folder back", state.exists(), False)
 
 
 def steady(w):
@@ -7546,8 +7600,8 @@ def documents(w):
     w.same("its table of keys has every key that the list knows, and no other", sorted(said), sorted({**m.Sidebar.ALWAYS, **m.Sidebar.ON_A_ROW}))
     rows = [re.findall(r"`([^`]+)`", " ".join(row.split("|")[1:3])) for row in table("| Name | Values, the default first")]
     w.same("its table of settings has every setting with its values, the default first", {name: tuple(values) for name, *values in rows}, m.CHOICES)
-    commands = re.findall(r"^python3 claude-sidebar (draw .*) < (tests/moments/\w+\.json)$", text, re.M)
-    drawn = [subprocess.run([sys.executable, str(TOOL / "claude-sidebar"), *options.split()], stdin=(TOOL / moment).open(), capture_output=True, text=True, env=ENV).stdout for options, moment in commands]
+    commands = re.findall(r"^python3 improvements/claude-sidebar/claude-sidebar (draw .*) < (improvements/claude-sidebar/tests/moments/\w+\.json)$", text, re.M)
+    drawn = [subprocess.run([sys.executable, str(TOOL / "claude-sidebar"), *options.split()], stdin=(TOOL.parent.parent / moment).open(), capture_output=True, text=True, env=ENV).stdout for options, moment in commands]
     w.record(len(drawn) == 3 and all(picture.strip() and f"```\n{picture.rstrip()}\n```" in text for picture in drawn), "its pictures are what the program draws with the commands that it names",
              "\n".join([f"{len(drawn)} pictures, 3 expected", *(picture for picture in drawn if f"```\n{picture.rstrip()}\n```" not in text)]))
     w.same("its table of words has every status, as the list writes it", {row.split("**")[1] for row in table("| Word | Colour |")}, {"Paused", *(word for _, word, _ in m.GROUPS)})
@@ -7560,7 +7614,8 @@ def documents(w):
     w.same("and no command in one has words behind a # on its line: zsh, the shell of a Mac, takes them for a part of the command", (len(typed) > 20, [found for found in typed if re.search(r"(^|\s)#(\s|$)", found[1])]), (True, []))
     repo = TOOL.parent.parent
     scripts = [(page.parent.name, script) for page in pages if page.suffix == ".md" for script in re.findall(r"^ *python3 (\S+)", page.read_text(encoding="utf-8"), re.M)]
-    w.same("every script in one is named from the top of the repo, as ./install is", (len(scripts) > 10, [found for found in scripts if found[1] != "claude-sidebar" and not (repo / found[1]).is_file()]), (True, []))
+    w.same("every script in one is named from the top of the repo, as ./install is", (len(scripts) > 10, [found for found in scripts if not (repo / found[1]).is_file()]), (True, []))
+    w.same("a line of tmux.conf that it quotes stands there so", [line for line in re.findall(r"^bind .*", text, re.M) if line not in (TOOL / "tmux.conf").read_text(encoding="utf-8").split("\n")] + ["none"] * (not re.search(r"^bind ", text, re.M)), [])
     w.same("and the tmux prefix is Ctrl-b in all of them, but for terminal-tools, which sets another",
            [(page.parent.name, found) for page in pages if page.suffix == ".md" and page.parent.name != "terminal-tools" for found in re.findall(r"(?i)(?<!with the prefix `)\bctrl[-+]a\b.{0,20}", page.read_text(encoding="utf-8"))], [])
     helped = subprocess.run([sys.executable, str(TOOL / "claude-sidebar"), "draw", "--help"], capture_output=True, text=True, env=dict(ENV, COLUMNS="200")).stdout

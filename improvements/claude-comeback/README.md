@@ -52,7 +52,7 @@ Three more limits hold on Linux as well. A request of yours of more than 1000 si
 
 ## Requirements
 
-tmux 3.4 or newer, Claude Code 2.1.353 or newer, Python 3.9. tmux-resurrect and tmux-continuum are optional; [terminal-tools](../terminal-tools/README.md) says how to get them. The sidebar is optional too; without it only the status is missing.
+tmux 3.4 or newer, Claude Code 2.1.353 or newer, and Python 3.9 or newer at `/usr/bin/python3` (on a Mac it comes with `xcode-select --install`). tmux-resurrect and tmux-continuum are optional; [terminal-tools](../terminal-tools/README.md) says how to get them. The sidebar is optional too; without it only the status is missing.
 
 ## Checking it
 

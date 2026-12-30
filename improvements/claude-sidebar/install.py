@@ -17,7 +17,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from settings_files import BIN, HOME, MAC, Block, allowed, claude_folders, claude_text, configs_noted, find, find_ghostty, folder_named, folders_noted, ghostty_conf, python_for, read, settings, short, start, tmux_conf, version, with_hooks, with_python
+from settings_files import BIN, HOME, MAC, Block, Problem, allowed, claude_folders, claude_text, configs_noted, find, find_ghostty, folder_named, folders_noted, ghostty_conf, python_for, read, settings, short, start, tmux_conf, version, with_hooks, with_python
 
 PROGRAM = BIN / "claude-sidebar"
 VIEWS = BIN / "claude-sidebar-views.py"              # everything of the program that draws. It lies beside it, and only the list loads it
@@ -210,12 +210,29 @@ def for_you():
             "\nto the context of every conversation. To switch it on: claude-sidebar set for_you on")
 
 
+def last_lines(ghostty):
+    """What to do after installing. An update is loaded into the windows that are open; nothing has to be closed for it. Asked before
+    installing, because it depends on the program that is there now."""
+    try:
+        before = read(PROGRAM)
+    except Problem:                         # installing stops at it, and says so
+        before = None
+    load = "claude-sidebar reload ; tmux source-file " + short(tmux_conf())
+    appear = "Claude sessions that are already open appear after their next message."
+    if before is None:
+        return (("To see it: quit Ghostty completely and open it again." if ghostty else "To see it: open a terminal and type claude-sidebar.") + " " + appear
+                + "\nIf tmux or the sidebar was already running, first run: " + load)
+    letters = ("" if VIEWS.name in before else "\nSome letters in the list do something else now: x marks work as checked (X closes), d shows the changes, "
+               "n goes to the next who needs you, and s makes a session.")
+    return ("Now run: " + load + "\nThat loads the new version into the windows that are open. Only if something still looks wrong then, "
+            + ("quit Ghostty completely" if ghostty else "close the window with the sidebar") + " and open it again; your tmux sessions keep running." + letters)
+
+
 if __name__ == "__main__":
     ghostty = find_ghostty()
     try:
         start(__doc__, "The sidebar", plan, needs, warnings, [PROGRAM, VIEWS],       # both as programs: of any other file a dry run prints every line
-              ("To see it: quit Ghostty completely and open it again." if ghostty else "To see it: open a terminal and type claude-sidebar.") + " Claude sessions that are already open appear after their next message."
-              "\nIf tmux or the sidebar was already running, first run: claude-sidebar reload ; tmux source-file " + short(tmux_conf()) + for_you(),
+              last_lines(ghostty) + for_you(),
               "Removed. " + ("Quit Ghostty completely" if ghostty else "Close the window with the sidebar") + " and open it again; your tmux sessions keep running. tmux forgets the sidebar's keys when it is restarted."
               "\nWhat the sidebar kept is deleted for good, without a copy: your own notes, the work to check, what Claudes left for you, and your settings of it.")
     except SystemExit as end:

@@ -8,7 +8,7 @@ Clone this repo, open Claude Code in it, and say:
 
 > Set this computer up from this repo.
 
-Claude follows [CLAUDE.md](CLAUDE.md). To do it yourself, you need Claude Code, tmux 3.4 or newer and Python 3.9 or newer. Ghostty 1.3 or newer, a terminal program, is recommended: in another terminal the sidebar does not open by itself, and there are no notifications yet. `./install check` says what is missing. A part that lacks something it needs is not installed and says so, while the others are. Run `./install` again when it is there.
+Claude follows [CLAUDE.md](CLAUDE.md). To do it yourself, you need Claude Code, tmux 3.4 or newer and Python 3.9 or newer, for most parts at `/usr/bin/python3` (on a Mac it comes with `xcode-select --install`). Ghostty 1.3 or newer, a terminal program, is recommended: in another terminal the sidebar does not open by itself, and there are no notifications yet. `./install check` says what is missing. A part that lacks something it needs is not installed and says so, while the others are. Run `./install` again when it is there.
 
 | Command | What it does |
 | --- | --- |
