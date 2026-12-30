@@ -327,7 +327,9 @@ def mark_of(prompt, most=None):
 
 def planned_mark(prompt):
     """The mark of a request that Claude planned, as it said when it stopped. Of one with more than 1000 signs Claude Code gives only the
-    beginning, with a note such as "… [+600 chars]" after it. The mark of a beginning ends in a +."""
+    beginning, with a note such as "… [+600 chars]" after it. The mark of a beginning ends in a +. A request of yours that begins with all
+    of that beginning and goes on in another way counts as the planned one too: the note is not used to tell them apart, because it is known
+    from Claude Code's documentation and has not been seen from a real Claude."""
     start = re.sub(r"[\ud800-\udfff]?… ?\[\+\d+ chars\]\s*\Z", "", str(prompt))
     return mark_of(prompt) if start == str(prompt) or not start.strip() else mark_of(start) + "+"
 
@@ -1318,6 +1320,14 @@ def covering(client):
     return next((one for one in open_windows() if one["tty"] == client and one["covers"]), None) if client else None
 
 
+def if_it_answers(ask, *asked):
+    """What the tmux around the sidebar says to this, or "" when it does not answer in time. What is shown in your own tmux can do without it."""
+    try:
+        return ask(*asked)
+    except subprocess.TimeoutExpired:
+        return ""
+
+
 def uncover(client):
     """Somebody else than the list opens a Claude in this terminal of yours. When the list has that whole window, it makes room, and the
     keyboard goes along. Tells whether it had."""
@@ -1381,8 +1391,8 @@ def tell(data, text, wait=2500):
 
 
 def go_next(client):
-    data = load(client or used_last())
-    covered = data and uncover(data["client"])          # also when nobody waits: the sentence about that stands in your own tmux
+    data = load(client or if_it_answers(used_last))
+    covered = data and if_it_answers(uncover, data["client"])       # also when nobody waits: the sentence about that stands in your own tmux
     pane = data and next_waiting(data, covered=covered)
     if pane:
         jump(data, pane)
@@ -1395,8 +1405,8 @@ def say_next(client):
 
     Nothing is opened and nobody loses a turn. Nothing is printed when nobody waits.
     """
-    data = load(client or used_last())
-    pane = data and next_waiting(data, remember=False, covered=bool(covering(data["client"])))
+    data = load(client or if_it_answers(used_last))
+    pane = data and next_waiting(data, remember=False, covered=bool(if_it_answers(covering, data["client"])))
     for a in data["agents"] if pane else []:
         if a["target"] == pane:
             fields = [a["state"], a["session"], a["tab"], a["window"], a["title"]]
@@ -1414,6 +1424,15 @@ def open_tab(number, client):
                 tmux("select-window", "-t", window["target"], server=SERVER)
             else:
                 tell(data, f"This session has no tab {clean(number, 20)}.", 2000)
+
+
+def typed(command, *given):
+    """A command that you type. When a tmux does not answer in time it ends with one sentence, not with an error of Python."""
+    try:
+        command(*given)
+    except subprocess.TimeoutExpired as error:
+        which = "The tmux around the sidebar" if OUTER in error.cmd else "tmux"
+        sys.exit(f"{which} did not answer within {error.timeout:.0f} seconds. Your tabs keep running. Try again in a moment.")
 
 
 def without_colour():
@@ -2118,11 +2137,11 @@ def go(pane, wait=8):
     """Show this Claude in the window you used last. Waits a moment for a window that is still opening."""
     end = time.monotonic() + wait
     while True:
-        data = load(used_last())
+        data = load(if_it_answers(used_last))
         if not data or pane not in [a["target"] for a in data["agents"]]:
             sys.exit("This Claude is not there any more.")
         if data["client"]:
-            uncover(data["client"])
+            if_it_answers(uncover, data["client"])
             return jump(data, pane)
         if time.monotonic() > end:
             sys.exit("tmux is not open in any window. Run: claude-sidebar")
@@ -3045,9 +3064,9 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["set"]:
         set_setting(sys.argv[2:])
     elif sys.argv[1:] in ([], ["open"]):
-        open_frame()
+        typed(open_frame)
     elif sys.argv[1:] == ["reload"]:
-        reload()
+        typed(reload)
     elif sys.argv[1:] == ["poke"]:
         try:
             poke()
@@ -3067,7 +3086,7 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["watch"]:
         watch()
     elif sys.argv[1:2] == ["go"] and len(sys.argv) == 3:
-        go(sys.argv[2])
+        typed(go, sys.argv[2])
     elif sys.argv[1:2] == ["draw"]:
         draw(sys.argv[2:])
     elif sys.argv[1:] == ["list"]:

@@ -752,13 +752,25 @@ def manage(w):
     # lay over your page, and says so in one line of your own tmux.
     server, yours = int(w.frame("display", "-p", "#{pid}")), w.inner("display", "-p", "#{socket_path},#{pid},#{session_id}").replace("$", "")
     tty = (w.inner("list-clients", "-F", "#{client_tty}") or "").split("\n")[0]
+    w.session("late", "one", "two")
+    w.claude("late:one.1", "idle", "One")
+    w.claude("late:two.1", "needs", "Two", 5, "Which one?", kind="question")
+    pane, start = w.inner("display", "-p", "-t", "late:one.1", "#{pane_id}"), lambda *args: subprocess.Popen([w.program, *args], env=dict(w.env, TMUX=yours), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     os.kill(server, signal.SIGSTOP)
     try:
         done = subprocess.run([w.program, "focus", tty], env=dict(w.env, TMUX=yours), capture_output=True, text=True, timeout=40)
+        typed = [start(), start("reload"), start("go", pane)]                   # at the same time, because each waits five seconds or more
+        typed = [(*one.communicate(timeout=40), one.returncode) for one in typed]
+        went = [w.at()]
+        next_ = start("next", tty)
+        went.append((*next_.communicate(timeout=40), next_.returncode, w.at()))
     finally:
         os.kill(server, signal.SIGCONT)
     w.same("when the tmux around the sidebar does not answer, the key ends without an error and says so in one line of your tmux",
            (bool(tty), done.returncode, done.stdout, done.stderr, "The sidebar did not answer" in (w.inner("show-messages") or "")), (True, 0, "", "", True))
+    sentence = "The tmux around the sidebar did not answer within 5 seconds. Your tabs keep running. Try again in a moment.\n"
+    w.same("then claude-sidebar and reload end with one sentence, and what is shown in your own tmux goes on without it: go, and the key to who is up next",
+           (typed, went), ([("", sentence, 1), ("", sentence, 1), ("", "", 0)], ["late:one.1", ("", "", 0, "late:two.1")]))
 
 
 def cards(w):
@@ -4090,9 +4102,8 @@ def lost(v, data, view, text, spans, spots, cols, rows, short=()):
 
 
 def only_the_end(c):
-    """Who needs you and has only the end of a card in view, under the upper edge: neither the name nor where the question starts. They count
-    as out of sight."""
-    return {what for y0, _, what in c.spans if what in c.asks and y0 < 2 and c.shown and c.asks[what][0] - c.shown < 2}
+    """Who needs you and has only the end of a card in view, under the upper edge, without the name. They count as out of sight."""
+    return {what for y0, _, what in c.spans if what in c.asks and y0 < 2 and c.shown and c.asks[what][2] - c.shown <= 2}
 
 
 def past_the_edge(v):
@@ -4509,6 +4520,25 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
                                 or any("Claude" in line for line in edges) and not all(one in claudes for one in out) and len(edges) == 1:
                             wrong.append((which, view, cols, rows, top, edges, sorted(out)))
     w.record(not wrong and drawn > 1000, f"and in {drawn} pictures of all three views, scrolled or not, those numbers are together everything of the list that is not in view: also work, notes and tabs without a Claude, and nothing that is still there in part, but for a card that needs you of which only the end is there",
+             "\n      ".join(map(str, wrong[:8])))
+    # A long command scrolled over the upper edge: whose it is has to be in view, or it is counted as above
+    two = with_("busy", "%6", kind="permission", why="Allow this command?", command="git log --oneline --decorate --graph v2.3.0..v2.4.0 -- src/ docs/ tests/ | sort | uniq -c | head -40")
+    wrong, drawn, nameless = [], 0, 0
+    names = {one["id"]: one["name"] for one in v.Facts(two).all if one["state"] == "needs" and not one["away"]}
+    for view in ("list", "overview"):
+        for cols in (28, 34, 46, 60):
+            for rows in range(11, 27):
+                for top in range(1, 40):
+                    c = v.picture(two, cols, rows, view, "dark", "still", 0, None, True, True, top)
+                    text, drawn = c.text(), drawn + 1
+                    up = next((line for line in text[:3] if re.match(" ↑", line)), "")
+                    for y0, y1, what in c.spans:
+                        if what in names and c.shown and y0 < 2:
+                            seen = "".join("".join(text[2:max(y1, 2)]).split())
+                            if names[what][:8] not in seen:
+                                nameless += 1
+                                wrong += [(view, cols, rows, top, up, text[2])] * ("need" not in up)
+    w.record(not wrong and nameless > 100, f"in {drawn} pictures of the List and the Overview, scrolled row by row, a question or a command that stands there without the name of its Claude is counted in the row above it ({nameless} times)",
              "\n      ".join(map(str, wrong[:8])))
     text = v.picture(kept("one"), 34, 22, "overview", "dark", "still", 0, None, True, True, 3).text()
     w.record(text[1].strip() == "↑ more above" and "checkout-tests" in " ".join(text), "the only Claude, scrolled three rows, is not counted as another one above", "\n".join(text))
@@ -5087,8 +5117,8 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
            kinds, {("ordinary", "%2", 100): ("permission", True), ("ordinary", "%2", 142): ("permission", True), ("busy", "%6", 120): "beside the label", ("busy", "%10", 120): ("▌▌ ▐▐   permission", True)})
     text = here(kept("ordinary"), "--size", "24x8", "--text")
     c = v.picture(kept("ordinary"), 24, 8, "overview", "dark", "still", 0, None, True, True, 3)
-    w.same("a card that is taller than a very low pane is scrolled through row by row, not skipped: its question is there under the row that says there is more above, and says that it goes on below",
-           (text[1].strip() != "", [line.split(" ", 1)[0] == "" and line.split("  ")[-1].strip() for line in c.text()[1:4]], c.spans[0][2]), (True, ["↑ more above", "Allow the", "edit to…"], "%2"))
+    w.same("a card that is taller than a very low pane is scrolled through row by row, not skipped: its question is there under the row that counts it, because its name is above, and says that it goes on below",
+           (text[1].strip() != "", [line.split(" ", 1)[0] == "" and line.split("  ")[-1].strip() for line in c.text()[1:4]], c.spans[0][2]), (True, ["↑ 1 needs you, above", "Allow the", "edit to…"], "%2"))
     desk = " ".join(desk_of("ordinary", "%2", 100, 16)[0])
     w.record("“retry failed webhooks" in desk and "permission" not in desk, "on a low desk the request keeps its one row, and permission or question is left out for it", desk)
     parts_ = {}

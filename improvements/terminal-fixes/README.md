@@ -61,7 +61,7 @@ tmux 3.4 or newer. Claude Code for the last row of the table.
 python3 improvements/terminal-fixes/tests/run.py
 ```
 
-It takes about ten seconds and touches nothing of yours: tmux servers of its own (one plays the terminal, so that the questions can be read) and temporary home folders.
+It takes about fifteen seconds and touches nothing of yours: tmux servers of its own (one plays the terminal, so that the questions can be read) and temporary home folders.
 
 | Tested on | Result |
 | --- | --- |

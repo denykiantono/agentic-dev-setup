@@ -323,7 +323,7 @@ Everything in the list comes from Claude Code, tmux or Git. No model writes a su
 - **Steps such as `2 of 5`** are there only when that Claude keeps a task list. Many conversations have none.
 - **The size, such as `4 files +120 −31`, is the change of the whole folder.** It counts from your first request after you last checked its work. When you send more requests without pressing `x`, it covers them all. Your own edits count too, and so do those of another Claude in the same folder. Then the row says `same folder as` and names it. There is no size outside Git, after a change of branch, with more than 200 files that Git does not know, or when Git takes longer than ten seconds.
 - **Paused** is shown only while Claude Code itself says at the bottom of its screen that it waits for the limit and goes on. Any other stop at a limit is Needs you, so that nobody waits unseen.
-- **The request in quotes is sometimes not yours.** A message from another session, or a report of a helper, can stand there, because Claude Code does not say who wrote it. A turn that a Claude planned for itself is kept apart, so that it does not look like something you asked.
+- **The request in quotes is sometimes not yours.** A message from another session, or a report of a helper, can stand there, because Claude Code does not say who wrote it. A turn that a Claude planned for itself is kept apart, so that it does not look like something you asked. The other way round, a request of yours of more than 1000 signs that begins with the same 1000 signs as one that this Claude has planned is taken for the planned one, and is not shown.
 - **A plan that Claude Code shows in its own sidebar** is not seen as Needs you.
 - **`Context`** and the usage limits come from the status line of [the look](../look/README.md). Without it they are not shown. `Context` is there only when you have a single Claude.
 
@@ -447,7 +447,7 @@ The report is in the log of the last run: number 52730864506 of the workflow `ch
 
 - The frame's server answered just after `Ctrl-b a`, and then stopped. Every command to it (`list-panes`, `list-clients`) timed out after 5 seconds. In the first demo it answered once more, about 50 seconds later: the page still had the keyboard. Then it stopped answering again. At the end of the demo it did obey `kill-server`.
 - The page's server kept answering. It had one client, with the prefix `C-b` and the key bound as it should be.
-- The command of the key, run by the check itself ten seconds later, ended with a Python traceback: `subprocess.TimeoutExpired`, because the frame's server did not answer `list-panes`. That small fault is mended since: when that server does not answer, the key now ends after five seconds and shows `The sidebar did not answer. Press the keys again.` in your tmux. It was not the reason why the server hangs.
+- The command of the key, run by the check itself ten seconds later, ended with a Python traceback: `subprocess.TimeoutExpired`, because the frame's server did not answer `list-panes`. That small fault is mended since: when that server does not answer, the key now ends after five seconds and shows `The sidebar did not answer. Press the keys again.` in your tmux. `claude-sidebar`, `reload` and `go` end with one sentence too, or go on without it. It was not the reason why the server hangs.
 
 So the key is delivered. The keyboard does not arrive because the frame's tmux does not answer the command that would move it. **Why that server stops answering is not known.**
 
@@ -540,7 +540,7 @@ The other parts of this kit have checks of their own, at `improvements/NAME/test
 | `look` | half a minute |
 | `claude-comeback` | one minute |
 | `claude-menu` | a minute and three quarters |
-| `terminal-fixes` | ten seconds |
+| `terminal-fixes` | fifteen seconds |
 
 **Never start `run.py` of `claude-topbar`:** it starts a hidden desktop, which can crash the one you work in. Run `improvements/claude-topbar/tests/without_desktop.py` instead. It takes a second or two.
 

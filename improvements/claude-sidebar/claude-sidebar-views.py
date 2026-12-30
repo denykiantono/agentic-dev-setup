@@ -339,7 +339,7 @@ class Screen:
         self.columns = {}                                # which columns a thing has, where that is not the whole width: (first, after)
         self.heads = []                                  # the rows of the headings
         self.short = set()                               # who needs you and is drawn without its figure, because its card is not in view whole
-        self.asks = {}                                   # the rows of what a card asks: (first, after), so that a cut through them can say so
+        self.asks = {}                                   # the rows of what a card asks, so that a cut through them can say so: (first, after, the one after its name)
         self.at_right = {}                               # in the row of view names: the columns where date and clock begin, as far as they are there
         self.order = []                                  # every thing of the list from top to bottom, also what is out of sight
         self.follow = None                               # the thing that has to be in sight although the keyboard is not on it
@@ -1273,7 +1273,7 @@ def tray_card(c, y, a, f, asked=1, pose=None, bg=None, opened=False):
         for line in wrap(text, room, most, whole=True):
             c.put(tx, row, line, fg=fg, bg=bg)
             row += 1
-    c.asks[a["id"]] = (first, row)
+    c.asks[a["id"]] = (first, row, first)
     row = row if bare else max(row, y + 4)
     if asked:
         row += put_asked(c, 1, row, a, cols - 2, bg, fg="ASKED_WARM", most=asked)
@@ -1795,7 +1795,7 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0, whole=True, short=Non
             c.spans.append(one)
     c.part = sum(y0 < high or y1 > low for y0, y1, _ in c.spans)
     for y0, y1, what in c.spans:                             # what a card asks, cut by the lower edge: its last line in view says that
-        asks = [y - at for y in c.asks.get(what, (0, 0))]    # it goes on
+        asks = [y - at for y in c.asks.get(what, (0, 0, 0))] # it goes on
         if y1 > low and asks[0] <= low - 1 < asks[1] - 1:
             line = c.cells[low - 1]
             x = max(x for x, cell in enumerate(line) if cell[0].strip())
@@ -1836,8 +1836,8 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0, whole=True, short=Non
         if gap and high <= y < low and band_gap(c, gap):     # the band goes on: the gap is its half row now
             c.cells[y - step] = [(half, cell[2], c.bg, "") if cell[2] != c.bg else cell for cell in gap]
     claudes = {a["id"]: "" if a["state"] == "needs" and a["away"] else a["state"] for a in f.all}
-    # Of a card that needs you only the end can be in view, from inside its question on: nothing there says who it is, or that it needs you
-    above = [what for y0, _, what in c.spans if y0 < high and what in c.asks and c.asks[what][0] - at < high] + above
+    # Of a card that needs you only the end can be in view, from right after its name on: nothing there says who it is
+    above = [what for y0, _, what in c.spans if y0 < high and what in c.asks and c.asks[what][2] - at <= high] + above
     for edge, arrow, where, out in ([(first, "↑", "above", above)] * (at > 0) + [(limit - 1, "↓", "below", below)] * (at < most)) * said:
         c.edges += 1
         if where == "below" and c.short and not out:         # nothing is out of sight but the rest of the cards that stand here in the short
@@ -1883,10 +1883,12 @@ def list_entry(c, y, a, f, roomy, picked=False, asked=1):
         if end + 1 + len(a["word"]) < c.cols:
             c.put(end + 1, y, a["word"], fg="ON_WARM")
         y += 1
+        first = y
         for text, fg, most in ((a["why"], "NAME", None), (a["command"], "BODY", COMMAND)):
             for line in wrap(text, room, most, whole=True):
                 c.put(3, y, line, fg=fg)
                 y += 1
+        c.asks[a["id"]] = (first, y, first - 1)
     else:
         x = word_of(c, 3, y, a, room=cols - 4)
         parts = caption_parts(a)
