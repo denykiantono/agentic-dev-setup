@@ -11,7 +11,7 @@ Claude and Ghostty are simulated: events are sent by hand and another tmux plays
 """
 import base64, contextlib, fcntl, importlib.machinery, importlib.util, json, os, platform, pty, random, re, select, shlex, shutil, signal, statistics, struct, subprocess, sys, tempfile, termios, threading, time
 from concurrent.futures import ThreadPoolExecutor
-from itertools import zip_longest
+from itertools import product, zip_longest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -1486,7 +1486,7 @@ def rows_(w):
         s = m.Sidebar()
         s.frame.on, s.data, s.view, s.cursor, s.keyboard = True, data, view, cursor, bool(cursor)
         s.frame.right, s.frame.client, s.frame.server = "", "", ["-L", "cst-no-tmux-here"]
-        s.picture(cols, rows)
+        s.output(cols, rows)
         return s
     words = lambda s: s.screen.text()
 
@@ -1508,7 +1508,7 @@ def rows_(w):
     data["agents"][0]["since"] -= 99999         # the other one is the oldest now, so its row goes to the top
     m.check_work = lambda _, one, now: asked.append(one) or True
     s.key("x")
-    s.picture(34, 47)
+    s.output(34, 47)
     w.same("x is about the Claude that was selected in the picture, also when the order has changed since", (was, asked, s.targets), (["%1", "%0", "%2"], ["%1"], ["%0", "%1", "%2"]))
     shown = s.screen
     data["agents"][1]["since"] -= 999999
@@ -1530,9 +1530,12 @@ def rows_(w):
     s.data["agents"][0].update(state="needs", status="needs", stored="needs", why="stopped: server error")
     s.key("x")
     w.same("nor is one put away that stopped with an error in that moment", (away, s.note), ([], "It changed just now. Try it again."))
-    s.picture(34, 47)
+    s.picture(34, 47)                       # as between two keys that arrive together: nothing is sent to the terminal
     s.key("x")
-    w.same("once the picture says so, x does put it away", away, ["%0"])
+    w.same("nor when another key came just before that x, in one read with it", (away, s.note), ([], "It changed just now. Try it again."))
+    s.output(34, 47)
+    s.key("x")
+    w.same("once the terminal shows it, x does put it away", away, ["%0"])
     s = sidebar(moment(MIXED[:5]), "list", "%2")
     del s.data["sessions"][-1], s.data["agents"][-1]
     x = next(x for x in s.data["sessions"] for w_ in x["windows"].values() for a in w_["agents"] if a["target"] == "%2")
@@ -1576,6 +1579,27 @@ def rows_(w):
         acted += [key + " leaves it out of sight"] * (not gone or s.cursor not in sight(s))
         acted += [key + " moved"] * ((s.cursor != "%1") != (key in "jk"))
     w.same("once the wheel took the selected row out of sight, a key about it brings it back and does nothing else, and j and k go on from it", acted, [])
+    s, acted = sidebar(moment(["work", "work", *MIXED[2:]]), "list", "%1", rows=24), []
+    s.changes, s.new_claude, s.leave = (lambda one: acted.append(("changes", one))), (lambda one: acted.append(("new", one))), lambda: acted.append("the keyboard leaves")
+    away = lambda: [s.key("\x1b[<65;8;4M") for _ in range(30)] and s.cursor not in sight(s)
+    for label, again in (("a click on d at the foot", lambda: s.mouse(0, *next((x0, y) for y, x0, _, what in s.screen.spots if what == "key-d"), True)), ("c", lambda: s.key("c"))):
+        s.output(34, 24)
+        gone = away()
+        s.output(34, 24)
+        again()
+        s.output(34, 24)
+        w.same(f"{label} brings that row back too, and does nothing else", (gone, acted, s.cursor, "%1" in sight(s)), (True, [], "%1", True))
+        again()
+        w.same("the second time it does what it says", (acted[0], s.cursor), (("changes" if "click" in label else "new", "%1"), "%1"))
+        acted.clear()
+    s = sidebar(moment(needing), "overview", "%5", rows=20)
+    for _ in range(30):
+        s.key("\x1b[<64;8;4M")
+    s.output(34, 20)
+    gone = "%5" not in sight(s)
+    s.key("v")
+    s.output(34, 20)
+    w.same("and in another view the row that the wheel took out of sight is in sight", (gone, s.view, s.cursor, "%5" in sight(s)), (True, "list", "%5", True))
     s = sidebar(moment(needing), "overview", "%1", rows=30)
     for _ in range(30):
         s.key("\x1b[<65;8;4M")
@@ -1662,6 +1686,14 @@ def rows_(w):
         s.picture(34, 47)
         text = " ".join(words(s))
         w.record(s.typing == "milk" and "milk▏" in text and "Could not keep the note." in text, f"when the store {label}, the note stays on its line and the list says so", text)
+        s.key("\x1b")
+        s.key("t")
+        s.picture(34, 47)
+        text = " ".join(words(s))
+        w.record("Your note:" in text and "Could not keep" not in text, "and the next note begins without that sentence", text)
+        s.key("\x1b")
+        for key in ["t", *"milk"]:
+            s.key(key)
         m.add_note = keep
     m.add_note = lambda *_: "id"
     s.key("\r")
@@ -1762,6 +1794,11 @@ def rows_(w):
     s.data["agents"][0]["doing"] = "running tests"
     part = s.output(34, 47)
     w.record(len(whole) > 1500 and any("running tests" in line for line in words(s)) and 0 < len(re.sub(r"\x1b\[[?0-9;]*[a-zA-Z]", "", part)) < 20 and s.output(34, 47) == "", "a change of one line sends that line, and no change sends nothing", repr(part))
+    fails, s.sent = type("Fails", (type(s.screen),), {"changes": lambda *_: 1 / 0}), None
+    real, s.drawing.picture = s.drawing.picture, lambda *args, **more: (lambda c: (setattr(c, "__class__", fails), c)[1])(real(*args, **more))
+    plain_ = s.output(34, 47)
+    s.drawing.picture = real
+    w.record("Update not complete." in plain_ and "Working" in plain_ and s.screen is None and "running tests" in s.output(34, 47), "when that fails, the plain list comes instead, and the next picture is whole again", repr(plain_[:300]))
     w.record("\x1b[2J" not in whole + part and "\x1b[J" not in whole + part, "no picture clears the pane first")
 
     # how long it sleeps. A list that looked again every tenth of a second would show the same, and cost the computer all day
@@ -2596,6 +2633,10 @@ def store_(w):
     fire("StopFailure", "t4", error="server_error")
     race = do(f"m.put_away(data, '{panes['t4']}')", before="data['agents'][[a['window'] for a in data['agents']].index('t4')].update(status='work', stored='work', why='')")
     w.same("but not when it stopped just after the list looked, because then you have not seen that", (race, options("away", tab="t4")), ("It changed just now. Try it again", ("",)))
+    since = options("since", tab="t4")[0]
+    race = do(f"m.put_away(data, '{panes['t4']}')", before=f"m.tmux('set', '-p', '-t', '{panes['t4']}', '@claude_since', '{int(since) - 7}', server=m.SERVER)")
+    w.same("nor when it stopped a second time in that moment", (race, options("away", tab="t4")), ("It changed just now. Try it again", ("",)))
+    put("since", since, tab="t4")
     w.same("one that something stopped can be put away: it asks nothing", (away("t4"), w.facts()["t4"]["away"], watched()["t4"]), ("", True, "idle"))
     old = do(f"m.put_away(data, '{panes['t4']}')", before=f"data['agents'][[a['window'] for a in data['agents']].index('t4')].update(pid='99999999', status='idle', stored='idle', since=0), "
              f"m.tmux('set', '-p', '-t', '{panes['t4']}', '@claude_pid', '99999999', server=m.SERVER)")
@@ -3998,6 +4039,11 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     w.same("an edge row that names a status says how many more Claudes are on its side, without the last word where the pane is too narrow for it, and only the first number in a narrower one still",
            {cols: [line.strip() for line in here(kept("busy"), "--size", f"{cols}x20", "--text") if re.match(" [↑↓]", line)] for cols in (34, 28, 20)},
            {34: ["↓ 3 finished, 5 more below"], 28: ["↓ 1 needs you, 8 more"], 20: ["↓ 1 needs you"]})
+    below = {}
+    for away in (False, True):
+        data = with_("busy", "%11", status="needs", stored="needs", kind="", why="stopped: server error", command="", away=away)
+        below[away] = [line.strip() for line in here(data, "--view", "list", "--size", "34x16", "--text") if re.match(" [↑↓]", line)]
+    w.same("a Claude that stopped with an error and that you put away is counted there, but not as one that needs you", below, {False: ["↓ 3 need you, 8 more below"], True: ["↓ 2 need you, 9 more below"]})
     wrong, drawn = [], 0
     for which in ("ordinary", "busy", "one", "back"):
         for view in ("overview", "list", "foryou"):
@@ -4051,7 +4097,7 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     w.record(not lone and headings > 300, f"and none of its {headings} headings stands there without a thing under it, in windows of 11 to 59 rows", "\n".join(map(str, lone[:8])))
     off, cut_short = [], 0
     for which in ("ordinary", "busy"):
-        things = lambda rows: (lambda c: ([what for _, _, what in c.spans if not what.startswith("%")], re.findall(r"↓ (\d+) more, in For you", " ".join(c.text()))))(v.picture(kept(which), 163, rows, "overview", "dark", "still", 0))
+        things = lambda rows: (lambda c: ([what for _, _, what in c.spans if not what.startswith(("%", "put-away"))], re.findall(r"↓ (\d+) more, in For you", " ".join(c.text()))))(v.picture(kept(which), 163, rows, "overview", "dark", "still", 0))
         everything = things(200)[0]
         for rows in range(11, 60):
             shown_, said = things(rows)
@@ -4378,6 +4424,8 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
             rest, spaced = rest[len(line):].lstrip(), spaced + at_space
     w.record(not wrong and spaced > 1500, f"a name of several words is broken at a space or after such a sign, whichever comes last in the row, and the space is left out: 3000 made-up names, {spaced} breaks at a space", str(wrong[:3]))
     w.same("a dot inside a number is no place to break it where there is another", [v.split_name(*one) for one in (("release 2.0 notes", 10), ("release 2.0 notes", 12), ("v2.10", 3))], [["release", "2.0 notes"], ["release 2.0", "notes"], ["v2.", "10"]])
+    w.same("a space before a hyphen is only taken where there is no other, so that no line starts with it", v.split_name("run the tests -v twice", 14), ["run the", "tests -v twice"])
+    w.same("and an early space is passed over where the end of the name would be cut for it", v.name_lines("abc a abcdefghijkl abc abcdefgh", 17, 24)[1], (2, 0))
     w.same("a break at a space counts as a good one, and a name that is cut is cut at its end", [v.name_lines("fix the login page today", room) for room in (24, 18, 9)],
            [(["fix the login page today"], (0, 0)), (["fix the login page", "today"], (1, 0)), (["fix the", "login pa…"], (3, 7))])
 
@@ -4625,15 +4673,15 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     w.same("in a List of 20 to 40 columns, the fact beside a status word is never cut in a word: where the two do not fit on one row, it stands whole on the next", (cut_[:4], facts_[:4]), ([], []))
     lost_ = []
     for which in ("busy", "ordinary"):
-        for doing in ("reading the test files", "writing every page of the guide again"):
+        for doing, quiet in product(("reading the test files", "writing every page of the guide again"), (0, 720)):
             data = kept(which)
             for a in (a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"]):
-                a.update(doing=doing if a["status"] == "work" else a["doing"], quiet=0)
+                a.update(doing=doing if a["status"] == "work" else a["doing"], quiet=quiet if a["status"] == "work" else 0)
             busy_ = sum(a["state"] == "work" and not a["away"] for a in v.Facts(data).all)
             for cols in range(20, 41):
                 text, steps = here(data, "--view", "list", "--size", f"{cols}x99", "--text"), which == "busy"
                 told = sum(bool(re.search(doing[:9], line)) and (doing in line or line.rstrip().endswith("…")) for line in text)
-                lost_ += [(which, doing, cols, told)] * (told < busy_ and not steps or steps and told + sum(bool(re.search(r"Working · \d+ of \d+", line)) for line in text) < busy_)
+                lost_ += [(which, doing, quiet, cols, told)] * (told < busy_ and not steps or steps and told + sum(bool(re.search(r"Working · \d+ of \d+", line)) for line in text) < busy_)
     w.same("nor is what a Working one does left out without a sign there: it is whole, or its start with an ellipsis; in a List of many its steps can stand for it", lost_[:4], [])
     text = here(kept("busy"), "--view", "list", "--size", "24x99", "--text")
     w.same("so at 24 columns a finished one says so on three rows, and nothing of it is lost",
@@ -4941,6 +4989,55 @@ def pictures(w):
     narrow = desks(100, "ordinary", 40)[2]
     w.record("n next who needs you" in narrow[-1] and "5 hours 15%" in narrow[-2] and "week 33%" in narrow[-2], "at 100 columns usage stands on the row above the keys", "\n".join(narrow[-8:]))
     w.same("and no desk is ever narrower than 30 columns", [cols for cols in range(90, 241) for name in ("busy", "one") if desks(cols, name)[1] < 30], [])
+
+    # where a click lands on the whole window: every row of a desk is about its Claude, and every thing at the right about itself
+    wrong, desks_, things = [], 0, set()
+    for which, more in (("ordinary", {}), ("busy", {}), ("ordinary", {"asking": {"name": "signup-form", "detail": "Its work is not checked yet."}}), ("busy", {"typing": "buy milk"})):
+        for cols, rows in ((163, 47), (163, 30), (120, 40), (100, 30), (98, 12)):
+            for header in (True, False):
+                c = v.picture(with_(which, **more), cols, rows - (not header), "overview", "dark", "still", 0, None, header)
+                shown, low = [(y, x0, x1, what) for y, x0, x1, what in c.spots if what.startswith("desk-") or what == "put-away"], len(c.text()) - 6
+                high = next(y1 - y0 for y0, y1, what in c.spans if what.startswith("%"))
+                for y, x0, x1, what in shown:
+                    for row in range(y, min(y + high, low)):
+                        found = [c.under(x, row) for x in (x0, (x0 + x1) // 2, x1 - 1)]
+                        wrong += [(which, cols, rows, what, row, found)] * (found != [("put-away", None) if what == "put-away" else ("desk-" * (row == y) + (what if row == y else "") and what or None, what[5:])] * 3)
+                        beside = [c.under(x, row)[0] or c.under(x, row)[1] for x in (0, x1, x1 + 1)]
+                        wrong += [(which, cols, rows, "beside " + what, row, beside)] * (beside != [None] * 3)
+                    desks_ += 1
+                x0, x1 = cols - 41, cols - 2
+                for y0, y1, what in c.spans if cols >= 110 else ():
+                    if what in c.columns and c.columns[what] == (x0, x1):
+                        things.add(what)
+                        wrong += [(which, cols, rows, what, row) for row in range(y0, y1) if [c.under(x, row) for x in (x0, x1 - 1, x0 - 1, x1)] != [(None, what)] * 2 + [(None, None)] * 2]
+    w.record(not wrong and desks_ > 100 and len(things) > 6, f"on the whole window every cell of a desk is about its Claude, each thing at the right about itself, and what lies between them about nothing: {desks_} desks, {len(things)} things", "\n      ".join(map(str, wrong[:8])))
+    asked, moved = {"name": "changelog-script", "detail": "It is still busy"}, []
+    for cols, rows in ((163, 47), (163, 60), (200, 50)):
+        calm, there = (v.picture(with_("ordinary", **more), cols, rows, "overview", "dark", "still", 0).text() for more in ({}, {"asking": asked}))
+        last = max(i for i, line in enumerate(calm) if line[:117].strip(" │") and i < rows - 3)
+        moved += [(cols, rows, i) for i in range(1, last + 1) if calm[i][:117].rstrip() != there[i][:117].rstrip()]
+    w.same("a question before closing moves no desk while there is room for it under them", moved, [])
+    low = [v.picture(with_("ordinary", **more), 163, 45, "overview", "dark", "still", 0) for more in ({}, {"typing": "a long note " * 16, "full": True})]
+    bold = [[(x, "".join(sign for sign, _, _, on in line[:117] if "b" in on)) for line in c.cells[2:] for x in [next((x for x, cell in enumerate(line[:117]) if "b" in cell[3]), 0)] if x] for c in low]
+    w.record(low[0].text() != low[1].text() and [name for _, name in bold[0]][:2] == [name for _, name in bold[1]][:2] and bold[0][0] == bold[1][0], "where there is not, the desks get lower and keep their form", "\n".join(low[1].text()))
+    over, put = [], v.Screen.put
+
+    def watched(self, x, y, text, *style, **more):
+        line = self.row(y) if not self.dry else None
+        if line and any(0 <= x + i < self.cols and sign.strip() and line[x + i][0].strip() not in ("", sign) and (sign.isalnum() or line[x + i][0].isalnum()) for i, sign in enumerate(text)):
+            over.append((self.cols, self.rows, y, text))
+        return put(self, x, y, text, *style, **more)
+    v.Screen.put, told = watched, []
+    try:
+        for which in ("busy", "ordinary", "one", "limit"):
+            for more in ({}, {"typing": "milk"}, {"typing": "a long note " * 14}, {"asking": asked}, {"note": "It still needs an answer."}):
+                for cols in (90, 98, 110, 163):
+                    for rows in range(11, 31):
+                        text = " ".join(v.picture(with_(which, **more), cols, rows, "overview", "dark", "still", 0).text())
+                        told += [(cols, rows)] * (which == "busy" and not more and "out of sight" not in text)
+    finally:
+        v.Screen.put = put
+    w.same("on a low and wide window nothing is written over a desk while a note or a question stands under it, and without them the desks out of sight are told of", (over[:6], told[:6]), ([], []))
 
     spilled = []
     for cols in (100, 110, 120, 142, 163):
@@ -5456,10 +5553,15 @@ def whole(w):
     w.type("\x1b[<0;70;46M\x1b[<0;70;46m")
     time.sleep(0.4)
     w.record(wide(), "a click beside the desks changes nothing", w.screen())
-    row, line = next((i, text) for i, text in enumerate(w.screen().split("\n"), 1) if "2 changelog-script" in text)
-    w.type(f"\x1b[<0;{line.index('2 changelog') + 4};{row}M\x1b[<0;{line.index('2 changelog') + 4};{row}m")
-    w.check("a click on a desk opens that Claude", lambda: narrow() and w.at().startswith("docs-site:changelog-script") and not w.in_sidebar())
-    widen()
+    def click(text, button=0):
+        time.sleep(0.4)
+        row, line = next((i, line) for i, line in enumerate(w.screen().split("\n"), 1) if text in line)
+        w.type(f"\x1b[<{button};{line.index(text) + 3};{row}M\x1b[<{button};{line.index(text) + 3};{row}m")
+    for text, name, what in (("2 changelog-script", "docs-site:changelog-script", "a click on a desk"), ("1 checkout-tests", "webshop-api:checkout-tests", "on the third desk of a row"), ("2 signup-form", "customer-portal-frontend:signup-form", "on the second"),
+                             ("1 architecture", "docs-site:architecture-overview-page", "on a desk of the second row"), ("Say when it may go live", "customer-portal-frontend:signup-form", "on what a Claude left for you, in the list at the right")):
+        click(text)
+        w.check(f"{what} opens that Claude", lambda: narrow() and w.at().startswith(name) and not w.in_sidebar())
+        widen()
     w.type("tnfx")
     w.check("a note can be typed there, and its letters are letters", lambda: wide() is False and w.width() == 163 and "nfx" in w.screen())
     w.type("\x1b")
@@ -5475,10 +5577,14 @@ def whole(w):
     w.check("a click on f at the foot gives it the whole window, with the keyboard in it", lambda: wide() and w.in_sidebar())
     time.sleep(0.5)
     w.record(wide() and w.in_sidebar(), "and it stays so", w.screen())
-    row, line = next((i, text) for i, text in enumerate(w.screen().split("\n"), 1) if "2 changelog-script" in text)
-    w.type(f"\x1b[<2;{line.index('2 changelog') + 4};{row}M\x1b[<2;{line.index('2 changelog') + 4};{row}m")
-    w.check("a right-click on a desk asks before it closes that Claude", lambda: "Close changelog-script?" in w.screen())
-    w.type("n")
+    for text, name in (("2 signup-form", "signup-form"), ("1 checkout-tests", "checkout-tests"), ("2 changelog-script", "changelog-script")):
+        click(text, 2)
+        w.check(f"a right-click on a desk asks before it closes that Claude: {name}", lambda: f"Close {name}?" in w.screen())
+        w.type("n")
+        until(lambda: "Close " not in w.screen())
+    click("Usage", 2)
+    time.sleep(0.4)
+    w.record("Close " not in w.screen() and wide(), "and one beside the desks asks nothing", w.screen())
     w.check("and n keeps it, still on the whole window", lambda: wide() and w.in_sidebar() and "Close " not in w.screen() and "changelog-script" in w.tabs("docs-site"))
     w.type("\x1b")
     until(narrow)
@@ -6026,8 +6132,8 @@ def demo(w):
     before = mine()
 
     def shown(*options, act=lambda master, text: None):
-        """Everything that this terminal gets, each part with its time, and the folders that were made for it."""
-        there = set(Path("/tmp").glob("sidebar-demo-*"))
+        """Everything that this terminal gets, each part with its time, the folders that were seen while it ran (a demo that ends at once can be gone
+        before anybody looks), those that are left, what still runs, and how it ended."""
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 47, 163, 0, 0))
         start = "import fcntl, os, sys, termios\nfcntl.ioctl(0, termios.TIOCSCTTY, 0)\nos.execv(sys.executable, [sys.executable, *sys.argv[1:]])"
@@ -6048,16 +6154,13 @@ def demo(w):
                 if not part:
                     break
                 parts.append((time.monotonic(), part.decode("utf-8", "replace")))
-            for one in set(Path("/tmp").glob("sidebar-demo-*")) - there - made:
-                with contextlib.suppress(FileNotFoundError):            # the demo may remove it at this moment
-                    if (one / "home").stat().st_uid == os.getuid():
-                        made.add(one)
+            made.update(Path("/tmp").glob(f"sidebar-demo-{run.pid}-*"))         # its own: somebody can look at another demo meanwhile
             acted = acted or act(master, "".join(part for _, part in parts))
         done = run.wait(20)
         if acted != "closed":
             os.close(master)
-        running = [line for line in subprocess.run(["ps", "-A", "-ww", "-o", "args="], capture_output=True, text=True).stdout.split("\n") if any(str(one) in line for one in made) or f"sidebar-demo-{run.pid}" in line]
-        return parts, made, [str(one) for one in made if one.exists()], running, done
+        running = [line for line in subprocess.run(["ps", "-A", "-ww", "-o", "args="], capture_output=True, text=True).stdout.split("\n") if f"sidebar-demo-{run.pid}" in line]
+        return parts, made, [str(one) for one in Path("/tmp").glob(f"sidebar-demo-{run.pid}-*")], running, done
     words = lambda parts: re.sub(r"\x1b(\[[0-9;?<>=]*[ -/]*[@-~]|[()].|[=>78c]|[\]P][^\x07\x1b]*(\x07|\x1b\\))", " ", "".join(part for _, part in parts))
     listed = lambda text, *names_: all(name in text for name in names_)
     parts, made, left, running, done = shown("--seconds", "3")
@@ -6068,19 +6171,36 @@ def demo(w):
     first = next((at for at, part in parts if "\x1b[" in part), 0)
     beats = {int(at - first) for at, part in parts if at - first > 1}
     w.record(len(beats) >= 2, "and the list keeps moving there", str(sorted(beats)))
-    w.record("Ctrl-b and then q ends it, or wait 3 seconds" in text and "The demo is over." in text, "its last row says how to end it, and it ends by itself", text[-400:])
+    w.record("Esc, then Ctrl-b and q ends it, or wait 3 seconds" in text and "The demo is over." in text, "its last row says how to end it, and it ends by itself", text[-400:])
     w.same("afterwards no server, no socket and no folder of it is left", (len(made), left, running), (1, [], []))
 
     def press_q(master, text):
-        if "Usage" in text and "Ctrl-b and then q ends it" in text:
+        if "Usage" in text and "Esc, then Ctrl-b and q ends it" in text:
             time.sleep(0.5)
             os.write(master, b"\x02q")
             return "pressed"
     parts, made, left, running, done = shown("one", "--seconds", "0", act=press_q)
     w.same("with --seconds 0 it stays until the key that it names, and leaves nothing either", (len(made), left, running, "or wait" in words(parts), done), (1, [], [], False, 0))
 
+    def from_the_list(master, text):
+        if "Usage" in text and "Esc, then Ctrl-b and q ends it" in text and not pressed:
+            pressed.append("f")
+            time.sleep(1)
+            os.write(master, b"\x02a")
+            time.sleep(1)
+            os.write(master, b"f")
+        elif pressed and "back to the sidebar" in words([(0, text)]):
+            for keys in (b"\x1b", b"\x02q"):
+                time.sleep(1)
+                os.write(master, keys)
+            return "pressed"
+    pressed = []
+    started = time.monotonic()
+    parts, made, left, running, done = shown("one", "--seconds", "45", act=from_the_list)
+    w.record("back to the sidebar" in words(parts) and (len(made), left, done) == (1, [], 0) and time.monotonic() - started < 40, "those keys end it from the whole window too", f"{time.monotonic() - started:.0f} seconds, {(made, left, done)}")
+
     def whole_window(master, text):
-        if "changelog-script" in text and "Ctrl-b and then q ends it" in text:
+        if "changelog-script" in text and "Esc, then Ctrl-b and q ends it" in text:
             time.sleep(1)
             os.write(master, b"\x02a")
             time.sleep(0.5)
@@ -6088,10 +6208,10 @@ def demo(w):
             return "pressed"
     parts, made, left, running, done = shown("--set", "theme=light", "--set", " motion = calm", "--set", "ends=round", "--seconds", "5", act=whole_window)
     w.record({254, 255} <= behind(parts) and not {254, 255} & dark[0] and ("\ue0b6" in words(parts), dark[1]) == (True, False) and (left, done) == ([], 0),
-             "--set gives the list a setting before it starts: the light look, and round label ends", f"{behind(parts)}, without it {dark}")
+             "--set gives the list a setting before it starts: the light look, and round label ends", f"{behind(parts)}, without it {dark}, {(made, left, done)}")
     w.record("back to the sidebar" in words(parts) and "Left for you" in words(parts), "and after Ctrl-b, a the key f shows the whole window there", words(parts)[-1500:])
     parts, made, left, running, done = shown("--set", "theme=pink")
-    w.record("theme can be: dark, light, plain, none" in words(parts) and (len(made), left, done) == (1, [], 1), "a setting that there is not is refused before anything is played", f"{(made, left, done)} {words(parts)[-600:]}")
+    w.record("theme can be: dark, light, plain, none" in words(parts) and (left, done) == ([], 1), "a setting that there is not is refused before anything is played", f"{(made, left, done)} {words(parts)[-600:]}")
 
     def close(master, text):
         if "Usage" in text:
@@ -6103,9 +6223,9 @@ def demo(w):
     old.mkdir()
     (old / "tmux").write_text("#!/bin/sh\necho 'tmux 3.0'\n")
     (old / "tmux").chmod(0o755)
-    there, env["PATH"] = set(Path("/tmp").glob("sidebar-demo-*")), str(old) + os.pathsep + env["PATH"]
-    parts, _, _, _, done = shown()
-    w.record(done == 1 and "installer failed" in words(parts) and not set(Path("/tmp").glob("sidebar-demo-*")) - there, "nor when the sidebar cannot be installed with this tmux", words(parts)[-600:])
+    env["PATH"] = str(old) + os.pathsep + env["PATH"]
+    parts, made, left, _, done = shown()
+    w.record(done == 1 and "installer failed" in words(parts) and not left, "nor when the sidebar cannot be installed with this tmux", f"{(made, left, done)} {words(parts)[-600:]}")
     w.same("and the tmux that it was started in never hears of it", mine(), before)
 
 

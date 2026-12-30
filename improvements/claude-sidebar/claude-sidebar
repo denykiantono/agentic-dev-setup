@@ -2333,7 +2333,7 @@ class Sidebar:
         self.targets, self.at = targets, targets.index(self.cursor) if self.cursor else 0
         if screen.top != self.top:
             self.top, self.trail = screen.top, []
-        self.shown_as, self.screen = self.shown_as_now(), screen
+        self.screen = screen
 
     def shown_as_now(self):
         return {a["target"]: a.get("status", a["state"]) for a in self.data["agents"]} if self.data else {}
@@ -2363,6 +2363,7 @@ class Sidebar:
             known = self.sent if isinstance(self.sent, list) and len(self.sent) == rows else [None] * rows
             fresh = "".join(f"\x1b[{i + 1};1H\x1b[0m\x1b[2K{line}" for i, line in enumerate(lines) if line != known[i])
             self.sent = lines
+        self.shown_as = self.shown_as_now()     # not in lay_out(): that also runs between two keys of one read, and nobody sees that picture
         return f"\x1b[?2026h{fresh}\x1b[?2026l" if fresh else ""
 
     # ---- what a row stands for
@@ -2645,6 +2646,13 @@ class Sidebar:
         if near and self.view == "list":
             self.cursor, self.at, self.trail, self.wheeled = self.targets[near[0]], near[0], [], None
 
+    def out_of_sight(self):
+        """Whether the wheel took the selected row out of sight. Then it comes back, so that you see what a key would act on, and the key does nothing else."""
+        if not (self.cursor and self.wheeled and self.screen) or self.cursor in [one for _, _, one in self.screen.spans]:
+            return False
+        self.wheeled = None
+        return True
+
     def scroll(self, down):
         """Three rows for one step of the wheel, or one row of desks, counted from what is in sight. Back it goes by the same places, and every step moves the picture while there is more."""
         if not self.screen or not self.screen.most:
@@ -2673,9 +2681,7 @@ class Sidebar:
             return
         # A click on the list brings the keyboard first, and that can change the picture. What you clicked on is what was there before.
         screen = self.before[0] if time.monotonic() - self.before[1] < 0.3 else self.sent
-        spots, spans = (screen.spots, screen.spans) if hasattr(screen, "spots") else ([], [])
-        what = next((what for y, x0, x1, what in spots if y == line and x0 <= column < x1), None)
-        one = next((one for y0, y1, one in spans if y0 <= line < y1), None) if not what else None
+        what, one = screen.under(column, line) if hasattr(screen, "under") else (None, None)
         kind, _, name = (what or "").partition("-")
         whole = self.frame.whole    # then the keyboard has no other place to go back to
         if button == 2:
@@ -2690,12 +2696,11 @@ class Sidebar:
                 self.show(name if kind == "view" else "list")
             elif what == "keyboard":
                 return self.start_keyboard()
-            elif kind == "desk":
-                return self.go(name)
             elif kind == "key" and not self.asking:
+                wheeled, on = self.wheeled, self.cursor
                 self.key(name)
-                if name in ("t", "x", "f"):     # you go on typing, or with the next one, or it is the whole window now
-                    return
+                if name in ("t", "x", "f") or wheeled and not self.wheeled and self.cursor == on:         # you go on typing, or with the next one, or it is
+                    return                      # the whole window now, or the key only brought its row back into sight
             elif one:
                 self.open(one)
         if whole:
@@ -2739,9 +2744,7 @@ class Sidebar:
         elif key in self.ON_A_ROW:
             self.meant = None
             if self.cursor and self.data:
-                if self.wheeled and key not in self.MOVES and key not in ("\t", "\x1b[Z") and self.screen and self.cursor not in [one for _, _, one in self.screen.spans]:
-                    self.wheeled = None         # the row it is about is out of sight: show it, so that you see what the key would act on
-                else:
+                if key in self.MOVES or key in ("\t", "\x1b[Z") or not self.out_of_sight():
                     self.ON_A_ROW[key](self)
             elif key in self.MOVES and self.data:
                 self.start_keyboard()
@@ -2862,7 +2865,7 @@ class Sidebar:
     ALWAYS = {"\x1b": back, "q": quit, "\x03": quit, "a": leave,           # "a", so the shortcut that brought you here also takes you back
               "u": up_next,                     # also after the prefix, which does nothing here
               "n": next_needs, "v": next_view, "f": whole_window, "s": lambda self: self.data and self.new_session(), "t": lambda self: self.data and self.type_note(),
-              "c": lambda self: self.data and self.new_claude(self.cursor)}
+              "c": lambda self: self.data and not self.out_of_sight() and self.new_claude(self.cursor)}
     MOVES = {"j": 1, "\x1b[B": 1, "k": -1, "\x1b[A": -1}
     ON_A_ROW = {**{key: functools.partial(lambda step, self: self.move(step), step) for key, step in MOVES.items()},
                 "\t": lambda self: self.next_project(1), "\x1b[Z": lambda self: self.next_project(-1), "\r": lambda self: self.open(self.cursor),

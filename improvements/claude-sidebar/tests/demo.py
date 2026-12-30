@@ -2,12 +2,13 @@
 """Show the live sidebar for a made-up moment, in this terminal. No Claude is started: small stand-ins play them.
 
   python3 demo.py                    the ordinary moment, for 30 seconds
-  python3 demo.py busy --seconds 0   another moment, until you press Ctrl-b and then q, or detach with Ctrl-b and then d
+  python3 demo.py busy --seconds 0   another moment, until you press Esc, then Ctrl-b and q, or detach with Ctrl-b and d
   python3 demo.py --set theme=light --set motion=calm --set ends=square
                                      with these settings of the sidebar, as many as you want
   python3 demo.py list               which moments there are
 
 In it: Ctrl-b and then a brings the keyboard to the list, and then f gives the list the whole window. f again goes back.
+The keys that end it are for your tabs, so Esc comes first: it takes the keyboard back from the list, or from the whole window.
 
 It needs Python 3.9, tmux and Git, and nothing of yours is touched: it makes a home folder of its own below /tmp, puts the sidebar there with
 the real installer, and starts a tmux of its own in it. The events that Claude Code would send are sent by hand, so what you see
@@ -235,7 +236,8 @@ def main():
         sys.exit("The demo needs " + " and ".join(missing) + ".")
     for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(s, lambda *_: sys.exit(1))
-    folder, name = os.path.realpath(tempfile.mkdtemp(prefix="sidebar-demo-", dir="/tmp")), f"sidebar-demo-{os.getpid()}"         # in /tmp, because the path of a socket has to be short
+    name = f"sidebar-demo-{os.getpid()}"
+    folder = os.path.realpath(tempfile.mkdtemp(prefix=name + "-", dir="/tmp"))         # in /tmp, because the path of a socket has to be short. Its name says which demo it is of
     servers, shown, env = (name, name + "-frame"), None, None
 
     def tmux(*args, server=servers[0]):
@@ -245,7 +247,7 @@ def main():
         env = dict(make_home(folder + "/home"), CLAUDE_SIDEBAR_SERVER=servers[0], CLAUDE_SIDEBAR_OUTER=servers[1], CLAUDE_SIDEBAR_NOTIFY=folder + "/notifications")
         print(f"The {given.moment} moment is being made ready…", flush=True)
         conf = Path(env["HOME"], ".tmux.conf")
-        ends = "Ctrl-b and then q ends it" + (f", or wait {given.seconds:g} seconds" if given.seconds else "")
+        ends = "Esc, then Ctrl-b and q ends it" + (f", or wait {given.seconds:g} seconds" if given.seconds else "")
         with conf.open("a") as f:
             f.write("unbind C-a\nset -g prefix C-b\nbind C-b send-prefix\nbind q kill-server\nset -g status-right ''\nset -g window-status-format ''\nset -g window-status-current-format ''\n"
                     f"set -g status-style bg=#11111b,fg=#a6adc8\nset -g status-left-length 100\nset -g status-left ' A demo with invented work. {ends}'\n")

@@ -20,6 +20,9 @@ the names of the terminal's 16 colours (the design draws this look with the valu
 `window-ordinary-bar`: equal to row 0 of the design's whole window.
 `window-ordinary-sidebar`: equal to rows 1 to 46 of it, columns 0 to 33. In a real window the sidebar is one row
 taller, because the bottom bar stands only under Claude's page.
+Column 34 is tmux's own line between the two panes. It has the panel's colour, so a dark strip one column wide stands
+between a tinted card and Claude's page, which starts one column later than in the design. On the plan's list of
+differences of 29 and 30 Dec 2026, not yet seen by the person.
 
 `extra-needs-you-stands-up` 1 to 10 and `extra-finished-flourish` 1 to 6: the rows of the card or the row are equal
 to the design's frames of the same number. The design draws them as a strip of their own, here they stand in a

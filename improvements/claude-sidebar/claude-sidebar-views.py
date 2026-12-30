@@ -333,6 +333,7 @@ class Screen:
         self.tinted = look in ("dark", "light")          # areas have a colour of their own. Without it a thin bar marks them
         self.cells = [self.blank() for _ in range(self.rows)]
         self.spans, self.spots = [], []                  # rows and what they are about: (first, after, id); places to click: (row, first, after, what)
+        self.columns = {}                                # which columns a thing has, where that is not the whole width: (first, after)
         self.heads = []                                  # the rows of the headings
         self.at_right = {}                               # in the row of view names: the columns where date and clock begin, as far as they are there
         self.order = []                                  # every thing of the list from top to bottom, also what is out of sight
@@ -403,8 +404,21 @@ class Screen:
                 if line[xx][1] == self.bg and line[xx][0] == "▀" and line[xx][2] != colour:
                     line[xx] = (line[xx][0], colour) + line[xx][2:]         # half a cell of a figure, drawn with the two colours exchanged
 
-    def mark(self, y0, y1, what):
+    def mark(self, y0, y1, what, x=0, w=None):
         self.spans.append((y0, y1, what))
+        if w is not None:
+            self.columns[what] = (x, x + w)
+
+    def under(self, x, y):
+        """What a click on this cell is about: the place to click there, or nothing, and the thing that stands there, or nothing."""
+        what = next((what for row, x0, x1, what in self.spots if row == y and x0 <= x < x1), None)
+        if what and not what.startswith("desk-"):
+            return what, None
+        for y0, y1, one in self.spans:
+            x0, x1 = self.columns.get(one, (0, self.cols))
+            if y0 <= y < y1 and x0 <= x < x1:
+                return (one, None) if one == "put-away" else (what, one)
+        return what, None
 
     def window(self, rows):
         """Exactly this many rows, from the top."""
@@ -485,7 +499,7 @@ class Dry(Screen):
     def fill(self, *args, **more): pass
     def sprite(self, *args, **more): pass
     def tint(self, *args, **more): pass
-    def mark(self, *args): pass
+    def mark(self, *args, **more): pass
     def at(self, x, y): return self.bg
 
 
@@ -1739,8 +1753,8 @@ def list_entry(c, y, a, f, roomy, picked=False, asked=1):
             parts = [] if beside or not rest else [(cut(rest[0][0], room), rest[0][1])]      # only a longer fact: on the next row
         y += 1
         parts = [part for part in parts if part[0]]
-        if state == "work" and parts and not any(width(text) <= room for text, _ in parts):         # only a longer fact: its start, and a sign
-            parts = [(cut(parts[0][0], room), parts[0][1])]                                          # that it goes on
+        if state == "work" and parts and width(parts[0][0]) > room:         # what it does is longer than the row: its start, and a sign that it goes on
+            parts = [(cut(parts[0][0], room), parts[0][1])]
         if put_parts(c, 3, y, parts, room):
             y += 1
     if roomy or picked:
@@ -1856,7 +1870,7 @@ def for_you_sections(c, x, y, w, f, gap=1, waiting=True, desks=False, cursor=Non
         y += 1 if picked or (air and i and not band) else 0
         first = y
         y = draw(y)
-        c.mark(first, y, id)
+        c.mark(first, y, id, *((x, w) if desks else ()))      # beside the desks only its own column
         if picked:
             lift(c, 0, first, y, c.cols, "PICKED", edge="NAME")
             y += 1
@@ -1962,7 +1976,7 @@ def tile(c, x, y, w, h, a, f, t=0, big=False):
     if needs and not c.tinted:
         for yy in range(y + 1, y + h - 1):
             c.put(x, yy, "▎", fg="c_needs")
-    c.mark(y, y + h, a["id"])
+    c.mark(y, y + h, a["id"], x, w)
     c.spots.append((y, x, x + w, "desk-" + a["id"]))
     fx, right, inner = x + 2, x + w - 2, w - 4
     look = dict(bg=bg, kind=a["kind"], mode="lively", phase=a["phase"], still=bool(a["quiet"]))
@@ -2053,6 +2067,7 @@ def away_tile(c, x, y, w, h, f):
     bg = "AWAY"
     surface(c, x, y, w, h, bg)
     c.put(x + 2, y + 2, "%d put away" % len(f.hidden), fg="BODY", bg=bg)
+    c.mark(y, y + h, "put-away", x, w)
     c.spots.append((y, x, x + w, "put-away"))
     told = wrap("Back by itself when it asks.", w - 4, 2)
     rows = max(h - 6 - len(told), 0)
@@ -2090,13 +2105,21 @@ def whole_window(c, f, t=0, top=0):
     left_w = tile_w * per_row + gap * (per_row - 1)
     cells = len(f.shown) + (1 if f.hidden else 0)
     n_rows = max(2, -(-cells // per_row))
-    room, dry = rows - 5 - y, Dry(c)
-    even = min(21, room // n_rows)                           # two rows of desks: tall desks, figures at double size
-    big = even >= 19 and tile_w >= 35 and max((tile(dry, 0, 0, tile_w, 99, a, f, big=True) for a in f.shown), default=0) <= even - 14
-    h = even if big else max(even, min(21, 6 + max([2] + [tile(dry, 0, 0, tile_w, 99, a, f) for a in f.shown])))
-    h = max(6, min(h, rows - 5))
-    fit = max(1, room // h)                                  # rows of desks that fit
-    h = h if big else max(h, min(21, room // fit))
+    dry = Dry(c)
+    small, large = (max([least] + [tile(dry, 0, 0, tile_w, 99, a, f, big=form) for a in f.shown]) for form, least in ((False, 2), (True, 0)))
+
+    def laid(rows, tall=19):
+        """The form of the desks, their height, and how many rows of them fit."""
+        room = rows - 5 - y
+        even = min(21, room // n_rows)                       # two rows of desks: tall desks, figures at double size
+        big = even >= tall and tile_w >= 35 and large <= even - 14
+        h = max(6, min(even if big else max(even, min(21, 6 + small)), rows - 5))
+        fit = max(1, room // h)
+        return big, h if big else max(h, min(21, room // fit)), fit
+    big, h, fit = laid(c.rows)
+    drawn = lambda: y + min(fit, max(-(-cells // per_row), 1)) * h         # the row after the last desk
+    if said and drawn() > rows - (3 if cells > per_row * fit else 2 if f.usage and not listed else 1):
+        big, h, fit = laid(rows, 14 if big else 99)          # a question or a note changes nothing above it while there is room, and else only the height
     most = max(0, -(-cells // per_row) - fit)                # never on to a row without a desk
     top = max(0, min(top, most))
     c.top, c.shown, c.most, c.step = top, top, most, 1
@@ -2110,8 +2133,9 @@ def whole_window(c, f, t=0, top=0):
     if not cells:
         c.put(x0, y + 1, "No Claude is running.", fg="QUIET_TEXT")
     out = sum(not seen(i) for i in range(cells))
-    if out:
-        c.put(x0, rows - 3, "%s %s out of sight" % ("↑↓" if 0 < top < c.most else "↑" if top else "↓", plural(out, "desk")), fg="BODY", bold=True)
+    at = next((row for row in (rows - 3, rows - 2) if row >= drawn()), 0)       # in a low window a desk can need these rows, while a note or a question stands under it
+    if out and at:
+        c.put(x0, at, "%s %s out of sight" % ("↑↓" if 0 < top < c.most else "↑" if top else "↓", plural(out, "desk")), fg="BODY", bold=True)
     if listed:
         sx = cols - side_w - 2
         for yy in range(2, rows - 2):                        # a line between the desks and the list. Only the dark look has a colour of a
@@ -2134,7 +2158,7 @@ def whole_window(c, f, t=0, top=0):
         c.window(c.rows)
         if f.usage:
             usage_block(c, sx, rows - 6, side_w, f)
-    elif f.usage:
+    elif f.usage and rows - 2 >= drawn() + (out > 0 and at == rows - 2):
         usage_line(c, x0, rows - 2, f)                       # on the row above the keys
     c.window(c.rows)
     c.fill(0, rows - 1, cols, 1, bg="PANEL")
