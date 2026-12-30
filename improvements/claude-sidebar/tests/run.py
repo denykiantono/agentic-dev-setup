@@ -4995,6 +4995,18 @@ def pictures(w):
     tall, short = (draw(kept("busy"), "--size", f"34x{rows}", "--text") for rows in (47, 40))
     w.record(short[-2:] == tall[-2:] and short[-2].strip().startswith("n ") and re.search(r"↓ \d+ Claudes? below", short[-4]) and len(short) == 40,
              "the busy moment on 40 rows keeps its foot, and the row above it says how much is below", "\n".join(short))
+    # where no row has a figure, the free rows stand between the statuses, not between the Claudes: the approved picture of the busy moment has it so
+    apart, seen_low = [], 0
+    for name, sizes in (("busy", [47]), ("ordinary", range(24, 34)), ("limit", range(30, 38))):
+        group = {a["target"]: {"done": 0, "work": 1, "paused": 1}.get(a["status"], 2) for x in kept(name)["sessions"] for tab in x["windows"].values() for a in tab["agents"]}
+        for rows in sizes:
+            c = v.picture(kept(name), 34, rows, "overview", "dark", "still")
+            bare = sorted((y0, y1, what) for y0, y1, what in c.spans if what in group and y1 <= rows - 3 and "Needs you" not in " ".join(c.text()[y0:y1]))
+            pairs = list(zip(bare, bare[1:])) if c.level >= 4 else []
+            seen_low += len(pairs)
+            apart += [(name, rows, one[2], two[2], two[0] - one[1]) for one, two in pairs if two[0] - one[1] != (group[one[2]] != group[two[2]])]
+    w.record(not apart and seen_low > 30, f"where no Claude has a figure, a free row stands between Finished, Working and the rest and none between two of the same: {seen_low} neighbours, "
+             "in the approved busy picture, in the ordinary moment at 24 to 33 rows (24 is the pane in a window of 80x25) and near a limit", "\n".join(map(str, apart[:8])))
 
     # the card of one that needs you
     def card(rows, cursor=None, which="ordinary", pane="%2", **facts):
