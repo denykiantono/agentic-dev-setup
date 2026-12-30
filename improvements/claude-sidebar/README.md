@@ -416,11 +416,11 @@ It makes a home folder of its own below `/tmp` and starts a tmux of its own ther
 
 | Where | The sidebar's checks | When |
 | --- | --- | --- |
-| A laptop with Ubuntu 24.04, tmux 3.4, Python 3.12 | 1677 pass | 31 Dec 2026 |
-| The container `tests/mac-like.Dockerfile`: tmux 3.8a, Python 3.9 | 1672 pass. The others cannot be done there, because something that they need is missing or in another place. | 31 Dec 2026 |
-| GitHub's Ubuntu 24.04, tmux 3.4, Python 3.12 | All pass (commit bb972d9). Earlier that day, at 059b352, there were 1593. | 30 Dec 2026 |
-| GitHub's container with the newer tmux | All pass (commit bb972d9). At 059b352 there were 1590. | 30 Dec 2026 |
-| GitHub's Mac: macOS 26 on Apple's own chip, tmux 3.8a, Python 3.9.6 | 1589 pass, **2 fail** (commit bb972d9), both of the group `demo`: `those keys end it from the whole window too` and `and after Ctrl-b, a the key f shows the whole window there`. In the run before it, `--set gives the list a setting before it starts: the light look, and round label ends` failed as well. See the next section. | 30 Dec 2026 |
+| A laptop with Ubuntu 24.04, tmux 3.4, Python 3.12 | 1683 pass | 31 Dec 2026 |
+| The container `tests/mac-like.Dockerfile`: tmux 3.8a, Python 3.9 | 1678 pass. The others cannot be done there, because something that they need is missing or in another place. | 31 Dec 2026 |
+| GitHub's Ubuntu 24.04, tmux 3.4, Python 3.12 | 1676 pass (commit 70257a0) | 31 Dec 2026 |
+| GitHub's container with the newer tmux | 1672 pass (commit 70257a0) | 31 Dec 2026 |
+| GitHub's Mac: macOS 26 on Apple's own chip, tmux 3.8a, Python 3.9.6 | 1670 pass, **3 fail** (commit 70257a0), all of the group `demo`: `those keys end it from the whole window too`, `and after Ctrl-b, a the key f shows the whole window there` and `nor when its list ends later than its tmux, and only then writes when it was last used: the demo waits for it`. See the next section. | 31 Dec 2026 |
 
 GitHub's computers have no real terminal window and no real Claude Code. So these runs say nothing about how a real window looks, or how a real Claude Code behaves there. The numbers on GitHub are lower because those runs are older than the last checks, and because a few checks are left out where something that they need is missing.
 
@@ -433,10 +433,11 @@ This part is for the Claude that mends this on a real Mac, with the person besid
 1. `those keys end it from the whole window too`
 2. `--set gives the list a setting before it starts: the light look, and round label ends`
 3. `and after Ctrl-b, a the key f shows the whole window there`
+4. `nor when its list ends later than its tmux, and only then writes when it was last used: the demo waits for it`
 
-The first and the third failed in the last two runs, the second only in the one before the last. All three run `tests/demo.py` in a terminal that the check makes itself, a pseudo-terminal without a window. They press `Ctrl-b` and then `a`, and wait until the demo's own tmux says that the list has the keyboard. On GitHub's Mac it never said so. The third check shares its demo with the second. Once that demo left its folder `/tmp/sidebar-demo-…` behind, and this is what the second one failed on. That happened on Linux too, and is mended since: step 4 below says how. Everything else passes there. Nobody has run the kit on a real Mac yet, so it is not known whether a person there would meet this.
+The first and the third failed in the last four runs, the second only at 683c9ba, and the fourth only in the last one: step 4 below is about it. The first three run `tests/demo.py` in a terminal that the check makes itself, a pseudo-terminal without a window. They press `Ctrl-b` and then `a`, and wait until the demo's own tmux says that the list has the keyboard. On GitHub's Mac it never said so. The third check shares its demo with the second. Once that demo left its folder `/tmp/sidebar-demo-…` behind, and this is what the second one failed on. That happened on Linux too, and is mended since: step 4 below says how. Everything else passes there. Nobody has run the kit on a real Mac yet, so it is not known whether a person there would meet this.
 
-**What each run on GitHub's Mac showed** (all on 30 Dec 2026):
+**What each run on GitHub's Mac showed** (the last on 31 Dec 2026, the others on 30 Dec):
 
 | Run | What happened |
 | --- | --- |
@@ -444,14 +445,16 @@ The first and the third failed in the last two runs, the second only in the one 
 | 059b352, 16:15 | The checks waited for the demo's tmux to say that the list had the keyboard. It never did, so `f` was never pressed, and the demo ran to its own end. |
 | 683c9ba, 17:16 | The same. A demo that ended by itself after `Ctrl-b a` left its folder in `/tmp`, although it printed that everything was removed. The last rows of the list still said `Ctrl-b a  keys to this list`, which the list shows while the keyboard is elsewhere. |
 | bb972d9, 18:56 | The checks printed a report. It says why the keyboard does not arrive: see below. No folder was left this time. |
+| 1fc9af2, 23:44 | The same hang and the same report, but the command of the key now ends with status 0. |
+| 70257a0, 02:54 | The same two checks failed, and the fourth one, which that commit had made stricter. |
 
-The report is in the log of the last run: number 52730864506 of the workflow `check` (`.github/workflows/check.yml`), in the Mac's job, step `Sidebar`. The workflow can also be started by hand, under Actions on GitHub.
+The report is in the log of the run at 1fc9af2: number 52782730941 of the workflow `check` (`.github/workflows/check.yml`), in the Mac's job, step `Sidebar`. The workflow can also be started by hand, under Actions on GitHub.
 
-**What the report of the last run says.** The demo has two tmux servers: the one of the page, and the one around the list and the page. This page calls that second one the frame; its socket is called `sidebar-demo-<number>-frame`. In both demos:
+**What that report says.** It was the same at bb972d9 and at 1fc9af2, but for the last point. The demo has two tmux servers: the one of the page, and the one around the list and the page. This page calls that second one the frame; its socket is called `sidebar-demo-<number>-frame`. In both demos:
 
 - The frame's server answered just after `Ctrl-b a`, and then stopped. Every command to it (`list-panes`, `list-clients`) timed out after 5 seconds. In the first demo it answered once more, about 50 seconds later: the page still had the keyboard. Then it stopped answering again. At the end of the demo it did obey `kill-server`.
 - The page's server kept answering. It had one client, with the prefix `C-b` and the key bound as it should be.
-- The command of the key, run by the check itself ten seconds later, ended with a Python traceback: `subprocess.TimeoutExpired`, because the frame's server did not answer `list-panes`. That small fault is mended since: when that server does not answer, the key now ends after five seconds and shows `The sidebar did not answer. Press the keys again.` in your tmux. `claude-sidebar`, `reload` and `go` end with one sentence too, or go on without it. It was not the reason why the server hangs.
+- The command of the key, run by the check itself ten seconds later, ended at bb972d9 with a Python traceback: `subprocess.TimeoutExpired`, because the frame's server did not answer `list-panes`. That small fault is mended, and at 1fc9af2 the command ended with status 0 there: when that server does not answer, the key now ends after five seconds and shows `The sidebar did not answer. Press the keys again.` in your tmux. `claude-sidebar`, `reload` and `go` end with one sentence too, or go on without it. It was not the reason why the server hangs.
 
 So the key is delivered. The keyboard does not arrive because the frame's tmux does not answer the command that would move it. **Why that server stops answering is not known.**
 
@@ -499,7 +502,7 @@ bind -N "Claude sidebar: keyboard to the list, and back" a run-shell -b "$HOME/.
    sample SERVER_ID 5
    ```
 
-4. The folder that stayed behind is a fault of its own. A list that was used writes the time of its last use when it ends (`keep_used()`). When its tmux answers late, that came after the demo had removed its folder, and made the folder again, with only `for-you.json` in it. The demo now waits for its programs to end before it removes the folder, for 15 seconds at most. A check slows a tmux down to show this on Linux; GitHub's Mac has not run it yet. If a folder still stays behind, `ls -R /tmp/sidebar-demo-*` shows what was written.
+4. The folder that stayed behind is a fault of its own. A list that was used writes the time of its last use when it ends (`keep_used()`). When its tmux answers late, that came after the demo had removed its folder, and made the folder again, with only `for-you.json` in it. The demo now waits for its programs to end before it removes the folder, for 15 seconds at most. A check, the fourth in the list above, slows a tmux down to show this. It passed on GitHub's Mac at 1fc9af2. 70257a0 made it stricter, and in that form it passes on Linux and failed there: it did not come to its last step within 90 seconds, so the demo ended by itself, and nothing was left behind. At every step it asks the frame's tmux, so the same hang would explain it, but nobody has seen that. If a folder still stays behind, `ls -R /tmp/sidebar-demo-*` shows what was written.
 
 The checks stay in the suite, and they stay red on GitHub's Mac until this is mended.
 
@@ -531,7 +534,7 @@ Or only some groups. A wrong name lists them all:
 python3 improvements/claude-sidebar/tests/run.py install store
 ```
 
-It takes about two and a half minutes on a laptop, four to five in the container, and longer on a slow computer. Everything happens in temporary home folders, on tmux servers of its own and with a stand-in for Claude Code, so nothing of yours is touched. One group, `ending`, runs alone at the end, because it starts hundreds of lists at once.
+It takes about three minutes on a laptop, four to five in the container, and longer on a slow computer. Everything happens in temporary home folders, on tmux servers of its own and with a stand-in for Claude Code, so nothing of yours is touched. One group, `ending`, runs alone at the end, because it starts hundreds of lists at once.
 
 The other parts of this kit have checks of their own, at `improvements/NAME/tests/run.py`. Run them one after the other:
 
@@ -544,7 +547,7 @@ The other parts of this kit have checks of their own, at `improvements/NAME/test
 
 **Never start `run.py` of `claude-topbar`:** it starts a hidden desktop, which can crash the one you work in. Run `improvements/claude-topbar/tests/without_desktop.py` instead. It takes a second or two.
 
-The checks play Claude and Ghostty, so try both for real once as well: see step 6 in [CLAUDE.md](../../CLAUDE.md).
+The checks play Claude and Ghostty, so try both for real once as well (only one check of `look` starts the Ghostty that you have, without a window, to ask whether it accepts our lines): see step 6 in [CLAUDE.md](../../CLAUDE.md).
 
 After a change to the keys, also run the checks in the container. It is Linux set up like a Mac, with a newer tmux and the oldest Python:
 

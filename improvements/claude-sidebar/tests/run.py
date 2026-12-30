@@ -7725,7 +7725,8 @@ def documents(w):
     w.same("(these checks find commands in blocks for each shell, and in blocks without a name)", typed_in(sample), ["./install check", "   a", "b"])
     w.same("and no command in one has words behind a # on its line: zsh, the shell of a Mac, takes them for a part of the command", (len(typed) > 20, [found for found in typed if re.search(r"(^|\s)#(\s|$)", found[1])]), (True, []))
     repo = TOOL.parent.parent
-    scripts = [(page.parent.name, script) for page in pages if page.suffix == ".md" for script in re.findall(r"\bpython3 (?:/repo/)?(\S+\.py)\b", page.read_text(encoding="utf-8"))]         # /repo: the repo inside the container
+    scripts = [(page.parent.name, script) for page in pages if page.suffix == ".md" for script in re.findall(r"\bpython3 (?:/repo/)?(\S+\.py)\b|^ *python3 (?:/repo/)?(?!-)([\w./-]+)", page.read_text(encoding="utf-8"), re.M)]
+    scripts = [(name, script or program) for name, (script, program) in scripts]        # a program has no .py after its name. /repo: the repo inside the container
     w.same("every script in one is named from the top of the repo, as ./install is", (len(scripts) > 10, [found for found in scripts if not (repo / found[1]).is_file()]), (True, []))
     w.same("a line of tmux.conf that it quotes stands there so", [line for line in re.findall(r"^bind .*", text, re.M) if line not in (TOOL / "tmux.conf").read_text(encoding="utf-8").split("\n")] + ["none"] * (not re.search(r"^bind ", text, re.M)), [])
     w.same("and the tmux prefix is Ctrl-b in all of them, but for terminal-tools, which sets another",

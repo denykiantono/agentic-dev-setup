@@ -3,6 +3,8 @@
 and on a Mac also cc, which comes with Apple's developer tools, as Git does.
 
 Nothing of yours is touched: everything happens in temporary home folders and on a tmux server of its own.
+One check asks the Ghostty that is installed here whether it accepts our lines (ghostty +validate-config). That opens no window, and it gets
+a home folder of its own, so it does not read your settings. Every other check has a stand-in for Ghostty, and all have one for Claude Code.
 """
 import importlib.machinery, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
@@ -511,7 +513,9 @@ def colours(folder):
     record(re.fullmatch(r"(#[^\n]+\n([a-z-]+ = .+\n)+)+", text) and not re.search(r"= .*#(?![0-9a-f]{6}$)", text, re.M), "with a comment in plain words above them, never behind a value, where Ghostty would read it", text)
     ghostty = shutil.which("ghostty") or shutil.which("ghostty", path="/Applications/Ghostty.app/Contents/MacOS")
     if ghostty:                                             # it only reads the file and says what is wrong; no window
-        done = subprocess.run([ghostty, "+validate-config", f"--config-file={LOOK / 'ghostty.conf'}"], capture_output=True, text=True)
+        own = Path(folder, "ghostty-home")
+        own.mkdir()
+        done = subprocess.run([ghostty, "+validate-config", f"--config-file={LOOK / 'ghostty.conf'}"], env={**os.environ, "HOME": str(own), "XDG_CONFIG_HOME": str(own / ".config")}, capture_output=True, text=True)
         record(not done.returncode and not done.stdout + done.stderr, "and Ghostty itself accepts every line", done.stdout + done.stderr)
     else:
         print("skip  Ghostty is not here to check its lines")
