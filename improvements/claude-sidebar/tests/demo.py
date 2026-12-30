@@ -14,7 +14,7 @@ It needs Python 3.9, tmux and Git, and nothing of yours is touched: it makes a h
 the real installer, and starts a tmux of its own in it. The events that Claude Code would send are sent by hand, so what you see
 is the real list at work. At the end all of that is removed. It can be started inside a tmux too, and never talks to that one.
 """
-import argparse, json, os, shlex, shutil, signal, subprocess, sys, tempfile, time
+import argparse, json, os, shutil, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent

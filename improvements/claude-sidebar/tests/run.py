@@ -9,7 +9,7 @@ Nothing of yours is touched: everything happens in a temporary home folder, on t
 servers of its own. The sidebar is put there by the real installer, so that is tested too.
 Claude and Ghostty are simulated: events are sent by hand and another tmux plays the terminal.
 """
-import base64, contextlib, fcntl, importlib.machinery, importlib.util, json, os, platform, pty, random, re, select, shlex, shutil, signal, statistics, struct, subprocess, sys, tempfile, termios, threading, time
+import ast, base64, fcntl, importlib.machinery, importlib.util, json, os, platform, pty, random, re, select, shlex, shutil, signal, statistics, struct, subprocess, sys, tempfile, termios, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from itertools import product, zip_longest
 from pathlib import Path
@@ -3555,6 +3555,14 @@ def install(w):
     (folder / ".tmux.conf").symlink_to(folder / "dotfiles/tmux.conf")
     run()
     w.record((folder / ".tmux.conf").is_symlink() and "claude-sidebar" in (folder / "dotfiles/tmux.conf").read_text(), "a linked settings file stays a link")
+
+    # what the files themselves bring along
+    unused = {}
+    for path in (Path(w.program), Path(w.program).parent / "claude-sidebar-views.py", HERE / "demo.py", Path(__file__).resolve()):
+        tree = ast.parse(path.read_text())
+        brought = {(one.asname or one.name).split(".")[0] for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom)) for one in node.names}
+        unused[path.name] = sorted(brought - {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)})
+    w.same("the program, its drawing file, the demo and these checks import no module that they do not use", unused, {name: [] for name in unused})
 
 
 # ------------------------------------------------------------------ the pictures of the new look
