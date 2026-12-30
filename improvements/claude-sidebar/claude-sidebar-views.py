@@ -1344,11 +1344,12 @@ def rich_row(c, y, a, f, t=0, bg=None, asked=1, event=False):
     return row - y
 
 
-def word_and_name(c, y, a, apart=True, quiet="QUIET_TEXT", two=False, whole=False):
+def word_and_name(c, y, a, apart=True, quiet="QUIET_TEXT", two=False, whole=False, later=None):
     """The first line of a Claude without a figure, as compact_row() describes it: the status word, the name, "here" and the time, and
     the row that a long name gets for itself. two: a name that is cut beside the time and has more to read on two rows is broken over
-    two, as a row with a figure breaks it; whole: only where the two rows have all of it. Returns the rows used, whether the name
-    would be whole with a row for it, and whether it is one that two rows are for."""
+    two, as a row with a figure breaks it; whole: only where the two rows have all of it; later: the room of the second one, when
+    that is not the same. Returns the rows used, whether the name would be whole with a row for it, and whether it is one that two
+    rows are for."""
     cols, state = c.cols, a["state"]
     if state in WORDS:
         c.put(1, y, WORDS[state], fg="w_" + state)
@@ -1362,9 +1363,9 @@ def word_and_name(c, y, a, apart=True, quiet="QUIET_TEXT", two=False, whole=Fals
         time_and_here(c, cols - 1, y, a, quiet)
         c.put(at, y + 1, cut(name, cols - 1 - at), fg="NAME", bold=True)
         return 2, wants, False
-    one, both = (name_lines(name, beside - tail, None, most)[1] for most in (1, 2))
+    one, both = (name_lines(name, beside - tail, later, most)[1] for most in (1, 2))
     more = both < one and (both[0] < 3 or not whole)
-    return name_and_time(c, TX, y, a, beside, quiet, most=2 if two and more else 1)[0], wants, more
+    return name_and_time(c, TX, y, a, beside, quiet, later=later, most=2 if two and more else 1)[0], wants, more
 
 
 def short_asks(a, room, most):
@@ -1412,7 +1413,7 @@ def compact_row(c, y, a, f, apart=True, two=False):
     and the request on one line. Idle and Your turn: name line and request. Returns the rows used, whether the name would be
     whole with a row for it, and whether it is one that two rows show more of."""
     cols, state = c.cols, a["state"]
-    used, wants, more = word_and_name(c, y, a, apart, two=two, whole=True)
+    used, wants, more = word_and_name(c, y, a, apart, two=two, whole=True, later=cols - TX - 1)
     row, x, room = y + used, 3, cols - 4
     if put_parts(c, x, row, caption_parts(a), room, sep="  " if state == "done" else " · "):
         row += 1
@@ -1835,6 +1836,8 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0, whole=True, short=Non
         if gap and high <= y < low and band_gap(c, gap):     # the band goes on: the gap is its half row now
             c.cells[y - step] = [(half, cell[2], c.bg, "") if cell[2] != c.bg else cell for cell in gap]
     claudes = {a["id"]: "" if a["state"] == "needs" and a["away"] else a["state"] for a in f.all}
+    # Of a card that needs you only the end can be in view, from inside its question on: nothing there says who it is, or that it needs you
+    above = [what for y0, _, what in c.spans if y0 < high and what in c.asks and c.asks[what][0] - at < high] + above
     for edge, arrow, where, out in ([(first, "↑", "above", above)] * (at > 0) + [(limit - 1, "↓", "below", below)] * (at < most)) * said:
         c.edges += 1
         if where == "below" and c.short and not out:         # nothing is out of sight but the rest of the cards that stand here in the short
