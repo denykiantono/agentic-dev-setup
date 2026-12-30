@@ -9,7 +9,7 @@ Nothing of yours is touched: everything happens in a temporary home folder, on t
 servers of its own. The sidebar is put there by the real installer, so that is tested too.
 Claude and Ghostty are simulated: events are sent by hand and another tmux plays the terminal.
 """
-import ast, base64, fcntl, importlib.machinery, importlib.util, json, os, platform, pty, random, re, select, shlex, shutil, signal, statistics, struct, subprocess, sys, tempfile, termios, threading, time
+import ast, base64, fcntl, importlib.machinery, importlib.util, json, os, platform, pty, pwd, random, re, select, shlex, shutil, signal, statistics, struct, subprocess, sys, tempfile, termios, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from itertools import product, zip_longest
 from pathlib import Path
@@ -26,6 +26,15 @@ STATUSES = ("Needs you", "Finished", "Paused", "Your turn", "Working", "Idle", "
 LEAD, HIDE = "\x01", "\x1b[115;6u"           # Ctrl-a, and what Ghostty sends for Ctrl+Shift+S
 # Whether the installer sets up a Mac, decided as it decides. SETUP_SYSTEM=Darwin in front of the command tries a Mac's set-up on Linux.
 MAC = (os.environ.get("SETUP_SYSTEM") or platform.system()) == "Darwin"
+
+
+def private(text):
+    """What a check prints, without the home folder of whoever runs it: a report is likely to be pasted somewhere."""
+    try:
+        home = pwd.getpwuid(os.getuid()).pw_dir.rstrip("/")
+    except KeyError:
+        return text
+    return text.replace(home, "~") if home else text
 
 
 def until(test, wait=10):
@@ -359,7 +368,7 @@ class Window:
         self.passed, self.failed = self.passed + bool(good), self.failed + (not good)
         self.lines.append(("ok    " if good else "FAIL  ") + label)
         if not good:
-            self.lines.append("      " + (str(detail) if detail else "\n      ".join(line for line in self.screen().splitlines() if line.strip())[:4000]))
+            self.lines.append("      " + private(str(detail) if detail else "\n      ".join(line for line in self.screen().splitlines() if line.strip())[:4000]))
 
     def check(self, label, test, wait=10):
         self.record(until(test, wait), label)
@@ -4038,6 +4047,12 @@ def lost(v, data, view, text, spans, spots, cols, rows, short=()):
     return sorted(set(out))
 
 
+def only_the_end(c):
+    """Who needs you and has only the end of a card in view, under the upper edge: neither the name nor where the question starts. They count
+    as out of sight."""
+    return {what for y0, _, what in c.spans if what in c.asks and y0 < 2 and c.shown and c.asks[what][0] - c.shown < 2}
+
+
 def past_the_edge(v):
     """Watch what the file that draws writes: (a list that gets every text with a letter or a digit that is written past the edge of
     its screen, a call that ends the watching). What is written there is dropped, so the picture itself does not show the loss."""
@@ -4414,7 +4429,7 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
                     least = min((rows_for(one) for one in needs if one not in seen), default=99)
                     halved = [one for one in needs if one in seen and one not in c.short and edge and 1 + up <= seen[one][0] < edge < seen[one][1] and rows_for(one) <= edge - seen[one][0]]
                     short_, full = short_ + bool(c.short), full + bool(set(needs) & set(seen) - c.short)
-                    bad = [("counted and drawn", told != len([one for one in needs if one not in seen]) and rows >= 8 and bool(edges)), ("not one that needs you", not c.short <= set(needs)), ("without scrolling", bool(c.short) and not c.most),
+                    bad = [("counted and drawn", told != len([one for one in needs if one not in seen or one in only_the_end(c)]) and rows >= 8 and bool(edges)), ("not one that needs you", not c.short <= set(needs)), ("without scrolling", bool(c.short) and not c.most),
                            ("rows were free", bool(re.search(r"↓ \d+ needs? you", " ".join(edges))) and blank - 1 >= least), ("a card cut in two", bool(halved)),
                            ("a row was free for more of what it asks, or for its name", blank >= 1 and not up and any(rows_for(one, 99, True) > seen[one][1] - seen[one][0] for one in c.short)),
                            ("a figure", any(sign in " ".join(text[seen[one][0]:seen[one][1]]) for one in c.short for sign in "█▛▜")),
@@ -4445,13 +4460,13 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
                         data = kept(which)
                         c = v.picture(data, cols, rows, view, "dark", "still", 0, None, True, True, top)
                         claudes = {a["target"]: a["status"] for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"]}
-                        out = set(c.order) - {what for _, _, what in c.spans}
+                        out = set(c.order) - {what for _, _, what in c.spans} | only_the_end(c)
                         out = out & set(claudes) if view == "overview" else out          # what else is in the Overview is counted in its own block
                         edges, drawn = [line for line in c.text() if re.match(" [↑↓]", line)], drawn + 1
                         if sum(int(n) for line in edges for n in re.findall(r"\d+", line)) != len(out) or sum(int(n) for line in edges for n in re.findall(r"(\d+) needs? you", line)) != sum(claudes.get(one) == "needs" for one in out) \
                                 or any("Claude" in line for line in edges) and not all(one in claudes for one in out) and len(edges) == 1:
                             wrong.append((which, view, cols, rows, top, edges, sorted(out)))
-    w.record(not wrong and drawn > 1000, f"and in {drawn} pictures of all three views, scrolled or not, those numbers are together everything of the list that is not in view: also work, notes and tabs without a Claude, and nothing that is still there in part",
+    w.record(not wrong and drawn > 1000, f"and in {drawn} pictures of all three views, scrolled or not, those numbers are together everything of the list that is not in view: also work, notes and tabs without a Claude, and nothing that is still there in part, but for a card that needs you of which only the end is there",
              "\n      ".join(map(str, wrong[:8])))
     text = v.picture(kept("one"), 34, 22, "overview", "dark", "still", 0, None, True, True, 3).text()
     w.record(text[1].strip() == "↑ more above" and "checkout-tests" in " ".join(text), "the only Claude, scrolled three rows, is not counted as another one above", "\n".join(text))
@@ -5371,6 +5386,37 @@ def pictures(w):
                     v.AIRY = kept_
                 costly += [(name, rows, cursor)] * (whole_(with_rows) != whole_(without))
     w.same("in a list that scrolls those free rows cost nothing that is in view: the same Claudes, whole, as without them, at 12 to 46 rows, with the keyboard on a row and on none", costly[:6], [])
+
+    jumps, rows_free = [], set()
+    for which in ("ordinary", "busy", "limit", "back"):
+        for rows in range(12, 48, 3):
+            at = [v.picture(kept(which), 34, rows, "overview", "dark", "still", 0, None, True, True, top).airy for top in (0, 1, 4, 8, 12, 19)]
+            rows_free.add(at[0])
+            jumps += [(which, rows, at)] * (len(set(at)) > 1)
+    w.same("and the wheel never brings or takes them, so no row jumps while you scroll: four moments at 12 to 45 rows, with the wheel at five places", (jumps[:4], rows_free), ([], {False, True}))
+    broken = {}
+    for name, ago in (("checkout-tests-for-refunds", 3 * 86400), ("customer-portal-frontend", 720)):
+        data = with_("ordinary", "%5", name=name, status="work", stored="work", state="work", here=True, since=kept("ordinary")["now"] - ago)
+        claude(data, "%1")["here"] = False
+        c = v.picture(dict(data, keyboard=True), 34, 28, "overview", "dark", "lively", 0)
+        y0, y1 = next((y0, y1) for y0, y1, what in c.spans if what == "%5")
+        broken[name] = [line[11:].rstrip() for line in c.text()[y0:y0 + 2]]
+    w.same("the second row of a name has the whole width, because here and the time stand on the first: it is broken after a hyphen where the rest fits there",
+           broken, {"checkout-tests-for-refunds": ["checkout-      here 3d", "tests-for-refunds"], "customer-portal-frontend": ["customer-     here 12m", "portal-frontend"]})
+
+    # Nobody who needs you is out of sight unsaid, also above the upper edge: a long card of which only the end is in view has its name there
+    unsaid = []
+    long_ask = dict(status="needs", stored="needs", state="needs", kind="permission", why="Allow this command?", command="git log --oneline --since=yesterday -- config/retry.yml " * 4)
+    for cols in (24, 34, 48):
+        for rows in range(8, 44, 3):
+            for data in (with_("ordinary", "%2", **long_ask), with_("busy", "%2", **long_ask)):
+                people = v.Facts(data).shown
+                for cursor in [a["id"] for a in people]:
+                    c = v.picture(dict(data, keyboard=True), cols, rows, "overview", "dark", "still", 0, cursor)
+                    first, told = {what: y0 for y0, _, what in c.spans}, sum(int(n) for n in re.findall(r"[↑↓] (\d+) need", "\n".join(c.text())))
+                    named = sum(a["state"] == "needs" and first.get(a["id"], -1) >= 1 for a in people)         # its label is in view, and its name with it or right under it
+                    unsaid += [(cols, rows, cursor, named, told)] * (named + told < sum(a["state"] == "needs" for a in people))
+    w.same("whoever needs you is in view by name or counted, also when only the end of a long card is in view, with the keyboard on each row, at 24, 34 and 48 columns and 8 to 41 rows", unsaid[:6], [])
 
     # the card of one that needs you
     def card(rows, cursor=None, which="ordinary", pane="%2", **facts):
@@ -7113,6 +7159,12 @@ def demo(w):
     before = mine()
 
     current = []
+
+    def its_own():
+        """The processes that belong to this demo, by its number in their words: its two tmux servers, their clients, and what has its folder in a path."""
+        out = subprocess.run(["ps", "-A", "-ww", "-o", "pid=", "-o", "args="], capture_output=True, text=True, timeout=15).stdout
+        return {int(line.split(None, 1)[0]): line.split(None, 1)[1] for line in out.split("\n") if re.search(rf"sidebar-demo-{current[0]}(?!\d)", line)}
+    still = lambda: list(its_own().values())
     said, looked, remains, began = [], [], [], [time.monotonic()]       # for the report of a check that fails: see shown(), keyboard() and look()
 
     def shown(*options, act=lambda master, text: None, limit=60):
@@ -7151,23 +7203,28 @@ def demo(w):
         try:
             done = run.wait(20 if gone or acted == "closed" else 5)
         except subprocess.TimeoutExpired:       # ended here with what it started, so that the group goes on and the check can say what it saw
-            done = "it did not end"
+            done, whose = "it did not end", family([run.pid, *its_own()])       # all of them now: what is stopped below no longer says whose it was
             for folder in Path("/tmp").glob(f"sidebar-demo-{run.pid}-*"):
                 for socket in folder.glob("tmux-*/*"):
-                    subprocess.run([TMUX, "-S", str(socket), "kill-server"], env=ENV, capture_output=True, timeout=15)
-            try:
-                os.killpg(run.pid, signal.SIGKILL)          # a group of its own: start_new_session above
-            except OSError:
-                pass
+                    try:
+                        subprocess.run([TMUX, "-S", str(socket), "kill-server"], env=ENV, capture_output=True, timeout=5)
+                    except (subprocess.TimeoutExpired, OSError):
+                        pass                    # one that does not answer is ended below: that is what this check is about
+            for one in whose:                   # it also ends a program that is stopped
+                try:
+                    os.kill(one, signal.SIGKILL)
+                except OSError:
+                    pass
             run.wait(10)
+            until(lambda: not still(), 5)
             for folder in Path("/tmp").glob(f"sidebar-demo-{run.pid}-*"):
                 made.add(folder)
                 shutil.rmtree(folder, ignore_errors=True)
         if acted != "closed":
             os.close(master)
-        running = [line for line in subprocess.run(["ps", "-A", "-ww", "-o", "args="], capture_output=True, text=True).stdout.split("\n") if f"sidebar-demo-{run.pid}" in line]
+        running = still()
         left = [str(one) for one in Path("/tmp").glob(f"sidebar-demo-{run.pid}-*")]
-        if left and done != "it did not end":   # what a demo that says it removed everything left there, and what of it still runs: for the check that fails
+        if (left or running) and done != "it did not end":      # what a demo that says it removed everything left there, and what of it still runs: for the check that fails
             remains[:] = [str(one.relative_to(folder)) for folder in map(Path, left) for one in sorted(folder.rglob("*"))][:40] + [line[:150] for line in running]
         return parts, made, left, running, done
     words = lambda parts: re.sub(r"\x1b(\[[0-9;?<>=]*[ -/]*[@-~]|[()].|[=>78c]|[\]P][^\x07\x1b]*(\x07|\x1b\\))", " ", "".join(part for _, part in parts))
@@ -7202,7 +7259,7 @@ def demo(w):
         try:
             done = subprocess.run([TMUX, "-u", "-S", str(socket), *args], env=ENV, capture_output=True, text=True, timeout=5)
         except (subprocess.TimeoutExpired, OSError) as error:
-            return repr(error)
+            return f"{type(error).__name__}: {args[0]}"
         return (done.stdout + done.stderr).rstrip()
 
     def keyboard():
@@ -7238,7 +7295,7 @@ def demo(w):
             done = subprocess.run([str(Path(given.get("HOME", "/nowhere"), ".local/bin/claude-sidebar")), "focus", client], env=given, capture_output=True, text=True, timeout=20)
             told.append(("the command of that key, run from here", f"{done.returncode} {(done.stdout + done.stderr).strip()[-700:]}"))
         except (subprocess.TimeoutExpired, OSError) as error:
-            told.append(("the command of that key, run from here", repr(error)))
+            told.append(("the command of that key, run from here", type(error).__name__))
         return told
 
     def arrived():
@@ -7272,8 +7329,10 @@ def demo(w):
     pressed = []
     started = time.monotonic()
     parts, made, left, running, done = shown("one", "--seconds", "90", act=from_the_list, limit=120)        # 90: its own end is far away, so the keys ended it
-    w.record("back to the sidebar" in words(parts) and (len(made), left, done) == (1, [], 0) and time.monotonic() - started < 75 and not looked, "those keys end it from the whole window too",
-             f"{time.monotonic() - started:.0f} seconds, {(made, left, done)}, pressed {pressed}, {report()}\n      and the terminal ended with\n{words(parts)[-800:]}")
+    took = time.monotonic() - started
+    until(lambda: not still(), 8)           # what an event started in the background can still be at work for a moment: it ends by itself
+    w.record("back to the sidebar" in words(parts) and (len(made), left, still(), done) == (1, [], [], 0) and took < 75 and not looked, "those keys end it from the whole window too",
+             f"{took:.0f} seconds, {(made, left, still(), done)}, pressed {pressed}, {report()}\n      and the terminal ended with\n{words(parts)[-800:]}")
 
     def whole_window(master, text):
         if "changelog-script" in text and "Esc, then Ctrl-b and q ends it" in text and not wide:
@@ -7294,11 +7353,14 @@ def demo(w):
             return "pressed"
     wide = []
     del said[:], looked[:], remains[:]
-    parts, made, left, running, done = shown("--set", "theme=light", "--set", " motion = calm", "--set", "ends=round", "--seconds", "40", act=whole_window, limit=90)
-    w.record({254, 255} <= behind(parts) and not {254, 255} & dark[0] and ("\ue0b6" in words(parts), dark[1]) == (True, False) and (left, done) == ([], 0),
-             "--set gives the list a setting before it starts: the light look, and round label ends", f"{behind(parts)}, without it {dark}, {(made, left, done)}, {report()}")
-    w.record("back to the sidebar" in words(parts) and "Left for you" in words(parts) and not looked, "and after Ctrl-b, a the key f shows the whole window there",
-             f"pressed {wide}, {report()}\n      and the terminal ended with\n{words(parts)[-1500:]}")
+    started = time.monotonic()
+    parts, made, left, running, done = shown("--set", "theme=light", "--set", " motion = calm", "--set", "ends=round", "--seconds", "90", act=whole_window, limit=120)
+    took = time.monotonic() - started
+    until(lambda: not still(), 8)
+    w.record({254, 255} <= behind(parts) and not {254, 255} & dark[0] and ("\ue0b6" in words(parts), dark[1]) == (True, False) and (left, still(), done) == ([], [], 0),
+             "--set gives the list a setting before it starts: the light look, and round label ends", f"{behind(parts)}, without it {dark}, {(made, left, still(), done)}, {report()}")
+    w.record("back to the sidebar" in words(parts) and "Left for you" in words(parts) and took < 75 and not looked, "and after Ctrl-b, a the key f shows the whole window there",
+             f"{took:.0f} seconds, pressed {wide}, {report()}\n      and the terminal ended with\n{words(parts)[-1500:]}")
     parts, made, left, running, done = shown("--set", "theme=pink")
     w.record("theme can be: dark, light, plain, none" in words(parts) and (left, done) == ([], 1), "a setting that there is not is refused before anything is played", f"{(made, left, done)} {words(parts)[-600:]}")
 
@@ -7317,8 +7379,6 @@ def demo(w):
     started = time.monotonic()
     parts, made, left, running, done = shown("--seconds", "25", act=told_to_end)
     took = time.monotonic() - started
-    # what an event started in the background can still be at work for a moment: it ends by itself
-    still = lambda: [line for line in subprocess.run(["ps", "-A", "-ww", "-o", "args="], capture_output=True, text=True).stdout.split("\n") if f"sidebar-demo-{current[0]}" in line]
     until(lambda: not still(), 8)
     w.same("nor when it is told to end while it makes the moment ready: it ends at its next step", (left, still(), done, took < 15), ([], [], 1, True))
     typed = []
@@ -7335,6 +7395,17 @@ def demo(w):
         until(lambda: not still(), 8)
         said_.append((left, still(), done, "Traceback" in words(parts), "Error" in words(parts)))
     w.same("Ctrl+C typed while it makes the moment ready, at three moments: it ends without a complaint of Python and leaves nothing", said_, [([], [], 1, False, False)] * 3)
+    # Ctrl+C right after the start, while it still loads the file with these checks: it is pressed here at the moment at which it asks for that file
+    script = ("import os, signal, sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, sys.argv.pop(1))\nimport demo\n"
+              "class Pressed:\n    def find_spec(self, name, *_):\n        name == 'run' and os.kill(os.getpid(), signal.SIGINT)\nsys.meta_path.insert(0, Pressed())\ndemo.main()\n")
+    master, slave = pty.openpty()
+    early = subprocess.Popen([sys.executable, "-c", script, str(HERE)], stdin=slave, stdout=slave, stderr=subprocess.PIPE, text=True, env=env, start_new_session=True)
+    os.close(slave)
+    try:
+        complaint = early.communicate(timeout=20)[1]
+    finally:
+        os.close(master)
+    w.same("also when it is typed right after the start, before the demo has said anything", (early.returncode, complaint, list(Path("/tmp").glob(f"sidebar-demo-{early.pid}-*"))), (1, "", []))
     script = ("import signal, sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, sys.argv[1])\nimport demo\ndemo.stop(), demo.stop()\nleft = signal.alarm(0)\n"
               "try:\n    demo.ended()\nexcept SystemExit as error:\n    print(demo.stopping, 0 < left <= demo.END_BY_FORCE, error.code)\ndemo.stopping.append('last')\nprint(demo.ended())\n")
     w.same("a signal to the demo is only noted: nothing is raised there, the demo ends where it is safe, and not again while it removes what it made",
@@ -7395,10 +7466,11 @@ def run_group(name):
     try:
         test(w)
     except Exception as error:
-        where = error.__traceback__
-        while where.tb_next:
+        where, lines = error.__traceback__, []
+        while where:                    # the last line of this file: what fails is often deeper, in one of Python's own
+            lines += [where.tb_lineno] * (where.tb_frame.f_code.co_filename == __file__)
             where = where.tb_next
-        w.record(False, f"the group stopped early in line {where.tb_lineno}: {type(error).__name__}: {error}")
+        w.record(False, private(f"the group stopped early in line {lines[-1]}: {type(error).__name__}: {error}"))
     finally:
         w.close()
     with PRINTING:

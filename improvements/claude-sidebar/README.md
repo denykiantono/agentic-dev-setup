@@ -145,14 +145,14 @@ With [the look](../look/README.md) installed, the Overview also shows your usage
 
 A small window makes the list say less, in this order:
 
-1. Idle and Your turn lose their figure. Then the second lines of requests go, and then the second rows of long names.
+1. Idle and Your turn lose their figure. Then a name that stands on two rows beside its time is cut to one row, then the second lines of requests go, and then the row that a long name has for itself.
 2. What is in For you is counted instead of written out.
 3. Finished loses its figure.
 4. Working and Paused lose theirs.
 5. The part For you goes. Its number stays at the top.
 6. The list scrolls. `↑ 2 need you, above` and `↓ 3 Claudes below` say who is out of sight.
 
-**A Claude that needs you never vanishes.** It keeps its card, with the figure and the whole question. Where the lower edge would cut that card, you get a short form without the figure: its name, the time, and as much of the question as fits. Where that does not fit either, it is counted: `↓ 1 needs you, 8 more below`.
+**A Claude that needs you never vanishes.** It keeps its card, with the figure and the whole question. Where the lower edge would cut that card, you get a short form without the figure: its name, the time, and as much of the question as fits. Where that does not fit either, it is counted: `↓ 1 needs you, 8 more below`. A card of which only the end is left at the top is counted there: `↑ 1 needs you, above`.
 
 The List first shortens the requests to one line, then leaves out the free rows between projects, and then scrolls.
 
@@ -379,7 +379,7 @@ It makes a home folder of its own below `/tmp` and starts a tmux of its own ther
 ## Known limits
 
 - A row can move by one column or one row when `9m` becomes `10m`, because the longer time needs the room.
-- In a low window, the one row that can be spared goes to the free row above the keys at the bottom. A name that is too long then stays cut.
+- A name that is too long for its row is cut, as in `architecture-overv…`, wherever the list has no row left over, and in a list that scrolls. Other things get a free row first, so a taller window can cut a name that a lower one shows whole. In a low window, the one row that can be spared goes to the free row above the keys at the bottom.
 - Some vowel signs of Indian scripts are measured one column wrong. Two versions of tmux do not agree on their width, so in such a row the time can stand a little to the left.
 - A list whose window was closed ends by itself, after 13 seconds at the latest.
 - Two tmux servers have two lists, and a note in one is not in the other.
@@ -399,8 +399,8 @@ It makes a home folder of its own below `/tmp` and starts a tmux of its own ther
 
 | Where | The sidebar's checks | When |
 | --- | --- | --- |
-| A laptop with Ubuntu 24.04, tmux 3.4, Python 3.12 | 1632 pass | 30 Dec 2026 |
-| The container `tests/mac-like.Dockerfile`: tmux 3.8a, Python 3.9 | 1627 pass. The others cannot be done there, because something that they need is missing or in another place. | 30 Dec 2026 |
+| A laptop with Ubuntu 24.04, tmux 3.4, Python 3.12 | 1640 pass | 30 Dec 2026 |
+| The container `tests/mac-like.Dockerfile`: tmux 3.8a, Python 3.9 | 1635 pass. The others cannot be done there, because something that they need is missing or in another place. | 30 Dec 2026 |
 | GitHub's Ubuntu 24.04, tmux 3.4, Python 3.12 | All pass (commit bb972d9). Earlier that day, at 059b352, there were 1593. | 30 Dec 2026 |
 | GitHub's container with the newer tmux | All pass (commit bb972d9). At 059b352 there were 1590. | 30 Dec 2026 |
 | GitHub's Mac: macOS 26 on Apple's own chip, tmux 3.8a, Python 3.9.6 | 1589 pass, **2 fail** (commit bb972d9), both of the group `demo`: `those keys end it from the whole window too` and `and after Ctrl-b, a the key f shows the whole window there`. In the run before it, `--set gives the list a setting before it starts: the light look, and round label ends` failed as well. See the next section. | 30 Dec 2026 |

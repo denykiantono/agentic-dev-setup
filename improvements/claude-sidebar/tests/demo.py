@@ -251,12 +251,13 @@ def main():
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         sys.exit("The demo needs a terminal to show the list in.")
     sys.dont_write_bytecode = True
+    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(s, stop)                          # before the next line, which takes most of the time until the first word is printed
     from run import TMUX, make_home
+    ended()
     missing = [name for name, there in (("tmux", TMUX), ("git", shutil.which("git"))) if not there]
     if missing:
         sys.exit("The demo needs " + " and ".join(missing) + ".")
-    for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        signal.signal(s, stop)
     name = f"sidebar-demo-{os.getpid()}"
     folder = os.path.realpath(tempfile.mkdtemp(prefix=name + "-", dir="/tmp"))         # in /tmp, because the path of a socket has to be short. Its name says which demo it is of
     servers, shown, env = (name, name + "-frame"), None, None
