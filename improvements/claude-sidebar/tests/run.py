@@ -1079,7 +1079,9 @@ def alive_(w):
         return [pose for pose, before in zip(shown, [None] + shown) if pose and pose != before], times[-1] - times[0] if times else 0
     early = {}
     order, took = movement("two", "done", GREEN, ["desk", "stand", "cheer", "done"], ["desk", "stand", "cheer"])
-    w.record(order in (["desk", "stand", "cheer", "done"], ["stand", "cheer", "done"]) and 0.95 <= took <= 1.5, f"a Claude that finishes gets up from its desk, cheers and rests, in {took:.2f} s: 1 to 1.5 are meant", str(order))
+    # The length itself is held without a clock, by on_its_way() in the group rows: 1.2 to 1.35 s. Here a screen is read through two tmux
+    # servers, on a computer that can be several times slower than this one, so the limits are those of standing up below.
+    w.record(order in (["desk", "stand", "cheer", "done"], ["stand", "cheer", "done"]) and 0.8 < took < 2.5, f"a Claude that finishes gets up from its desk, cheers and rests, in {took:.2f} s: 1 to 1.5 are meant", str(order))
     w.record(early["two"], "and the word Finished is there from the first picture of that: the movement holds nothing up")
     old = len(text())
     w.inner("select-window", "-t", "alpha:two")
@@ -2593,10 +2595,11 @@ def store_(w):
     for label, answer, want in cases:
         w.same(f"what is left for you: {label}", m.left_for_you(answer)[1], want)
     w.same("an answer without the block stays as it is, and the rest of one with it too", [m.left_for_you(text)[0] for text in ("a\n- ask: b", "a\nFor you:\nb", "a\nFor you:\n" + "- ask: x\n" * 14 + "b")], ["a\n- ask: b", "a\nFor you:\nb", "a\nb"])
-    started = time.perf_counter()
+    started = time.thread_time()            # the time that this check itself works: the other groups run beside it, and on a busy computer the clock on the wall says more about them
     for text in ("[" * 300000, "`" * 300000, "For you:\n" * 30000, "- " * 150000, "For you:\n- ask:" + " " * 300000 + "x", "For you:\n" + "- ask: x\n" * 30000):
         m.left_for_you(text), m.plain(text, 240)
-    w.record(time.perf_counter() - started < 3, f"answers made of 300,000 odd signs take {time.perf_counter() - started:.2f} seconds together")
+    took = time.thread_time() - started
+    w.record(took < 3, f"answers made of 300,000 odd signs take {took:.2f} seconds of work together")
     w.same("a field of another shape costs only that", (finish("t2", said=["x"]).returncode, options("state", tab="t2")), (0, ("done",)))
 
     # what you do with finished work
@@ -6419,9 +6422,12 @@ class Listed:
         while self.reading:
             try:
                 if select.select([self.master], [], [], 0.05)[0]:
-                    self.got += os.read(self.master, 65536)
+                    part = os.read(self.master, 65536)
+                    if not part:
+                        return              # so a Mac says that the program has ended; read on, it would say so again at once, for ever
+                    self.got += part
             except OSError:
-                return                      # the program has ended and nothing is left to read
+                return                      # and so does Linux: nothing is left to read
 
     def seen(self):
         return plain(self.got.decode("utf-8", "replace"))
