@@ -5762,6 +5762,20 @@ def whole(w):
     w.same("the keyboard is still in the list, and your page has no part of the window", (w.in_sidebar(), w.width()), (True, 163))
     w.type("f")
     w.check("f again makes it the sidebar with 34 columns, with the keyboard on the row where it was", lambda: narrow() and w.in_sidebar() and "signup-form" in w.selected())
+    # tmux first makes the list wider with the window, and only then 34 columns again: for a moment it is as wide as the desks, which have no rows
+    w.type("j")                         # a key for a row: from here on the list no longer has the row in mind that f left
+    until(lambda: "signup-form" not in w.selected())
+    w.type("k")
+    until(lambda: "signup-form" in w.selected())
+    w.term("resize-window", "-t", "term", "-x", 40, "-y", 48)
+    until(lambda: w.frame("display", "-p", "#{window_width}") == "40")
+    time.sleep(0.4)
+    w.term("resize-window", "-t", "term", "-x", 163, "-y", 48)
+    until(lambda: w.frame("display", "-p", "#{window_width}") == "163" and w.width() == 34)
+    time.sleep(0.6)
+    w.check("a window that is made narrow and wide again leaves the keyboard on the row where it was", lambda: narrow() and w.in_sidebar() and "signup-form" in w.selected(), 3)
+    if "signup-form" not in w.selected():
+        w.go_to("signup-form")
     widen()
     w.term("resize-window", "-t", "term", "-x", 210, "-y", 50)
     w.check("it grows with the window", lambda: wide(210))
@@ -5869,9 +5883,23 @@ def whole(w):
     time.sleep(0.4)
     w.type("\x1b[<0;13;1M\x1b[<0;13;1m")
     w.check("a click on the bar drops the question, and the keyboard goes back to your page", lambda: w.view() == "List" and "Close " not in w.left() and not w.in_sidebar())
+    w.keyboard()
+    time.sleep(0.4)
+    w.click("signup-form", button=2)
+    until(lambda: "Close signup-form?" in w.left())
     time.sleep(0.4)
     w.type("\x1b[<0;3;1M\x1b[<0;3;1m")
-    until(lambda: w.view() == "Overview")
+    until(lambda: w.view() == "Overview" and "Close " not in w.left())
+    time.sleep(0.3)
+    w.record(w.in_sidebar() and bool(w.selected()), "where the keyboard was in the list before the right-click, that click on the bar leaves it there", w.screen())
+    for answer in ("n", "\x1b"):
+        w.click("signup-form", button=2)
+        until(lambda: "Close signup-form?" in w.left())
+        w.type(answer)
+        until(lambda: "Close " not in w.left())
+        time.sleep(0.3)
+    w.record(w.in_sidebar() and bool(w.selected()) and w.has("customer-portal-frontend"), "and so does an answer other than y", w.screen())
+    w.back()
 
     # a list that was made wide with the mouse
     def drag():
@@ -5937,6 +5965,16 @@ def whole(w):
     widen()
     subprocess.run([w.program, "reload"], env=w.env)
     w.check("reload there gives the sidebar", lambda: narrow() and "Needs you" in w.left())
+    # The keyboard was in the list on the whole window, and tmux does not tell a new program in a pane that the keyboard is there
+    w.check("and the new list knows that the keyboard is in it: it is on a row, and the last rows do not say how to bring it", lambda: w.in_sidebar() and w.selected() and "keys to this list" not in w.left(), 4)
+    w.type("a")
+    w.check("so the key that leaves the list leaves it", lambda: not w.in_sidebar() and not w.selected() and "keys to this list" in w.left(), 4)
+    w.keyboard()
+    w.go_to("signup-form")
+    subprocess.run([w.program, "reload"], env=w.env)
+    until(lambda: "Needs you" not in w.left(), 2)
+    w.check("the same after a reload of the sidebar while the keyboard is in it", lambda: narrow() and "Needs you" in w.left() and w.in_sidebar() and w.selected() and "keys to this list" not in w.left(), 6)
+    w.back()
 
     # only the Claude in the tab behind the whole window waits
     for name, where in pane.items():
@@ -5949,6 +5987,8 @@ def whole(w):
         w.same("(next --say names the one behind the whole window)", subprocess.run([w.program, "next", "--say"], env=env, capture_output=True, text=True).stdout.split("\t")[0], "needs")
         do()
         w.check(f"{how} opens the one in the tab behind the whole window, which you do not see", lambda: narrow() and w.at().startswith("webshop-api:retry-webhooks") and not w.in_sidebar())
+        time.sleep(0.5)             # a sentence of tmux comes a moment after the room was made
+        w.record("waiting for you" not in w.screen(), "and does not say that nobody else waits", w.screen())
     w.inner("set", "-p", "-t", pane["retry-webhooks"], "@claude_state", "idle")
     widen()
     subprocess.run([w.program, "next"], env=env)
@@ -6023,6 +6063,31 @@ def two(w):
     w.check("go acts on the window that you used last, also when another one still counts as the one you are in because its terminal never said that you left",
             lambda: page(1) == "alpha:two" and page(2) == "beta:home", 3)
     in_(2, lambda: w.type("\x1b[O"))
+
+    # next --say names what next opens. The two windows differ in that: each stands on one of the two Claudes that wait, and next opens the other
+    w.inner("set", "-p", "-t", ids["alpha:one"], "@claude_state", "idle")
+    w.inner("switch-client", "-c", windows()[1][3], "-t", "beta:three")
+    until(lambda: page(1) == "alpha:two" and page(2) == "beta:three")
+    time.sleep(1.2)
+    in_(2, lambda: w.type("\x1b[I "))            # your own tmux saw this window last: nothing that you press in a list reaches it
+    in_(2, lambda: w.type("\x1b[O"))
+    time.sleep(1.2)
+    in_(1, lambda: w.type("\x1b[I"))
+    in_(1, lambda: w.click("f whole window"))
+    until(lambda: wide(1))
+    in_(1, lambda: w.type("f"))
+    until(lambda: narrow(1))
+    in_(1, lambda: w.type("\x1b"))
+    time.sleep(0.3)
+    w.inner("set", "-g", "@claude_round", "")
+    said = run("next", "--say").stdout.rstrip("\n").split("\t")
+    run("next")
+    w.check("next --say names the Claude that next then opens: the one for the window that you used last, where the two windows differ", lambda: said[1:4:2] == ["beta", "three"] and page(1) == "beta:three", 3)
+    w.same("(and the other window stays as it is)", page(2), "beta:three")
+    w.inner("set", "-p", "-t", ids["alpha:one"], "@claude_state", "done")
+    w.inner("switch-client", "-c", windows()[0][3], "-t", "alpha:two")
+    w.inner("switch-client", "-c", windows()[1][3], "-t", "beta:home")
+    until(lambda: page(1) == "alpha:two" and page(2) == "beta:home")
 
     # both of them covered
     for number in (1, 2):
@@ -6248,6 +6313,20 @@ def used(w):
     w.type("d")
     w.check("nor has the box that d opens from it any, although your tmux was started without NO_COLOR", lambda: "+new line" in page.read_text() and "\x1b[" not in page.read_text())
     w.names["term"] = names             # it is over your own tmux, in the first terminal
+    until(lambda: "Changes of" in w.screen())
+    w.type(" ")
+    until(lambda: "Changes of" not in w.screen())
+    w.names["term"] = names + "-2"
+    # The other way round: your tmux was started by a window with NO_COLOR, and this list runs without it
+    w.inner("set-environment", "-g", "NO_COLOR", "1")
+    w.start(w.program + " list", **theirs(w))
+    until(lambda: "To check" in w.left() and "\x1b[" in w.screen(True))
+    page.write_text("")
+    w.go_to("Dark mode")
+    w.type("d")
+    w.check("and a list with colours has them in that box, although your tmux was started with NO_COLOR", lambda: "+new line" in plain(page.read_text()) and "\x1b[" in page.read_text())
+    w.inner("set-environment", "-g", "-u", "NO_COLOR")
+    w.names["term"] = names
     until(lambda: "Changes of" in w.screen())
     w.type(" ")
     until(lambda: "Changes of" not in w.screen())

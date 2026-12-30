@@ -2330,6 +2330,8 @@ class Sidebar:
         # who needs you, so it leaves its top only when you really go somewhere.
         desks, view = self.desks(), "overview" if self.desks() else self.view or "overview"
         if desks != self.at_desks:              # there it is counted in rows of desks, here in rows of text
+            if desks:                           # also without f: a window that grows makes the list as wide as the desks for a moment
+                self.stay()
             self.at_desks, self.top, self.trail = desks, 0, []
         moment = self.moment()
         before, self.here = self.here, (here, cols, rows, self.view)
@@ -2708,7 +2710,9 @@ class Sidebar:
         if button == 2:
             place = self.place(one) if one else None
             if place:
-                self.by_mouse, self.keyboard, self.cursor = not whole, True, one if one in self.targets else self.cursor
+                # by_mouse: the keyboard came with this click, so it goes back with the answer. One that you had put here stays
+                self.by_mouse, self.keyboard = not whole and time.monotonic() - self.before[1] < 0.3, True
+                self.cursor = one if one in self.targets else self.cursor
                 return self.ask(place)
         elif button == 0:
             if what == "yes" and self.asking:
@@ -2792,7 +2796,7 @@ class Sidebar:
         self.leave()                # the keyboard has to be there before the box is
         # Not waited for: this command ends when the box is closed
         subprocess.Popen([TMUX, "-u", *SERVER, "display-popup", "-c", client, "-w", "90%", "-h", "90%", "-T", f" Changes of {name} ",
-                          *(["-e", "NO_COLOR=1"] if os.environ.get("NO_COLOR") else []), "-E",        # your tmux need not know of it
+                          "-e", "NO_COLOR=" + os.environ.get("NO_COLOR", ""), "-E",         # both ways, as for the list: your tmux may have been started with the other one
                           shlex.join([os.path.realpath(__file__), "changes", entry["id"] if entry else place])],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
@@ -2823,6 +2827,15 @@ class Sidebar:
         try:
             tty.setraw(fd)
             write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b]2;Claude sidebar\x07" + ("\x1b[?1004h" if self.frame.on else ""))
+            # tmux tells a program that the keyboard came, not that it is there already: after a reload with the keyboard in the list, the
+            # new list would take it to be in your page, and what you type for Claude would be keys of the list.
+            try:
+                if self.frame.on and self.frame.ask(self.frame.pane, "#{pane_active}") == "1":
+                    self.refresh()
+                    self.picture(*os.get_terminal_size(fd))       # a row can only be chosen once it is known which rows there are
+                    self.start_keyboard()
+            except Exception:
+                self.keyboard = True
             while not ending:
                 if time.monotonic() >= self.due:
                     try:
