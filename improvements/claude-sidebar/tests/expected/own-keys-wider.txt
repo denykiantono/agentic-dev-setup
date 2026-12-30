@@ -34,11 +34,11 @@
  Working   password-reset                 41m
    quiet for 12m · writing tests · 5 of 7
    “add the reset link and its tests”
+
  Working   rate-limiter               here 3m
    running tests · 1 of 4
    same folder as price-rounding
    “limit each key to 100 requests a minute”
-
 
 
  ↓ 3 Claudes below

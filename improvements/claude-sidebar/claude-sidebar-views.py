@@ -24,6 +24,7 @@ BARE = 24                   # in a pane under this many columns a card of one th
 WIDE = 90                   # from this many columns on it draws the desks of the whole window,
 LOW = 11                    # where the window has this many rows: a desk needs them
 LEVELS = 6
+AIRY = 1                                # from this level on, rows of one status get a free row between them where rows are left over
 COMMAND = 8                 # the most lines of a card for the command that you decide on
 SOURCE = {"working": "working again", "away": "put away", "needs": "asking you", "open": "open", "closed": "tab closed", "ended": "conversation ended"}
 DAYS, MONTHS = "Mon Tue Wed Thu Fri Sat Sun".split(), "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
@@ -345,6 +346,7 @@ class Screen:
         self.level = self.end = self.top = self.shown = self.most = self.low = 0
         self.edges = self.part = 0                       # the rows that say what is out of sight, and the things that are shown in part
         self.way = None                                  # how the view gave way to fit: two pictures with the same value differ only in rows that can be spared
+        self.airy = False                                # the Overview has a free row between rows of one status that have no figure
         self.step = 3                                    # how many rows one step of the wheel moves
 
     def blank(self):
@@ -1530,7 +1532,7 @@ def lone_row(c, y, a, f):
     return end
 
 
-def compose(c, f, level, second=99, t=0, cursor=None, names=99):
+def compose(c, f, level, second=99, t=0, cursor=None, names=99, airy=False):
     """Fill the sidebar overview in the order of need and return the row after the last one used.
     How rows give way when rows run out (overview() takes the first that fits):
       0  every row rich: figure, three lines beside it, the request whole under it; asks written out
@@ -1543,7 +1545,7 @@ def compose(c, f, level, second=99, t=0, cursor=None, names=99):
     A Needs you card keeps its figure (from BARE columns on), its whole question and its request at every level. The row under the
     cursor is always opened. A band (tray, opened row, the one desk, the scene) brings its own half rows and nothing more: the next
     thing starts right after it. Everything else is one blank row apart."""
-    cols, ag, c.wanted = c.cols, f.shown, 0
+    cols, ag, c.wanted, c.close = c.cols, f.shown, 0, 0
     of = lambda *states: [a for a in ag if a["state"] in states]
     needs, done, busy, rest = of("needs"), of("done"), of("paused", "work"), of("turn", "idle", "unknown")
     asleep = not f.unknown and all(a["state"] == "idle" for a in ag or f.hidden)       # everyone in view is Idle. One whose status is not known may be awake, also one that is put away
@@ -1596,7 +1598,8 @@ def compose(c, f, level, second=99, t=0, cursor=None, names=99):
             if a["id"] == cursor:
                 y, blank = opened_row(c, y, a, f, t), False
             elif small:
-                if i == 0 or not blank:
+                c.close += bool(i and blank)                 # it follows one of its own status without a free row between them
+                if i == 0 or not blank or airy:
                     gap()
                 used, wants = compact_row(c, y, a, f, left[1] > 0)
                 c.wanted, left[1] = c.wanted + wants, left[1] - wants
@@ -1666,9 +1669,30 @@ def overview(c, f, t=0, cursor=None, top=0, less=0):
             return page.put(0, y, "▀" * page.cols, fg="WARM", bg="PANEL") if page.tinted and room > 0 else 0
         a = next((a for a in f.shown if a["id"] == id and a["state"] == "needs"), None)
         return next((short_card(page, y, a, most) for most in (2, 1) if a and short_card(dry, 0, a, most) <= room), 0)
-    end = scrolled(c, f, lambda page: compose(page, f, lv, second, t, cursor, names), 1, limit, cursor, top, whole=False, short=short)
-    c.way = (lv, min(names, c.wanted))                       # how far it gave way, and how many long names have a row for themselves
-    if f.usage and (reserve or low - end >= 12) and end + 1 + usage_rows(f) <= low:
+    draw = lambda airy: lambda page: compose(page, f, lv, second, t, cursor, names, airy)
+    usage = lambda end: bool(f.usage and (reserve or low - end >= 12) and end + 1 + usage_rows(f) <= low)
+    # Rows without a figure stand together by status, with a free row between the statuses, as the design draws them where rows are
+    # short. Rows that are left over go between the rows of one status, so that the free rows stand evenly: between all of them or
+    # between none. That may cost nothing else: not the usage, and in a list that scrolls not a thing that is in view at its top.
+    # They are the last rows to be given out, after the second lines of requests, and the first to go: also for the free row above
+    # the last rows while the keyboard is elsewhere (picture()).
+    close, airy, tried = dry.close if lv >= AIRY else 0, False, None
+    if close and draw(False)(dry) <= limit:
+        airy = draw(True)(dry) <= limit and usage(draw(True)(dry)) == usage(draw(False)(dry))
+    elif close:                                              # it scrolls: both are drawn as the list is before the wheel moved it, so
+        tried = [Screen(c.cols, c.rows, c.look, c.motion, c.round) for _ in range(2)]      # that the wheel never changes which it is
+        for page, how in zip(tried, (False, True)):
+            page.follow, page.hold = c.follow, c.hold
+            page.end = scrolled(page, f, draw(how), 1, limit, cursor, 0, whole=False, short=short)
+        in_view = lambda page: ({what for _, _, what in page.spans}, page.short, page.part, page.edges)
+        airy = in_view(tried[1]) == in_view(tried[0])
+    if tried and not top:                                    # the picture is there already
+        end = tried[airy].end
+        vars(c).update(vars(tried[airy]))
+    else:
+        end = scrolled(c, f, draw(airy), 1, limit, cursor, top, whole=False, short=short)
+    c.way, c.airy = (lv, min(names, c.wanted)), airy         # how far it gave way, and how many long names have a row for themselves
+    if usage(end):
         end += 1 + usage_block(c, 1, end + 1, c.cols - 2, f)
     c.end, c.low = end, low
     if not instead(c, f, said):

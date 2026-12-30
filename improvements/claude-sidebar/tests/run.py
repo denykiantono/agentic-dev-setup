@@ -5046,18 +5046,54 @@ def pictures(w):
     tall, short = (draw(kept("busy"), "--size", f"34x{rows}", "--text") for rows in (47, 40))
     w.record(short[-2:] == tall[-2:] and short[-2].strip().startswith("n ") and re.search(r"↓ \d+ Claudes? below", short[-4]) and len(short) == 40,
              "the busy moment on 40 rows keeps its foot, and the row above it says how much is below", "\n".join(short))
-    # where no row has a figure, the free rows stand between the statuses, not between the Claudes: the approved picture of the busy moment has it so
-    apart, seen_low = [], 0
-    for name, sizes in (("busy", [47]), ("ordinary", range(24, 34)), ("limit", range(30, 38))):
-        group = {a["target"]: {"done": 0, "work": 1, "paused": 1}.get(a["status"], 2) for x in kept(name)["sessions"] for tab in x["windows"].values() for a in tab["agents"]}
-        for rows in sizes:
-            c = v.picture(kept(name), 34, rows, "overview", "dark", "still")
-            bare = sorted((y0, y1, what) for y0, y1, what in c.spans if what in group and y1 <= rows - 3 and "Needs you" not in " ".join(c.text()[y0:y1]))
-            pairs = list(zip(bare, bare[1:])) if c.level >= 4 else []
-            seen_low += len(pairs)
-            apart += [(name, rows, one[2], two[2], two[0] - one[1]) for one, two in pairs if two[0] - one[1] != (group[one[2]] != group[two[2]])]
-    w.record(not apart and seen_low > 30, f"where no Claude has a figure, a free row stands between Finished, Working and the rest and none between two of the same: {seen_low} neighbours, "
-             "in the approved busy picture, in the ordinary moment at 24 to 33 rows (24 is the pane in a window of 80x25) and near a limit", "\n".join(map(str, apart[:8])))
+    # Rows without a figure stand together by status, with a free row between the statuses: the approved picture of the busy moment has
+    # it so, and it has no row left over. Rows that are left over go between the rows of one status: between all of them or between none.
+    def bare_rows(c, group):
+        """The Claudes without a figure that are in view whole, from the top, and the free rows between each two that follow each other:
+        (between two of one status, between two of different ones)."""
+        text = c.text()
+        rows_ = sorted((y0, y1, what) for y0, y1, what in c.spans if what in group and y0 >= 1 and y1 <= c.low and re.match(" (Finished|Working|Paused|Idle|Your turn|not known)", text[y0]))
+        pairs = [(one, two) for one, two in zip(rows_, rows_[1:]) if not any(line.strip() for line in text[one[1]:two[0]])]
+        return [two[0] - one[1] for one, two in pairs if group[one[2]] == group[two[2]]], [two[0] - one[1] for one, two in pairs if group[one[2]] != group[two[2]]]
+    uneven, airy, close = [], 0, 0
+    for name, data, sizes in (("busy", kept("busy"), range(30, 61)), ("ordinary", kept("ordinary"), range(20, 41)), ("limit", kept("limit"), range(26, 45)), ("12", crowd(12), range(24, 61)), ("20", crowd(20), range(24, 61))):
+        everyone = data.get("agents") or [a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"]]
+        group = {a["target"]: {"done": 0, "work": 1, "paused": 1}.get(a["status"], 2) for a in everyone}
+        for cols in (34, 48):
+            for rows in sizes:
+                c = v.picture(dict(data, keyboard=True), cols, rows, "overview", "dark", "still")
+                same, other = bare_rows(c, group)
+                airy, close = airy + (same != [] and set(same) == {1}), close + (set(same) == {0})
+                spare = c.low - c.end if not c.most and "Usage ─" not in " ".join(c.text()) else 0         # rows that nothing uses, in a list that does not scroll
+                bad = [what for what, is_ in (("not all alike", len(set(same)) > 1), ("none between two statuses", set(other) - {1}), ("not as the picture says", bool(same) and (set(same) == {1}) != c.airy),
+                                              ("rows were left over", set(same) == {0} and spare >= len(same))) if is_]
+                uneven += [(name, cols, rows, same, other, bad)] * bool(bad)
+    w.record(not uneven and airy > 40 and close > 60, f"where Claudes have no figure, a free row stands between Finished, Working and the rest, and between two of one status either everywhere or nowhere: in {airy} pictures "
+             f"of 34 and 48 columns everywhere, because rows were left over, and in {close} nowhere, and none of those has the rows for it", "\n".join(map(str, uneven[:8])))
+    ordinary = {"%4": 0, "%1": 1, "%6": 1, "%5": 2}
+    gaps = {rows: bare_rows(v.picture(kept("ordinary"), 34, rows, "overview", "dark", "still"), ordinary) for rows in (24, 27, 30)}
+    w.same("the ordinary moment in a pane of 24 rows, which is a window of 80x25, has a free row between its two Working rows as between the others, also at 27 rows; at 30, where the block For you takes the rows, the two stand together",
+           gaps, {24: ([1], [1]), 27: ([1], [1, 1]), 30: ([0], [1, 1])})
+    text = v.picture(kept("ordinary"), 34, 24, "overview", "dark", "still").text()
+    w.same("and the row that says who is below stands right under the last of them", [line.strip()[:8] for line in text[19:21]], ["“try the", "↓ 1 Clau"])
+    busy_ = bare_rows(v.picture(kept("busy"), 34, 47, "overview", "dark", "still"), {a["target"]: {"done": 0, "work": 1}.get(a["status"], 2) for x in kept("busy")["sessions"] for tab in x["windows"].values() for a in tab["agents"]})
+    w.same("the approved picture of the busy moment has no row left over, and keeps its three Finished and its five Working rows together", busy_, ([0] * 6, [1]))
+    away_ = v.picture(dict(kept("ordinary"), keyboard=False), 34, 24, "overview", "dark", "still")
+    w.same("with the keyboard elsewhere the free row above the three last rows comes first: in 24 rows the two Working rows stand together under it",
+           (bare_rows(away_, ordinary), away_.text()[20].strip(), away_.text()[21].strip()), (([0], [1]), "", "Ctrl-b a  keys to this list"))
+    whole_ = lambda c: (sorted({what for _, _, what in c.spans}), sorted(c.short), c.part, c.edges)
+    costly = []
+    for name, data in (("busy", kept("busy")), ("20", crowd(20))):
+        for rows in range(12, 48):
+            for cursor in (None, "%11" if name == "busy" else "%9"):
+                with_rows = v.picture(dict(data, keyboard=True), 34, rows, "overview", "dark", "still", 0, cursor)
+                v.AIRY, kept_ = 99, v.AIRY
+                try:
+                    without = v.picture(dict(data, keyboard=True), 34, rows, "overview", "dark", "still", 0, cursor)
+                finally:
+                    v.AIRY = kept_
+                costly += [(name, rows, cursor)] * (whole_(with_rows) != whole_(without))
+    w.same("in a list that scrolls those free rows cost nothing that is in view: the same Claudes, whole, as without them, at 12 to 47 rows, with the keyboard on a row and on none", costly[:6], [])
 
     # the card of one that needs you
     def card(rows, cursor=None, which="ordinary", pane="%2", **facts):

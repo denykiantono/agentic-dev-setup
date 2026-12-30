@@ -91,6 +91,9 @@
   "own-list-keys-busy-plain": {"moment": "busy", "options": ["--view", "list", "--cursor", "%8", "--theme", "plain"]},
   "own-no-keyboard-free-row": {"moment": "limit", "options": ["--size", "34x43"], "set": {"keyboard": false}},
   "own-no-keyboard-free-row-low": {"moment": "ordinary", "options": ["--size", "34x24", "--frame", "4"], "set": {"keyboard": false}},
+  "own-even-rows": {"moment": "ordinary", "options": ["--size", "34x24", "--frame", "4"]},
+  "own-even-rows-light": {"moment": "ordinary", "options": ["--size", "34x24", "--frame", "4", "--theme", "light"]},
+  "own-even-rows-no-keyboard": {"moment": "ordinary", "options": ["--size", "34x28", "--frame", "4"], "set": {"keyboard": false}},
   "own-no-keyboard-no-free-row": {"moment": "back", "options": ["--size", "34x44", "--frame", "4"], "set": {"keyboard": false}},
   "own-keys-wider": {"moment": "busy", "options": ["--size", "46x47", "--frame", "4", "--cursor", "%8"]}
  },

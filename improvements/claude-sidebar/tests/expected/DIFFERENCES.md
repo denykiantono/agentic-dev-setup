@@ -58,5 +58,8 @@ of the word `here`. The design's one List with the keyboard in it, `side-list-bu
 the band stands on the panel's own ground, and it stays as the design has it, without the bar. And the last rows: with the keyboard
 elsewhere, a free row above the three of them where the list can spare one (`own-no-keyboard-free-row`, `-low`) and none where it
 cannot (`own-no-keyboard-no-free-row`); the keys for the next view and the whole window wherever one fits in its place
-(`own-keys-wider`, `own-overview-80-busy`, `own-needs-cursor`). The design's panes of 34 columns keep their last rows. All of these
+(`own-keys-wider`, `own-overview-80-busy`, `own-needs-cursor`). The design's panes of 34 columns keep their last rows. And the
+free rows between Claudes without a figure: the design's busy picture has them together by status, with a free row between the
+statuses, and it has no row left over. Where rows are left over, each two of one status get a free row between them as well, all
+of them or none (`own-even-rows`, also in light, and `own-even-rows-no-keyboard`; `own-keys-wider` has it too). All of these
 are on the plan's list of differences of 29 and 30 Dec 2026, not yet seen by the person.
