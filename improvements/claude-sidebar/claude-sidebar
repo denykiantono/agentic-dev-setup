@@ -70,6 +70,8 @@ PROC = os.path.isdir("/proc/self") and not os.environ.get("CLAUDE_SIDEBAR_PS")
 
 
 def tmux(*args, server=()):
+    if ending == ["asked"]:         # the list was told to end: it starts nothing new before its last steps, so that those begin within the time of one command
+        raise subprocess.TimeoutExpired([TMUX, *args], 0)
     r = subprocess.run([TMUX, "-u", *server, *args], capture_output=True, text=True, timeout=5)
     return r.stdout if r.returncode == 0 else None
 
@@ -2064,6 +2066,10 @@ def watch():
     It also stops when this file is replaced, so that an update takes effect when it is started again.
     """
     me, last = os.path.realpath(__file__), None
+    wake_r, wake_w = os.pipe()
+    os.set_blocking(wake_w, False)
+    signal.set_wakeup_fd(wake_w)
+    signal.signal(signal.SIGINT, lambda *_: None)           # Ctrl+C only ends the waiting below. As an exception it could come while tmux is asked, see end()
     try:
         version = os.stat(me).st_mtime_ns
         while os.stat(me).st_mtime_ns == version:
@@ -2074,10 +2080,9 @@ def watch():
             if now != last:
                 print(now, flush=True)
                 last = now
-            if select.select([0], [], [], 1)[0] and not os.read(0, 4096):
+            ready = select.select([0, wake_r], [], [], 1)[0]
+            if wake_r in ready or ready and not os.read(0, 4096):
                 break
-    except KeyboardInterrupt:
-        pass
     except OSError:
         os.dup2(os.open(os.devnull, os.O_WRONLY), 1)        # nobody reads this any more, so do not complain at the end
 
@@ -2102,13 +2107,19 @@ def plural(n, word):
 
 
 ENDS = signal.SIGHUP, signal.SIGTERM, signal.SIGINT
+# Seconds from the first of these signals until the list is ended by force, whatever it is doing. More than it needs by its own limits:
+# 5 for a tmux command that is running, 5 for the one of its last steps, 1 for the store. Less than the time in which somebody would find it.
+END_BY_FORCE = 13
+ending = []                 # "asked" once the list has to end, and "last" as well once it does its last steps
 
 
 def end(*_):
-    """What such a signal does to the list."""
-    for s in ENDS:                  # a window that is closed says so twice, and the second one must not stop what is still to be done
-        signal.signal(s, signal.SIG_IGN)
-    sys.exit(0)
+    """What such a signal does to the list: it is noted, and the loop leaves by itself when it sees the note. Nothing is raised here.
+    Raised inside Python's own waiting for a tmux command, an exception left a lock of that module taken, and the list waited for it for
+    ever, with every signal switched off. A window that is closed says so twice: the second one finds the note and does nothing."""
+    if not ending:
+        ending.append("asked")
+        signal.alarm(END_BY_FORCE)
 
 
 class Sidebar:
@@ -2784,7 +2795,8 @@ class Sidebar:
         wake_r, wake_w = os.pipe()
         os.set_blocking(wake_w, False)
         signal.signal(signal.SIGWINCH, lambda *_: None)
-        signal.set_wakeup_fd(wake_w)
+        signal.set_wakeup_fd(wake_w)            # every signal makes the loop's waiting end, so a note of end() is seen at once
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
         for s in ENDS:
             signal.signal(s, end)
         write = lambda text: (sys.stdout.write(text), sys.stdout.flush())
@@ -2801,13 +2813,15 @@ class Sidebar:
         try:
             tty.setraw(fd)
             write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b]2;Claude sidebar\x07" + ("\x1b[?1004h" if self.frame.on else ""))
-            while True:
+            while not ending:
                 if time.monotonic() >= self.due:
                     try:
                         self.refresh()
                     except Exception:           # for example a tmux that does not answer in time. The next look is a second later
                         pass
                     changed = True
+                    if ending:
+                        return
                 # A key that was pressed meanwhile was pressed for the picture that is still there, so it comes before a new one. When the
                 # keyboard comes with a click, that click follows at once.
                 ready = select.select([fd, wake_r], [], [], 0.03 if time.monotonic() - self.before[1] < 0.03 else 0)[0]
@@ -2845,13 +2859,18 @@ class Sidebar:
                     try:
                         if at and key != POKE and not self.pasting:     # a long text that is pasted would take many seconds otherwise
                             self.picture(*self.size)            # the key before it can have changed what this one is about
-                        if self.key(key):
+                        if self.key(key) or ending:
                             return
                     except Exception:
                         self.asking = None
                         self.say("That did not work. Try it again.")
         finally:
-            for s in ENDS:          # also when it ends by a key
+            end()                   # also when it ends by a key: the last steps have the same time
+            ending.append("last")
+            # A terminal that is closed sends its hang-up to every program of its group, and that can come a moment after the list read
+            # that the terminal is gone. Switched off here, the signals are off in the commands of the last steps as well: such a command
+            # would be stopped otherwise, and a list on the whole window would leave that window as it is.
+            for s in ENDS:
                 signal.signal(s, signal.SIG_IGN)
             # Each by itself: when its window was closed the terminal is gone, and the time of the last use has to be kept all the same.
             for last in (lambda: write("\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[0m\x1b[?25h\x1b[?1049l"),

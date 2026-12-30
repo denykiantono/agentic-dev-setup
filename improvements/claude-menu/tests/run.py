@@ -566,6 +566,19 @@ def questions(folder):
     record(all(f'"{menu.NAMES[kind][0]}", "{kind}"' in side for kind in ("tab", "session", "new-session")) and f'"-w", "{menu.WIDE}", "-h", "{menu.NAME_HIGH}"' in side
            and f"cols < {menu.WIDE} or rows < {menu.ASK_HIGH + 1}" in side and f"#[fg={menu.TEXT},bold]" in side, "and so does the sidebar for a name")
 
+    # A box is drawn again when its size changes, from the place where that signal arrives. A drawing that fails there must not come up
+    # wherever the menu is at that moment: while it waits for tmux that could leave it waiting for ever.
+    resized = ("import importlib.machinery, importlib.util, os, signal, sys, threading, time\nsys.dont_write_bytecode = True\n"
+               "spec = importlib.util.spec_from_loader('menu', importlib.machinery.SourceFileLoader('menu', sys.argv[1]))\nmenu = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(menu)\n"
+               "drawn = []\ndef draw():\n    drawn.append(1)\n    if len(drawn) == 2:\n        raise OSError('the terminal has no size')\n    return []\n"
+               "def later():\n    time.sleep(0.4)\n    os.kill(os.getpid(), signal.SIGWINCH)\n    time.sleep(0.4)\n    os.write(int(sys.argv[2]), b'k')\n"
+               "threading.Thread(target=later, daemon=True).start()\nprint('key', next(menu.listen(draw)), len(drawn), flush=True)\n")
+    import pty
+    master, slave = pty.openpty()
+    done = subprocess.run([sys.executable, "-c", resized, str(MENU / "claude-menu"), str(master)], stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, pass_fds=[master], timeout=20)
+    os.close(master), os.close(slave)
+    same("a box whose drawing fails when the window changes its size goes on, and reads the next key", (done.stdout.strip()[-7:], done.stderr.strip()[-200:]), ("key k 2", ""))
+
     def choose(key, pane=None):
         w.press("C-a", "Space", "Up", "Up", "Enter")
         w.sees("Close this tab")

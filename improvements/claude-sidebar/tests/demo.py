@@ -44,9 +44,28 @@ m.edit_store(data["socket"], change, now)
 """
 
 
+END_BY_FORCE = 40                   # seconds after which a demo that was told to end is ended by force: more than removing what it made can take
+stopping = []               # "asked" once it has to end, and "last" as well once it removes what it made
+
+
+def stop(*_):
+    """What a signal does to the demo: it is only noted. An exception raised here could come while Python waits for a tmux command, and
+    that can leave the demo waiting for ever (see end() in the program)."""
+    if not stopping:
+        stopping.append("asked")
+        signal.alarm(END_BY_FORCE)
+
+
+def ended():
+    """Called where the demo can end safely: before a command is started, and between two looks while it waits."""
+    if stopping == ["asked"]:
+        sys.exit(1)
+
+
 def until(test, wait=15):
     end = time.monotonic() + wait
     while not test():
+        ended()
         if time.monotonic() > end:
             return False
         time.sleep(0.05)
@@ -235,12 +254,13 @@ def main():
     if missing:
         sys.exit("The demo needs " + " and ".join(missing) + ".")
     for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-        signal.signal(s, lambda *_: sys.exit(1))
+        signal.signal(s, stop)
     name = f"sidebar-demo-{os.getpid()}"
     folder = os.path.realpath(tempfile.mkdtemp(prefix=name + "-", dir="/tmp"))         # in /tmp, because the path of a socket has to be short. Its name says which demo it is of
     servers, shown, env = (name, name + "-frame"), None, None
 
     def tmux(*args, server=servers[0]):
+        ended()
         done = subprocess.run([TMUX, "-u", "-L", server, *args], env=env, capture_output=True, text=True, timeout=15)
         return done.stdout if done.returncode == 0 else None
     try:
@@ -271,12 +291,15 @@ def main():
             tmux("switch-client", "-c", client(), "-t", here[0])
         while shown.poll() is None and not (given.seconds and time.monotonic() - started > given.seconds):
             time.sleep(0.1)
+            ended()
             if time.monotonic() - beat > 60:
                 stage.keep_going()
                 beat = time.monotonic()
     finally:
+        stop()
+        stopping.append("last")
         for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
-            signal.signal(s, signal.SIG_IGN)            # what follows has to be done whole
+            signal.signal(s, signal.SIG_IGN)            # what follows has to be done whole, and the commands that it starts as well
         for server in servers if env else ():           # without it nothing was started yet
             try:
                 tmux("kill-server", server=server)

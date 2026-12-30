@@ -385,7 +385,12 @@ def listen(draw):
     """Draw, and give every key you press, until whoever reads this has had enough. draw() gives the places that can be clicked."""
     import termios, tty
     decoder, old = codecs.getincrementaldecoder("utf-8")("ignore"), termios.tcgetattr(0)
-    signal.signal(signal.SIGWINCH, lambda *_: draw())
+    def resized(*_):
+        try:
+            draw()
+        except Exception:               # never out of here: it would come up wherever the menu is, also while tmux is asked. The loop below draws next
+            pass
+    signal.signal(signal.SIGWINCH, resized)
     tty.setraw(0, termios.TCSANOW)      # without TCSANOW, what you typed until here would be thrown away
     sys.stdout.write("\x1b[2J\x1b[?1000h\x1b[?1006h")         # the terminal has shown it already, in the wrong place. And: tell about clicks
     try:

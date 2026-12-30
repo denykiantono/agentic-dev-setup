@@ -6125,13 +6125,238 @@ def steady(w):
         os.kill(int((folder / "pid").read_text()), getattr(signal, "SIG" + name))
         until(lambda: "ended" in w.left())
         w.same(f"the signal {name} ends it without a word on your screen", w.left().strip(), "ended 0")
-    twice = "exec('try:\\n    m.end()\\nexcept SystemExit:\\n    pass') or [m.signal.getsignal(getattr(m.signal, name)).name for name in ('SIGHUP', 'SIGTERM', 'SIGINT')]"
-    w.same("the first of these signals switches all three off, so that a second one cuts nothing short", w.ask_program(twice).strip(), str(["SIG_IGN"] * 3))
     file().write_text(json.dumps(dict(kept(), seen=kept()["seen"] - 1200)))
     listed()
     w.check("a list that starts twenty minutes after that shows what happened meanwhile", lambda: "While you were away · 20m" in w.left())
     w.type("\x1b")
     w.check("until you press Esc", lambda: "While you were away" not in w.left() and w.word("one") == "Working", 5)
+
+
+class Listed:
+    """A program in a terminal that the check owns: everything that it writes can be read, and how it ends can be seen."""
+
+    def __init__(self, command, env, rows=47, cols=34):
+        self.master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+        self.before, self.got, self.reading = termios.tcgetattr(slave), b"", True
+        self.run = subprocess.Popen(command, stdin=slave, stdout=slave, stderr=subprocess.PIPE, env=env, start_new_session=True)
+        os.close(slave)
+        self.reader = threading.Thread(target=self.read, daemon=True)
+        self.reader.start()
+
+    def read(self):
+        while self.reading:
+            try:
+                if select.select([self.master], [], [], 0.05)[0]:
+                    self.got += os.read(self.master, 65536)
+            except OSError:
+                return                      # the program has ended and nothing is left to read
+
+    def seen(self):
+        return plain(self.got.decode("utf-8", "replace"))
+
+    def close_terminal(self):
+        """As when the terminal goes away without a signal: the program then reads nothing."""
+        self.reading = False
+        self.reader.join()
+        os.close(self.master)
+        self.master = None
+
+    def ended(self, wait):
+        """How it ended: its exit code, negative for a signal, or None when it still runs after this many seconds; and what it complained about."""
+        try:
+            self.run.wait(wait)
+        except subprocess.TimeoutExpired:
+            return None, ""
+        self.reader.join(1)
+        return self.run.returncode, self.run.stderr.read().decode("utf-8", "replace")
+
+    def remove(self):
+        if self.run.poll() is None:
+            self.run.kill()                 # a list that hangs hears nothing else
+            self.run.wait()
+        self.reading = False
+        self.reader.join()
+        self.run.stderr.close()
+        if self.master is not None:
+            os.close(self.master)
+
+
+def alive(pid):
+    try:
+        os.kill(int(pid), 0)
+    except OSError:
+        return False
+    return True
+
+
+LISTS = int(os.environ.get("CST_LISTS") or 60)          # how many lists the group ending stops with their tmux. CST_LISTS=200 for the long form
+
+
+def ending(w):
+    """A list ends when it is told to, whatever it is doing at that moment, and nothing of it stays behind."""
+    folder, restore = w.home / "ending", "\x1b[?25h\x1b[?1049l"
+    (folder / "bin").mkdir(parents=True)
+    w.session("alpha", "home", "one")
+    w.claude("alpha:one.1", "work", "Task one", 60)
+    w.start(f"{shlex.quote(TMUX)} -L {w.names['inner']} attach -t alpha", cols=100, rows=30)            # the terminal that you work in
+    w.wait_for("your tmux in a terminal", w.client)
+    # A tmux that takes a second and a half once, when it is told to, and says when it began and that it was left to end.
+    # The same for a command that only the last steps of the check below give.
+    (folder / "bin/tmux").write_text(f"#!/bin/sh\nif [ -e {folder}/slow ] && [ ! -e {folder}/began ]; then echo $$ > {folder}/began; sleep 1.5; echo whole > {folder}/finished; fi\n"
+                                     f"case \"$*\" in *a-last-step*) echo $$ > {folder}/last-began; sleep 1; echo whole > {folder}/last-finished;; esac\n"
+                                     f"exec {shlex.quote(TMUX)} \"$@\"\n")
+    (folder / "bin/tmux").chmod(0o755)
+    env = dict(w.env, TERM="xterm-256color", PATH=str(folder / "bin") + os.pathsep + w.env["PATH"], CLAUDE_SIDEBAR_VIEW="overview")
+    last = int(w.ask_program("m.END_BY_FORCE"))
+    w.record(10 <= last <= 15, "the time after which a list is ended by force is between 10 and 15 seconds", str(last))
+
+    # A last step that never returns. It runs beside the other checks, because it takes that time.
+    stuck = ("import importlib.machinery, importlib.util, os, sys, time\nsys.dont_write_bytecode = True\nloader = importlib.machinery.SourceFileLoader('m', sys.argv[1])\n"
+             "m = importlib.util.module_from_spec(importlib.util.spec_from_loader('m', loader))\nloader.exec_module(m)\n"
+             "m.Frame.narrow = lambda self, dragged=False: os.path.exists(sys.argv[2]) and time.sleep(100000)\nm.Sidebar().run()\n")
+    forced = {}
+
+    def force():
+        one = Listed([sys.executable, "-c", stuck, w.program, str(folder / "never")], env)
+        try:
+            forced["up"] = until(lambda: "Working" in one.seen())
+            (folder / "never").touch()
+            started = time.monotonic()
+            os.kill(one.run.pid, signal.SIGTERM)
+            time.sleep(1.5)
+            forced["still"] = one.run.poll() is None
+            for again in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+                os.kill(one.run.pid, again)
+            time.sleep(0.5)
+            forced["after more"] = one.run.poll() is None
+            forced["code"] = one.ended(last + 2 - (time.monotonic() - started))[0]
+            forced["seconds"] = round(time.monotonic() - started, 1)
+        finally:
+            one.remove()
+    forcing = threading.Thread(target=force)
+    forcing.start()
+
+    # every way to end it, in a terminal that can be read
+    ways = [("you press q", lambda one: os.write(one.master, b"q")), ("you press Ctrl+C", lambda one: os.write(one.master, b"\x03"))]
+    ways += [(f"it gets the signal {name}", lambda one, name=name: os.kill(one.run.pid, getattr(signal, "SIG" + name))) for name in ("HUP", "INT", "TERM")]
+    for how, stop in ways:
+        one = Listed([w.program, "list"], env)
+        try:
+            up = until(lambda: "Working" in one.seen() and termios.tcgetattr(one.master) != one.before)
+            stop(one)
+            code, said = one.ended(4)
+            w.record(up and (code, said) == (0, "") and one.got.decode().endswith(restore) and termios.tcgetattr(one.master) == one.before,
+                     f"when {how} the list ends without a word and the terminal is as it was before", f"{up} {code} {said!r} {one.got[-60:]!r}")
+        finally:
+            one.remove()
+    one = Listed([w.program, "list"], env)
+    try:
+        up = until(lambda: "Working" in one.seen())
+        one.close_terminal()
+        code = one.ended(4)[0]
+        w.record(up and code is not None and code >= 0, "when its terminal is gone and it reads nothing, it ends by itself as well", f"{up} {code}")
+    finally:
+        one.remove()
+
+    # a signal while tmux is being asked
+    def during(command, name, word):
+        for mark in ("slow", "began", "finished"):
+            (folder / mark).unlink(missing_ok=True)
+        one = Listed(command, env)
+        try:
+            up = until(lambda: word in one.seen())
+            (folder / "slow").touch()
+            began = until((folder / "began").exists, 5)
+            time.sleep(0.3)
+            started = time.monotonic()
+            os.kill(one.run.pid, getattr(signal, "SIG" + name))
+            code, said = one.ended(5)
+            took, whole = time.monotonic() - started, (folder / "finished").exists()
+            asked = (folder / "began").read_text().strip() if began else ""
+            return (up, began, whole, code, said, took < 3, asked != "" and not alive(asked)), f"{took:.1f} s"
+        finally:
+            one.remove()
+    for name in ("HUP", "TERM", "INT"):
+        got, took = during([w.program, "list"], name, "Working")
+        w.same(f"the signal {name} while the list asks tmux: that command is left to end, then the list ends in time, and no command of it is left", got, (True, True, True, 0, "", True, True))
+    (folder / "slow").unlink(missing_ok=True)
+    one = Listed([w.program, "watch"], env)
+    try:
+        up = until(lambda: '"claudes"' in one.seen())
+        (folder / "slow").touch()
+        for mark in ("began", "finished"):
+            (folder / mark).unlink(missing_ok=True)
+        began = until((folder / "began").exists, 5)
+        time.sleep(0.3)
+        os.kill(one.run.pid, signal.SIGINT)
+        w.same("Ctrl+C while claude-sidebar watch asks tmux: that command is left to end, and watch ends without a word", (up, began, *one.ended(5), (folder / "finished").exists()), (True, True, 0, "", True))
+    finally:
+        one.remove()
+        (folder / "slow").unlink(missing_ok=True)
+
+    # The hang-up of a terminal that is closed goes to every program of its group, and can come when the list is in its last steps already.
+    asks = stuck.replace("os.path.exists(sys.argv[2]) and time.sleep(100000)", "m.tmux('display', '-p', 'a-last-step')")
+    one = Listed([sys.executable, "-c", asks, w.program, ""], env)
+    try:
+        up = until(lambda: "Working" in one.seen())
+        os.kill(one.run.pid, signal.SIGTERM)
+        began = until((folder / "last-began").exists, 5)
+        os.killpg(one.run.pid, signal.SIGHUP)
+        code = one.ended(5)[0]
+        w.same("a hang-up that comes to the whole group while the list does its last steps does not stop the tmux command of such a step", (up, began, code, (folder / "last-finished").exists()), (True, True, 0, True))
+    finally:
+        one.remove()
+
+    # the signal handlers themselves
+    asked = "exec('try:\\n    r = m.tmux(\"-V\")\\nexcept Exception as error:\\n    r = type(error).__name__', globals()) or r"
+    w.same("the signal is only noted, nothing is raised, and a second and third one do nothing: the time until the end by force goes on",
+           w.ask_program("(m.end(), time.sleep(1.2), m.end(), m.end(), list(m.ending), m.END_BY_FORCE - m.signal.alarm(0) >= 1)[4:]").strip(), str((["asked"], True)))
+    w.same("after it the list starts no new tmux command until its last steps", w.ask_program("m.ending.append('asked') or " + asked).strip(), "TimeoutExpired")
+    w.same("and in its last steps it does", w.ask_program("m.ending.extend(['asked', 'last']) or " + asked).strip().split()[0], "tmux")
+
+    # a restart from outside
+    w.open(at="alpha:one", **theirs(w))
+    old = int(w.frame("list-panes", "-F", "#{pane_pid}").split("\n")[0])
+    subprocess.run([w.program, "reload"], env=w.env)
+    new = lambda: int(w.frame("list-panes", "-F", "#{pane_pid}").split("\n")[0])
+    w.check("claude-sidebar reload ends the list that was there, and a new one draws", lambda: not alive(old) and new() != old and "Working" in w.left(), 5)
+
+    # many lists, each stopped with the tmux that it runs in and asks, at a moment of its own
+    for delay in range(6):
+        (folder / f"bin{delay}").mkdir()
+        (folder / f"bin{delay}/tmux").write_text(f"#!/bin/sh\nsleep 0.0{delay}\nexec {shlex.quote(TMUX)} \"$@\"\n")
+        (folder / f"bin{delay}/tmux").chmod(0o755)
+
+    def stopped(n):
+        chance, name, file = random.Random(n), f"{w.group}-{n}", folder / f"pid{n}"
+        own = dict(w.env, PATH=str(folder / f"bin{chance.randrange(6)}") + os.pathsep + w.env["PATH"], CLAUDE_SIDEBAR_SERVER=name, CLAUDE_SIDEBAR_VIEW="overview")
+        server = lambda *args: subprocess.run([TMUX, "-u", "-L", name, *args], env=own, capture_output=True, text=True, timeout=15)
+        server("-f", "/dev/null", "new-session", "-d", "-x", "34", "-y", "30", f"echo $$ > {file}; exec {shlex.quote(w.program)} list")
+        try:
+            if not until(lambda: file.read_text().strip(), 10):
+                return None
+            time.sleep(chance.random() * 0.6)           # it has just started, and asks tmux most of that time
+        finally:
+            server("kill-server")
+        return int(file.read_text())
+    started = time.monotonic()
+    with ThreadPoolExecutor(6) as pool:
+        pids = list(pool.map(stopped, range(LISTS)))
+    stopping, late = time.monotonic() - started, time.monotonic()
+    quick = until(lambda: not any(alive(pid) for pid in pids if pid), 5)
+    until(lambda: not any(alive(pid) for pid in pids if pid), last + 2 - (time.monotonic() - late))
+    left = [pid for pid in pids if pid and alive(pid)]
+    for pid in left:
+        os.kill(pid, signal.SIGKILL)
+    w.record(None not in pids and not left, f"{LISTS} lists, each stopped with its tmux at a moment of its own, leave no process behind",
+             f"left {left}, not started {pids.count(None)}, stopping took {stopping:.1f} s, then {time.monotonic() - late:.1f} s")
+    w.record(quick, "and none of them needed to be ended by force", f"{time.monotonic() - late:.1f} s")
+
+    forcing.join()
+    w.same("a list whose last step never returns is still alive after a second, more signals change nothing, and it is ended by force in its time",
+           forced, dict(forced, up=True, still=True, code=-signal.SIGALRM, **{"after more": True}))
+    w.record(last - 1 <= forced.get("seconds", 0) <= last + 2, f"that is {last} seconds after the first signal, two more at most", str(forced.get("seconds")))
 
 
 def demo(w):
@@ -6142,6 +6367,8 @@ def demo(w):
     mine = lambda: (w.inner("list-panes", "-a", "-F", "#{session_name} #{window_name} #{pane_id}"), w.inner("list-clients"), w.inner("show", "-g"))
     before = mine()
 
+    current = []
+
     def shown(*options, act=lambda master, text: None):
         """Everything that this terminal gets, each part with its time, the folders that were seen while it ran (a demo that ends at once can be gone
         before anybody looks), those that are left, what still runs, and how it ended."""
@@ -6150,6 +6377,7 @@ def demo(w):
         start = "import fcntl, os, sys, termios\nfcntl.ioctl(0, termios.TIOCSCTTY, 0)\nos.execv(sys.executable, [sys.executable, *sys.argv[1:]])"
         run = subprocess.Popen([sys.executable, "-c", start, str(HERE / "demo.py"), *options], stdin=slave, stdout=slave, stderr=slave, env=env, start_new_session=True)
         os.close(slave)
+        current[:] = [run.pid]
         parts, made, acted, end = [], set(), None, time.monotonic() + 60
         while time.monotonic() < end:
             if acted == "closed":
@@ -6230,6 +6458,23 @@ def demo(w):
             return "closed"
     parts, made, left, running, done = shown("one", act=close)
     w.same("nor when its window is closed meanwhile", (len(made), left, running), (1, [], []))
+
+    def told_to_end(master, text):
+        if "being made ready" in text:
+            time.sleep(0.7)                 # it is asking tmux and sending events by now
+            os.kill(current[0], signal.SIGTERM)
+            return "told"
+    started = time.monotonic()
+    parts, made, left, running, done = shown("--seconds", "25", act=told_to_end)
+    took = time.monotonic() - started
+    # what an event started in the background can still be at work for a moment: it ends by itself
+    still = lambda: [line for line in subprocess.run(["ps", "-A", "-ww", "-o", "args="], capture_output=True, text=True).stdout.split("\n") if f"sidebar-demo-{current[0]}" in line]
+    until(lambda: not still(), 8)
+    w.same("nor when it is told to end while it makes the moment ready: it ends at its next step", (left, still(), done, took < 15), ([], [], 1, True))
+    script = ("import signal, sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, sys.argv[1])\nimport demo\ndemo.stop(), demo.stop()\nleft = signal.alarm(0)\n"
+              "try:\n    demo.ended()\nexcept SystemExit as error:\n    print(demo.stopping, 0 < left <= demo.END_BY_FORCE, error.code)\ndemo.stopping.append('last')\nprint(demo.ended())\n")
+    w.same("a signal to the demo is only noted: nothing is raised there, the demo ends where it is safe, and not again while it removes what it made",
+           subprocess.run([sys.executable, "-c", script, str(HERE)], capture_output=True, text=True, timeout=20).stdout.split("\n")[:2], ["['asked'] True 1", "None"])
     old = w.home / "old-tmux"
     old.mkdir()
     (old / "tmux").write_text("#!/bin/sh\necho 'tmux 3.0'\n")
@@ -6243,7 +6488,7 @@ def demo(w):
 GROUPS = {"hooks": (hooks, "list"), "map": (map_, "list"), "manage": (manage, "list"), "cards": (cards, "list"), "notify": (notify, "list"),
           "turns": (turns, "list"), "next": (next_, "list"), "outside": (outside, "list"), "size": (size_, "list"), "alive": (alive_, "list"),
           "names": (names, "list"), "poke": (poke, "list"), "leave": (leave, "list"), "tabs": (tabs, "list"), "rows": (rows_, "list"), "facts": (facts_, "list"), "limit": (limit_, "list"), "store": (store_, "list"), "change": (change, "list"),
-          "frame": (frame, "list"), "ghostty": (ghostty, "list"), "install": (install, "list"), "pictures": (pictures, "list"), "live": (live, ""), "bar": (bar, ""), "ends": (ends, ""), "whole": (whole, ""), "two": (two, "overview"), "used": (used, ""), "steady": (steady, "overview"), "demo": (demo, "")}
+          "frame": (frame, "list"), "ghostty": (ghostty, "list"), "install": (install, "list"), "pictures": (pictures, "list"), "live": (live, ""), "bar": (bar, ""), "ends": (ends, ""), "whole": (whole, ""), "two": (two, "overview"), "used": (used, ""), "steady": (steady, "overview"), "ending": (ending, "overview"), "demo": (demo, "")}
 
 
 def run_group(name):
