@@ -6944,6 +6944,7 @@ def demo(w):
     before = mine()
 
     current = []
+    said, looked, remains, began = [], [], [], [time.monotonic()]       # for the report of a check that fails: see shown(), keyboard() and look()
 
     def shown(*options, act=lambda master, text: None, limit=60):
         """Everything that this terminal gets, each part with its time, the folders that were seen while it ran (a demo that ends at once can be gone
@@ -6996,7 +6997,10 @@ def demo(w):
         if acted != "closed":
             os.close(master)
         running = [line for line in subprocess.run(["ps", "-A", "-ww", "-o", "args="], capture_output=True, text=True).stdout.split("\n") if f"sidebar-demo-{run.pid}" in line]
-        return parts, made, [str(one) for one in Path("/tmp").glob(f"sidebar-demo-{run.pid}-*")], running, done
+        left = [str(one) for one in Path("/tmp").glob(f"sidebar-demo-{run.pid}-*")]
+        if left and done != "it did not end":   # what a demo that says it removed everything left there, and what of it still runs: for the check that fails
+            remains[:] = [str(one.relative_to(folder)) for folder in map(Path, left) for one in sorted(folder.rglob("*"))][:40] + [line[:150] for line in running]
+        return parts, made, left, running, done
     words = lambda parts: re.sub(r"\x1b(\[[0-9;?<>=]*[ -/]*[@-~]|[()].|[=>78c]|[\]P][^\x07\x1b]*(\x07|\x1b\\))", " ", "".join(part for _, part in parts))
     listed = lambda text, *names_: all(name in text for name in names_)
     parts, made, left, running, done = shown("--seconds", "3")
@@ -7018,33 +7022,74 @@ def demo(w):
     parts, made, left, running, done = shown("one", "--seconds", "0", act=press_q)
     w.same("with --seconds 0 it stays until the key that it names, and leaves nothing either", (len(made), left, running, "or wait" in words(parts), done), (1, [], [], False, 0))
 
-    asked = []              # what the demo's own tmux said last about its panes: a check that fails shows it
+    def servers():
+        """The sockets of the demo's two tmux servers: that of the page, and that of the frame around the list and the page."""
+        for folder in Path("/tmp").glob(f"sidebar-demo-{current[0]}-*"):
+            found = {socket.name: socket for socket in folder.glob("tmux-*/*")}
+            return found.get(f"sidebar-demo-{current[0]}"), found.get(f"sidebar-demo-{current[0]}-frame")
+        return None, None
+
+    def ask(socket, *args):
+        try:
+            done = subprocess.run([TMUX, "-u", "-S", str(socket), *args], env=ENV, capture_output=True, text=True, timeout=5)
+        except (subprocess.TimeoutExpired, OSError) as error:
+            return repr(error)
+        return (done.stdout + done.stderr).rstrip()
 
     def keyboard():
         """Where the keyboard is in the demo by now: "list", "page", or "" as long as the demo's own tmux does not say. A fixed wait after
         a key that moves it (Ctrl-b a to the list, Esc back to the page) was too short on a slow computer: the key that followed went to
-        the other side. The list is known as the program knows it, by the command it was started with, and by the title it gives itself."""
-        for folder in Path("/tmp").glob(f"sidebar-demo-{current[0]}-*"):
-            for socket in folder.glob(f"tmux-*/sidebar-demo-{current[0]}-frame"):
-                try:
-                    panes = subprocess.run([TMUX, "-S", str(socket), "list-panes", "-a", "-F", "#{pane_active}\t#{pane_title}\t#{pane_start_command}"],
-                                           env=ENV, capture_output=True, text=True, timeout=5)
-                except (subprocess.TimeoutExpired, OSError) as error:
-                    asked[:] = [repr(error)]
-                    return ""
-                found = [(active, "list" if title == "Claude sidebar" or started.strip("\"' ").endswith(" list") else "page", started[:60])
-                         for active, title, started in ((line.split("\t") + ["", ""])[:3] for line in panes.stdout.split("\n") if line)]
-                asked[:] = [found or panes.stderr.strip()]          # without the titles: that of a page is the computer's name
-                return next((which for active, which, _ in found if active == "1"), "")
-        asked[:] = ["its tmux is not there"]
-        return ""
+        the other side. The list is known as the program knows it, by the command it was started with, and by the title it gives itself.
+        Every change in the answer is kept with its time, without the titles: that of a page is the computer's name."""
+        frame = servers()[1]
+        panes = ask(frame, "list-panes", "-a", "-F", "#{pane_active}\t#{pane_title}\t#{pane_start_command}") if frame else "its tmux is not there"
+        found = [(active, "list" if title == "Claude sidebar" or started.strip("\"' ").endswith(" list") else "page")
+                 for active, title, started in ((line.split("\t") + ["", ""])[:3] for line in panes.split("\n") if "\t" in line)]
+        if not said or said[-1][1] != (found or panes):
+            said.append((round(time.monotonic() - began[0], 1), found or panes))
+        return next((which for active, which in found if active == "1"), "")
+
+    def look():
+        """Why Ctrl-b a has not brought the keyboard to the list: asked once of both tmux servers of the demo. Then the command of that key
+        is run from here, with the environment that the page's tmux has, so that the rest of the check can still be seen."""
+        page, frame = servers()
+        if not (page and frame):
+            return [("the demo's tmux", f"{page} {frame}")]
+        client = ask(page, "list-clients", "-F", "#{client_tty}").split("\n")[0]
+        told = [("the panes of the frame", ask(frame, "list-panes", "-a", "-F", "#{pane_id} active=#{pane_active} zoomed=#{window_zoomed_flag} dead=#{pane_dead} #{pane_tty} #{pane_current_command} #{pane_start_command}")),
+                ("the clients of the frame", ask(frame, "list-clients", "-F", "#{client_tty} #{client_termname} #{client_flags}")),
+                ("the clients of the page", ask(page, "list-clients", "-F", "#{client_tty} #{client_termname} #{client_flags} key table #{client_key_table}")),
+                ("its prefix", ask(page, "show", "-gv", "prefix")),
+                ("its key a", ask(page, "list-keys", "-T", "prefix", "a")),
+                ("its messages", ask(page, "show-messages", "-t", client)[-700:]),
+                *((f"pane {pane} of the frame", "\n".join(line for line in ask(frame, "capture-pane", "-p", "-t", pane).split("\n") if line.strip())[-900:])
+                  for pane in ask(frame, "list-panes", "-a", "-F", "#{pane_id}").split("\n") if pane.startswith("%"))]
+        given = dict(line.split("=", 1) for line in ask(page, "show-environment", "-g").split("\n") if "=" in line)
+        try:
+            done = subprocess.run([str(Path(given.get("HOME", "/nowhere"), ".local/bin/claude-sidebar")), "focus", client], env=given, capture_output=True, text=True, timeout=20)
+            told.append(("the command of that key, run from here", f"{done.returncode} {(done.stdout + done.stderr).strip()[-700:]}"))
+        except (subprocess.TimeoutExpired, OSError) as error:
+            told.append(("the command of that key, run from here", repr(error)))
+        return told
+
+    def arrived():
+        """Whether the keyboard is in the list after Ctrl-b a. After ten seconds without it the reason is looked for, once."""
+        if keyboard() == "list":
+            return True
+        if time.monotonic() - began[0] > 10 and not looked:
+            looked.extend(look())
+        return False
+
+    def report():
+        return f"its tmux said {said}" + "".join(f"\n      {name}: {text}" for name, text in looked) + (f"\n      left by it: {remains}" if remains else "")
 
     def from_the_list(master, text):
         if "Usage" in text and "Esc, then Ctrl-b and q ends it" in text and not pressed:
             pressed.append("a")
             time.sleep(1)
             os.write(master, b"\x02a")
-        elif pressed == ["a"] and keyboard() == "list":
+            began[:] = [time.monotonic()]
+        elif pressed == ["a"] and arrived():
             pressed.append("f")
             os.write(master, b"f")
         elif pressed == ["a", "f"] and "back to the sidebar" in words([(0, text)]):
@@ -7058,15 +7103,16 @@ def demo(w):
     pressed = []
     started = time.monotonic()
     parts, made, left, running, done = shown("one", "--seconds", "90", act=from_the_list, limit=120)        # 90: its own end is far away, so the keys ended it
-    w.record("back to the sidebar" in words(parts) and (len(made), left, done) == (1, [], 0) and time.monotonic() - started < 75, "those keys end it from the whole window too",
-             f"{time.monotonic() - started:.0f} seconds, {(made, left, done)}, pressed {pressed}, its tmux said last {asked}, and the terminal ended with\n{words(parts)[-800:]}")
+    w.record("back to the sidebar" in words(parts) and (len(made), left, done) == (1, [], 0) and time.monotonic() - started < 75 and not looked, "those keys end it from the whole window too",
+             f"{time.monotonic() - started:.0f} seconds, {(made, left, done)}, pressed {pressed}, {report()}\n      and the terminal ended with\n{words(parts)[-800:]}")
 
     def whole_window(master, text):
         if "changelog-script" in text and "Esc, then Ctrl-b and q ends it" in text and not wide:
             wide.append("a")
             time.sleep(1)
             os.write(master, b"\x02a")
-        elif wide == ["a"] and keyboard() == "list":
+            began[:] = [time.monotonic()]
+        elif wide == ["a"] and arrived():
             wide.append("f")
             os.write(master, b"f")
         elif wide == ["a", "f"] and "Left for you" in words([(0, text)]):
@@ -7078,11 +7124,12 @@ def demo(w):
             os.write(master, b"\x02q")
             return "pressed"
     wide = []
+    del said[:], looked[:], remains[:]
     parts, made, left, running, done = shown("--set", "theme=light", "--set", " motion = calm", "--set", "ends=round", "--seconds", "40", act=whole_window, limit=90)
     w.record({254, 255} <= behind(parts) and not {254, 255} & dark[0] and ("\ue0b6" in words(parts), dark[1]) == (True, False) and (left, done) == ([], 0),
-             "--set gives the list a setting before it starts: the light look, and round label ends", f"{behind(parts)}, without it {dark}, {(made, left, done)}")
-    w.record("back to the sidebar" in words(parts) and "Left for you" in words(parts), "and after Ctrl-b, a the key f shows the whole window there",
-             f"pressed {wide}, its tmux said last {asked}, and the terminal ended with\n{words(parts)[-1500:]}")
+             "--set gives the list a setting before it starts: the light look, and round label ends", f"{behind(parts)}, without it {dark}, {(made, left, done)}, {report()}")
+    w.record("back to the sidebar" in words(parts) and "Left for you" in words(parts) and not looked, "and after Ctrl-b, a the key f shows the whole window there",
+             f"pressed {wide}, {report()}\n      and the terminal ended with\n{words(parts)[-1500:]}")
     parts, made, left, running, done = shown("--set", "theme=pink")
     w.record("theme can be: dark, light, plain, none" in words(parts) and (left, done) == ([], 1), "a setting that there is not is refused before anything is played", f"{(made, left, done)} {words(parts)[-600:]}")
 
