@@ -45,8 +45,8 @@ m.edit_store(data["socket"], change, now)
 
 
 # Seconds after which a demo that was told to end is ended by force. They are counted again from the moment at which it begins to remove
-# what it made, and that takes 37 at most by its own limits: twice 15 for a tmux server, 5 for the list, 2 for the folder.
-END_BY_FORCE = 40
+# what it made, and that takes 57 at most by its own limits: twice 15 for a tmux server, 5 for the window, 20 for what still runs, 2 for the folder.
+END_BY_FORCE = 60
 stopping = []               # "asked" once it has to end, and "last" as well once it removes what it made
 
 
@@ -72,6 +72,14 @@ def until(test, wait=15):
             return False
         time.sleep(0.05)
     return True
+
+
+def at_work(folder):
+    """Whether a program of this demo still runs: each has the demo's folder in its command."""
+    try:
+        return folder in subprocess.run(["ps", "-A", "-ww", "-o", "args="], capture_output=True, text=True, errors="replace", timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 class Stage:
@@ -318,6 +326,11 @@ def main():
                 shown.wait(5)
             except subprocess.TimeoutExpired:
                 shown.kill()
+        # A list can end later than its tmux, after 13 seconds at the latest, and the last thing it does is to write when it was last used.
+        # Written after the removal, that would make the folder again.
+        end = time.monotonic() + 15
+        while at_work(folder) and time.monotonic() < end:
+            time.sleep(0.1)
         for _ in range(20):                             # a hook's child can still be writing
             shutil.rmtree(folder, ignore_errors=True)
             if not os.path.exists(folder):

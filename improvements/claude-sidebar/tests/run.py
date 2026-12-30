@@ -7179,7 +7179,7 @@ def demo(w):
         os.close(slave)
         current[:] = [run.pid]
         parts, made, acted, end, gone = [], set(), None, time.monotonic() + limit, False
-        while time.monotonic() < end + 50:      # 50: a demo that hangs while it ends is ended by its own alarm before that (END_BY_FORCE)
+        while time.monotonic() < end + 70:      # 70: a demo that hangs while it ends is ended by its own alarm before that (END_BY_FORCE)
             if acted == "closed" or gone:
                 if run.poll() is not None:
                     break
@@ -7381,6 +7381,30 @@ def demo(w):
     took = time.monotonic() - started
     until(lambda: not still(), 8)
     w.same("nor when it is told to end while it makes the moment ready: it ends at its next step", (left, still(), done, took < 15), ([], [], 1, True))
+    # A list whose last steps take two seconds longer than its tmux lives: it asks that tmux for its old width, and then writes when it was last used
+    slow = w.home / "late-tmux"
+    slow.mkdir()
+    (slow / "tmux").write_text(f"#!/bin/sh\ncase \"$*\" in *resize-pane*) sleep 2;; esac\nexec {shlex.quote(TMUX)} \"$@\"\n")
+    (slow / "tmux").chmod(0o755)
+    quickly = env["PATH"]
+
+    def used_and_ended(master, text):
+        if "Usage" in text and "Esc, then Ctrl-b and q ends it" in text and not late:
+            late.append("used")
+            time.sleep(1.2)
+            os.write(master, b" ")              # later than at its start: only then is there a new time to write. Typed in the page, because Ctrl-b a is what fails on GitHub's Mac
+            time.sleep(2.5)                     # the list asks once a second when it was used. One that has not asked yet writes nothing, and then nothing fails here
+            os.kill(current[0], signal.SIGTERM)
+            return "told"
+    late = []
+    env["PATH"] = str(slow) + os.pathsep + quickly
+    parts, made, left, running, done = shown("one", "--seconds", "90", act=used_and_ended)
+    env["PATH"] = quickly
+    until(lambda: not still(), 20)              # what wrote after the demo's own end has ended by now
+    left = [str(one.relative_to(folder)) for folder in made for one in sorted(folder.rglob("*"))]
+    for folder in made:
+        shutil.rmtree(folder, ignore_errors=True)
+    w.same("nor when its list ends later than its tmux, and only then writes when it was last used", (late, len(made), left, still(), done), (["used"], 1, [], [], 1))
     typed = []
 
     def interrupt(master, text):
