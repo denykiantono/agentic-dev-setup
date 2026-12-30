@@ -64,8 +64,8 @@ It takes about a minute and touches nothing of yours: temporary home folders, tm
 
 | Tested on | Result |
 | --- | --- |
-| Ubuntu 24.04, tmux 3.4, tmux-resurrect, the checks above | 146 pass (30 Dec 2026) |
-| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `../claude-sidebar/tests/mac-like.Dockerfile` | 124 pass (30 Dec 2026). The ones with tmux-resurrect are left out there, because the plugin is not in it |
+| Ubuntu 24.04, tmux 3.4, tmux-resurrect, the checks above | 148 pass (30 Dec 2026) |
+| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `../claude-sidebar/tests/mac-like.Dockerfile` | 126 pass (30 Dec 2026). The ones with tmux-resurrect are left out there, because the plugin is not in it |
 | Real Claude Code 2.1.357: the events and what they carry, `claude --resume` typed into a tab that just opened | Measured by hand, see below |
 | A real restart of the computer | Not yet tried |
 | macOS | GitHub runs these checks on a Mac as a trial (a step added on 27 Dec 2026): a failure there does not turn the run red; it shows as a warning on the run's page under Actions. 122 checks of an earlier version passed there on 30 Dec 2026. By hand, nobody has tried it on a Mac yet. One thing that a Mac lacks was tried on Linux: `/proc`, the folder where Linux shows its running programs. With `CLAUDE_COMEBACK_PS=1` in front of the command above, the program does without it, and without the id for each start of the computer, which it reads from a file in that same folder. All checks pass then too: 146 with tmux 3.4, 124 with 3.8a. Two of them then expect the gap described above, that a job started with `claude -p` counts as a conversation, and two others expect that no start options are kept. That says nothing about a Mac's own `ps` (the command that lists running programs) or its shell |

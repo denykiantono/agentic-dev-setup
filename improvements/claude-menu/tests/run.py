@@ -798,6 +798,12 @@ def page(folder):
                 known = set(re.findall(r"^  ([A-Za-z]) {8,}", list_keys.split("In the sidebar:")[1], re.M)) - {"u"}         # that one stands above, after the prefix
                 page_ = w.screen().split("In the sidebar, after a")[-1].split("Tabs, as in a browser")[0]
                 same("the sidebar's keys on it are the letters that the sidebar itself lists", set(re.findall(r"(?:^\W*|  )([A-Za-z]) \w", page_, re.M)), known)
+                # The words in short on this page, and what the help of the sidebar has to say of that key
+                means = {"n": ("next who needs you", "next Claude that needs you"), "d": ("changes", "the changes in its files"), "x": ("done with it", "done with it"), "t": ("your note", "a note for yourself"),
+                         "r": ("name", "rename its tab"), "v": ("next view", "the next view"), "f": ("whole window", "the whole window"), "c": ("new Claude", "start a new Claude"), "s": ("new session", "make a new session"),
+                         "X": ("close", "close it")}
+                there = {key: next((text for text in re.findall(rf"^  {key} {{8,}}(.*)", list_keys, re.M)), "") for key in means}
+                same("and each means there what the page says", [key for key, (short, long) in means.items() if not re.search(rf"(^\W*|  ){key} {short}(  |\W*$)", page_, re.M) or long not in there[key]], [])
             w.press("q")
         finally:
             w.close()

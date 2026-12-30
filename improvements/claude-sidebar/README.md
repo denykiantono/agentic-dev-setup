@@ -4,9 +4,16 @@
 
 **What it does:** it puts a list at the left of your terminal that is always there. For every Claude it says what it is doing, what it needs from you, and since when. It also keeps what a Claude left for you after its tab is closed, and notifies you when you are in another app.
 
+To look at it first, with made-up Claudes (see [Trying it without installing](#trying-it-without-installing)):
+
 ```sh
-python3 improvements/claude-sidebar/tests/demo.py    # look at it first, with made-up Claudes: see "Trying it without installing"
-./install claude-sidebar                             # install it, or update it
+python3 improvements/claude-sidebar/tests/demo.py
+```
+
+To install it, or to update it:
+
+```sh
+./install claude-sidebar
 ```
 
 After installing, quit Ghostty completely and open it again: the sidebar opens by itself. In any other terminal, type `claude-sidebar` each time you want it.
@@ -275,9 +282,16 @@ The title of the window tells it too: `Needs you: …`, `3 Claudes need you`, `F
 
 ## Settings
 
+This shows them all, each with what it can be:
+
 ```sh
-claude-sidebar set                  # show them all, each with what it can be
-claude-sidebar set theme light      # change one; an open list follows at once
+claude-sidebar set
+```
+
+This changes one. An open list follows at once:
+
+```sh
+claude-sidebar set theme light
 ```
 
 They are in `~/.config/claude-sidebar/settings`, one `name = value` on a line, which you can also edit yourself. A value that is not in this table counts as no choice.
@@ -314,7 +328,7 @@ Everything in the list comes from Claude Code, tmux or Git. No model writes a su
 - **The frame:** the sidebar is a second tmux around yours, with your page at the right. Closing the window only closes the view. Between the list and your page one column is left: tmux needs it for the line between two panes.
 - **The changes:** at your request the program notes what the files are like, through a copy of Git's index. What you had staged stays as it is. The noted files are kept in the repository's own store, which Git cleans by itself.
 - **The browser keys** have two halves: Ghostty sends a code for the key, and tmux acts on it. So that `Ctrl+Shift+T` and `Ctrl+Shift+Tab` also arrive with a newer tmux, the installer switches on `extended-keys`, a tmux setting, where it is off.
-- **What the installer changes:** it adds lines to your settings of tmux and Ghostty, and hooks to the settings of Claude Code: in `~/.claude`, or in the folder that `CLAUDE_CONFIG_DIR` names. If you use that variable, also have it set when you uninstall. Every file is copied to the backups first.
+- **What the installer changes:** it adds lines to your settings of tmux and Ghostty, and hooks to the settings of Claude Code: in `~/.claude`, or in the folder that the variable `CLAUDE_CONFIG_DIR` of your shell names. It says so when that variable names a folder that it cannot use, or when the settings of Claude Code name another one. Uninstalling takes the hooks out of every folder that it put them in. Every file is copied to the backups first.
 - **After an update:** `claude-sidebar reload` starts the open lists again, and `tmux source-file ~/.tmux.conf` loads the keys. Then close the window (on a Mac, quit Ghostty) and open it again.
 
 For scripts, and for the other parts of this kit:
@@ -350,9 +364,11 @@ python3 claude-sidebar draw --view overview --size 34x36 --cursor %4 --text < te
 
 ## Trying it without installing
 
+An ordinary moment, for 30 seconds; twelve Claudes, until you end it; and the ordinary moment again with other settings:
+
 ```sh
-python3 improvements/claude-sidebar/tests/demo.py                           # an ordinary moment, for 30 seconds
-python3 improvements/claude-sidebar/tests/demo.py busy --seconds 0          # twelve Claudes, until you end it
+python3 improvements/claude-sidebar/tests/demo.py
+python3 improvements/claude-sidebar/tests/demo.py busy --seconds 0
 python3 improvements/claude-sidebar/tests/demo.py --set theme=light --set motion=calm
 ```
 
@@ -372,7 +388,7 @@ It makes a home folder of its own below `/tmp` and starts a tmux of its own ther
 ## Requirements
 
 - **tmux 3.4 or newer.**
-- **Python 3.9 or newer.** The installer writes the path of one into the first line of the program: the one that is already named there, else `/usr/bin/python3`, else the first `python3` that is not in a virtual environment and has no space in its path.
+- **Python 3.9 or newer.** The installer writes the path of one into the first line of the program: the one that is already named there, else `/usr/bin/python3`, else the first `python3` that is not in an environment of Python or conda and has no space in its path.
 - **Claude Code 2.1.353 or newer.** Without it the list stays empty.
 - **Ghostty 1.3 or newer**, if you use Ghostty. Without it the sidebar does not open by itself, and there are no notifications yet.
 - **`~/.local/bin` on your PATH**, so that you can type `claude-sidebar`.
@@ -383,13 +399,13 @@ It makes a home folder of its own below `/tmp` and starts a tmux of its own ther
 
 | Where | The sidebar's checks | When |
 | --- | --- | --- |
-| A laptop with Ubuntu 24.04, tmux 3.4, Python 3.12 | 1620 pass | 30 Dec 2026 |
-| The container `tests/mac-like.Dockerfile`: tmux 3.8a, Python 3.9 | 1615 pass. The others cannot be done there, because something that they need is missing or in another place. | 30 Dec 2026 |
+| A laptop with Ubuntu 24.04, tmux 3.4, Python 3.12 | 1632 pass | 30 Dec 2026 |
+| The container `tests/mac-like.Dockerfile`: tmux 3.8a, Python 3.9 | 1627 pass. The others cannot be done there, because something that they need is missing or in another place. | 30 Dec 2026 |
 | GitHub's Ubuntu 24.04, tmux 3.4, Python 3.12 | All pass (commit bb972d9). Earlier that day, at 059b352, there were 1593. | 30 Dec 2026 |
 | GitHub's container with the newer tmux | All pass (commit bb972d9). At 059b352 there were 1590. | 30 Dec 2026 |
 | GitHub's Mac: macOS 26 on Apple's own chip, tmux 3.8a, Python 3.9.6 | 1589 pass, **2 fail** (commit bb972d9), both of the group `demo`: `those keys end it from the whole window too` and `and after Ctrl-b, a the key f shows the whole window there`. In the run before it, `--set gives the list a setting before it starts: the light look, and round label ends` failed as well. See the next section. | 30 Dec 2026 |
 
-GitHub's computers have no real terminal window and no real Claude Code. So these runs say nothing about how a real window looks, or how a real Claude Code behaves there. The numbers on GitHub are lower because the runs are older than the last checks.
+GitHub's computers have no real terminal window and no real Claude Code. So these runs say nothing about how a real window looks, or how a real Claude Code behaves there. The numbers on GitHub are lower because those runs are older than the last checks, and because a few checks are left out where something that they need is missing.
 
 ## Open on a Mac
 
@@ -450,12 +466,22 @@ bind a run-shell -b "$HOME/.local/bin/claude-sidebar focus #{client_tty}"
    tmux -S FRAME_SOCKET list-panes -a -F '#{pane_tty} #{pane_active} #{pane_start_command}'
    ```
 
-   When both answer, the terminal in the first answer has to be the `pane_tty` of the pane that is not the list. When the second one does not answer, these say whether that server spins or waits, and where it is stuck:
+   When both answer, the terminal in the first answer has to be the `pane_tty` of the pane that is not the list. When the second one does not answer, look at its process. This prints two process ids, one on a line, the server and the program that shows it in your window:
 
    ```sh
-   pgrep -f 'sidebar-demo-.*-frame'              # its process id, for PID below
-   ps -o pid,stat,%cpu,command -p PID
-   sample PID 5                                  # comes with macOS
+   pgrep -f 'sidebar-demo-.*-frame'
+   ```
+
+   Their commands are the same. The server is the one with 1 under `PPID`, because it cut itself loose from the program that started it:
+
+   ```sh
+   ps -o pid,ppid,stat,%cpu -p ID1,ID2
+   ```
+
+   `%CPU` says whether it spins or waits. `sample`, which comes with macOS, says where it is stuck:
+
+   ```sh
+   sample SERVER_ID 5
    ```
 
 4. For the folder that stays behind, run `ls -R /tmp/sidebar-demo-*` after such a demo. It shows what was written after the demo removed its folder. A list that was used writes the time of its last use when it ends (`keep_used()`), and on a slow computer that can come after the removal.
@@ -478,14 +504,19 @@ Nobody has seen these on a Mac yet. After `./install`, quit Ghostty completely, 
 
 ## Checking it
 
-From the top of this repo:
+From the top of this repo, everything:
 
 ```sh
-python3 improvements/claude-sidebar/tests/run.py                  # everything
-python3 improvements/claude-sidebar/tests/run.py install store    # only some groups; a wrong name lists them all
+python3 improvements/claude-sidebar/tests/run.py
 ```
 
-It takes about two and a half minutes on a laptop, four in the container, and longer on a slow computer. Everything happens in temporary home folders, on tmux servers of its own and with a stand-in for Claude Code, so nothing of yours is touched. One group, `ending`, runs alone at the end, because it starts hundreds of lists at once.
+Or only some groups. A wrong name lists them all:
+
+```sh
+python3 improvements/claude-sidebar/tests/run.py install store
+```
+
+It takes about two and a half minutes on a laptop, four to five in the container, and longer on a slow computer. Everything happens in temporary home folders, on tmux servers of its own and with a stand-in for Claude Code, so nothing of yours is touched. One group, `ending`, runs alone at the end, because it starts hundreds of lists at once.
 
 The other parts of this kit have checks of their own, at `improvements/NAME/tests/run.py`. Run them one after the other:
 

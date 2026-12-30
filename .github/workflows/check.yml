@@ -1,8 +1,9 @@
 # Runs the checks on a real Mac and on Linux, when something that can break has changed, or by hand.
 name: check
 on:
+  # The READMEs and CLAUDE.md count too, because the checks compare them with the programs. The last pattern that fits a file decides.
   push:
-    paths: ["improvements/claude-sidebar/**", "improvements/look/**", "improvements/claude-comeback/**", "improvements/claude-menu/**", "improvements/terminal-fixes/**", "improvements/terminal-tools/**", "improvements/settings_files.py", "!**.md", ".github/workflows/check.yml"]
+    paths: ["improvements/claude-sidebar/**", "improvements/look/**", "improvements/claude-comeback/**", "improvements/claude-menu/**", "improvements/terminal-fixes/**", "improvements/terminal-tools/**", "improvements/settings_files.py", "!**.md", "improvements/*/README.md", "README.md", "CLAUDE.md", ".github/workflows/check.yml"]
   workflow_dispatch:
 permissions:
   contents: read

@@ -10,12 +10,12 @@ Clone this repo, open Claude Code in it, and say:
 
 Claude follows [CLAUDE.md](CLAUDE.md). To do it yourself:
 
-```sh
-./install --dry-run    # show exactly what would change
-./install              # install, or update after a git pull
-./install check        # say what is missing or out of date
-./install uninstall    # take it out again
-```
+| Command | What it does |
+| --- | --- |
+| `./install --dry-run` | Shows exactly what would change, and changes nothing |
+| `./install` | Installs, or updates after a git pull |
+| `./install check` | Says what is missing or out of date |
+| `./install uninstall` | Takes it out again |
 
 The installer adds its own lines to your settings files, and copies each file to `~/.local/share/agentic-dev-setup/backups` before changing it. Where yours and ours set the same thing, ours normally wins while it is installed. `./install --dry-run` names most such clashes, but not all: your own colours and bar for tmux, for example, get no note. Uninstalling gives yours back (in tmux after you restart it), and the backups have what it cannot.
 
