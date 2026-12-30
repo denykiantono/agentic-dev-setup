@@ -17,6 +17,8 @@
 
 The list has the same words and colours as the sidebar, most urgent first. Each card says what the conversation is about, the start of the answer (two lines) or of the question (three lines), then the session and tab, the status and since when. A blue "here" instead of the time marks the tab you are in. A click on a card brings Ghostty to the front on that Claude; if that fails, for example because its tab was just closed, a notification says so. At the bottom you choose the dance: **Calm** or **Lively**.
 
+**Finished** goes away here once you have opened the answer. In the sidebar it stays until you check the work with `x`; work that you checked there counts as idle here.
+
 Every Claude has hair, headphones, a cap or an antenna, and keeps it for as long as its tab is open.
 
 The bar is hidden while an app is fullscreen. The notifications of the sidebar still arrive.

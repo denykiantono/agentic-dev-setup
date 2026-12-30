@@ -11,14 +11,18 @@ BACKUPS = SHARE / "backups"
 PLUGINS = r"^\s*run(-shell)?\s.*\btpm\b"          # the line that starts tmux plugins has to stay last
 
 
+def trial():
+    """Whether HOME names another home folder than the one of your account."""
+    try:
+        return os.path.realpath(HOME) != os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+    except KeyError:                                # an account without a name has no home folder of its own to compare with
+        return False
+
+
 def allowed(folder):
     """Whether files in this folder may be changed. In a trial, with another home folder than the one of your account, a variable that was
     inherited still points to your real settings, so then only what lies in that other home counts."""
-    try:
-        trial = os.path.realpath(HOME) != os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
-    except KeyError:                                # an account without a name has no home folder of its own to compare with
-        trial = False
-    return not trial or HOME in Path(os.path.normpath(folder)).parents or Path(os.path.realpath(HOME)) in Path(os.path.realpath(folder)).parents
+    return not trial() or HOME in Path(os.path.normpath(folder)).parents or Path(os.path.realpath(HOME)) in Path(os.path.realpath(folder)).parents
 
 
 def folder_named(variable, usual):

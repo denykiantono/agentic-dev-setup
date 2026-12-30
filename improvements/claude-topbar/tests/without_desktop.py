@@ -86,6 +86,8 @@ def install(r, folder):
     (fake / "gsettings").write_text(f"""#!{sys.executable}
 import sys
 from pathlib import Path
+with open({str(folder / "asked")!r}, "a") as asked:
+    asked.write(sys.argv[1] + " ")
 file = Path({str(folder)!r}, sys.argv[3])
 if sys.argv[1] == "get":
     print(file.read_text() if file.exists() else "@as []")
@@ -94,7 +96,7 @@ else:
 """)
     for program in fake.iterdir():
         program.chmod(0o755)
-    env = {"HOME": str(home), "PATH": f"{fake}:/usr/bin:/bin", "SETUP_SYSTEM": "Linux", "LANG": "en_US.UTF-8"}
+    env = {"HOME": str(home), "PATH": f"{fake}:/usr/bin:/bin", "SETUP_SYSTEM": "Linux", "SETUP_DESKTOP": "a stand-in", "LANG": "en_US.UTF-8"}
     (folder / "enabled-extensions").write_text("['other@example']")
     on = lambda: (folder / "enabled-extensions").read_text()
     files = lambda: sorted(f.name for f in (home / ".local/share/gnome-shell/extensions" / UUID).glob("*"))
@@ -112,6 +114,11 @@ else:
     r.append(("in a trial with another home folder, folders outside it that inherited variables name are left alone", "up to date" in run("check"), ""))
     run("uninstall")
     r.append(("uninstall takes everything out", not files() and on() == "['other@example']", str(files()) + on()))
+    (folder / "asked").unlink()
+    stand_in = env.pop("SETUP_DESKTOP")
+    said = [run(*what) for what in ([], ["check"], ["--dry-run"], ["uninstall"])]
+    r.append(("in a trial with another home folder it leaves the desktop of your account alone, and says so", not (folder / "asked").exists() and not files() and all("another home folder" in one for one in said), "\n".join(said)))
+    env["SETUP_DESKTOP"] = stand_in
     said = run(session="wayland")
     r.append(("with Wayland it says the same", "To see it: save your work, then log out and in again." in said, said))
     told = " ".join((TOOL / name).read_text(encoding="utf-8") for name in ("README.md", "install.py"))

@@ -3626,6 +3626,14 @@ def install(w):
                "print(*(message for must, message in install.needs() if not must), sep='\\n')")
     said = subprocess.run([sys.executable, "-c", without, str(TOOL)], env=dict(ENV, HOME=str(folder)), capture_output=True, text=True).stdout
     w.record("Ghostty was not found." in said and "no notifications yet" in said, "without Ghostty it says that the sidebar does not open by itself, and that no notification comes in another terminal", said)
+    folder, _ = home("no-ghostty")
+    alone = ("import runpy, sys\nsys.dont_write_bytecode = True\nprogram = sys.argv[1]\nsys.argv[:] = sys.argv[1:]\nsys.path.insert(0, sys.argv[0].rsplit('/', 2)[0])\n"
+             "import settings_files\nsettings_files.find_ghostty = lambda: None\nrunpy.run_path(program, run_name='__main__')")
+    plain = lambda *what: subprocess.run([sys.executable, "-c", alone, str(TOOL / "install.py"), *what], env=dict(ENV, HOME=str(folder), PATH=ENV["PATH"].replace(ENV["HOME"] + "/.local/bin", "/nowhere")), capture_output=True, text=True).stdout
+    said = plain(), plain("uninstall")
+    w.record("To see it: open a terminal and type claude-sidebar." in said[0] and "Removed" in said[1] and not any("uit Ghostty" in one for one in said), "and its last lines do not tell you to quit a Ghostty that is not there", "\n".join(said))
+    line = 'export PATH="$HOME/.local/bin:$PATH"'
+    w.record(line in said[0] and line in (TOOL / "README.md").read_text(encoding="utf-8"), "where ~/.local/bin is not on the PATH it gives the line that adds it, and so does the README", said[0])
 
     # The folder of Claude Code's settings that CLAUDE_CONFIG_DIR names
     folder, run = home("claude-elsewhere", SETUP_SYSTEM="Linux", CLAUDE_CONFIG_DIR=str(w.home / "homes/claude-elsewhere/claude work"))

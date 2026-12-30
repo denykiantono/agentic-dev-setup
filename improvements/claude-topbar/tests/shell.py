@@ -39,7 +39,7 @@ class Desktop:
         (self.home / "Desktop").mkdir()
         self.size = size
         self.env = {"HOME": str(self.home), "XDG_RUNTIME_DIR": str(runtime), "TMUX_TMPDIR": folder, "USER": os.environ.get("USER", "test"), "SHELL": "/bin/sh",
-                    "LANG": "en_US.UTF-8", "XDG_CURRENT_DESKTOP": "ubuntu:GNOME", "XDG_SESSION_TYPE": "wayland", "XDG_DATA_DIRS": "/usr/local/share:/usr/share",
+                    "LANG": "en_US.UTF-8", "XDG_CURRENT_DESKTOP": "ubuntu:GNOME", "XDG_SESSION_TYPE": "wayland", "SETUP_DESKTOP": "one of its own", "XDG_DATA_DIRS": "/usr/local/share:/usr/share",
                     "GNOME_SHELL_SESSION_MODE": "ubuntu", "PATH": f"{self.home}/.local/bin:/usr/bin:/bin"}
         self.bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--print-address=1"], env=self.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         self.env["DBUS_SESSION_BUS_ADDRESS"] = self.bus.stdout.readline().strip()

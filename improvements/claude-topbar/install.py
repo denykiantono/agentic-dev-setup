@@ -15,7 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from settings_files import BIN, HOME, MAC, Problem, config_folder, folder_named, read, run, version
+from settings_files import BIN, HOME, MAC, Problem, config_folder, folder_named, read, run, trial, version
 
 UUID = json.loads(read(HERE / "extension/metadata.json"))["uuid"]
 TESTED = json.loads(read(HERE / "extension/metadata.json"))["shell-version"]
@@ -64,6 +64,9 @@ def switch(on):
 def main(args):
     if MAC or not shutil.which("gnome-shell"):
         print("This one is only for GNOME, so there is nothing to do on this computer.")
+        return 0
+    if trial() and not os.environ.get("SETUP_DESKTOP"):         # SETUP_DESKTOP is for the tests, which bring a desktop of their own
+        print("HOME names another home folder than the one of your account. GNOME keeps one list of extensions for the account, so a trial would change your real desktop. Nothing is done here.")
         return 0
     what, before = args[0] if args else "install", is_on()
     if what == "uninstall":

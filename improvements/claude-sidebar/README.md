@@ -18,6 +18,14 @@ To install it, or to update it:
 
 After installing, quit Ghostty completely and open it again: the sidebar opens by itself in its first window. In another Ghostty window, and in any other terminal, type `claude-sidebar` when you want it.
 
+To take it out again:
+
+```sh
+./install claude-sidebar uninstall
+```
+
+This deletes your notes, the work to check and your settings of the sidebar for good. Then quit Ghostty completely and open it again. Your tabs keep running. tmux forgets the sidebar's keys when it is restarted.
+
 A few words that this page uses:
 
 - **Session, tab, pane:** tmux calls a group of tabs a *session* and a tab a *window*. A *pane* is one part of a tab that you split. The list shows a session as a project, with its tabs under it.
@@ -81,8 +89,8 @@ From the top down: who needs you, then what is in For you, then what is finished
 
 | Word | Colour | Meaning |
 | --- | --- | --- |
-| **Needs you** | orange | It waits for a permission or an answer, or it stopped on an error. You read the whole question, or up to eight lines of the command, except where the window is too low. |
-| **Finished** | green | It is done and you have not checked its work. It stays Finished until you say so with `x`. Looking at the answer is not enough. |
+| **Needs you** | orange | It waits for a permission or an answer, or it stopped on an error. You read the whole question, or up to eight lines of the command, except where the window is too low. You answer in its own tab, not in the list: `Ctrl-b u` takes you to the one that waits longest, and a click to the one you click. |
+| **Finished** | green | It is done and you have not checked its work. It stays Finished until you say that you have: press `Ctrl-b a`, go to its row with the arrows and press `x`. Looking at the answer is not enough. |
 | **Working** | purple | It is busy. The list says what it is doing, such as `running tests`. |
 | **Paused** | yellow | It reached a usage limit and goes on by itself. The list says when, or `end not known`. |
 | **Your turn** | teal | You checked its work, or you stopped it yourself. 12 hours after it finished or was stopped it becomes Idle. |
@@ -227,7 +235,7 @@ This view keeps what waits for you, so that you can close a tab without losing i
 
 Closing the window does not stop anything. Your tabs and Claudes run on, and are there when you open the terminal again. Leaving tmux (`Ctrl-b d`) says what keeps running, and that `claude-sidebar` brings you back. Closing the last tab of a session shows another session.
 
-After a break of 15 minutes or more the Overview starts with `While you were away`, how long that was, and who changed in the meantime. Who did not change stands under `No change`. The heading goes when you open a Claude from the list, press `Esc` in it, or after ten minutes.
+After a break of 15 minutes or more the Overview starts with `While you were away`, how long that was, and who changed in the meantime. Those that are Your turn or Idle and did not change stand under `No change`. The heading goes when you open a Claude from the list, press `Esc` in it, or after ten minutes.
 
 The row that the keyboard is on is opened, so that you can go on without reading the whole conversation:
 
@@ -303,7 +311,7 @@ They are in `~/.config/claude-sidebar/settings`, one `name = value` on a line, w
 | `ends` | `auto`, `round`, `square` | The ends of the coloured labels, such as Needs you. See below. |
 | `for_you` | `off`, `on` | Whether each Claude is told to leave you a list. See [For you](#for-you). |
 
-**Round ends.** Round ends are two special signs that not every terminal can draw. `auto` uses them in Ghostty, kitty, WezTerm, iTerm2 and the terminal of GNOME, and square ends everywhere else. If you see two wrong letters at the ends of a label, set `ends = square`. An iTerm2 older than 3.5.0 needs that.
+**Round ends.** Round ends are two special signs that not every terminal can draw. `auto` uses them in Ghostty, kitty, WezTerm, iTerm2 and the terminal of GNOME, and square ends everywhere else. With `claude-sidebar list` in a terminal of its own it knows only Ghostty and kitty. If you see two wrong letters at the ends of a label, set `ends = square`. An iTerm2 older than 3.5.0 needs that.
 
 **Light.** `light` changes only the sidebar. The bar at the bottom from the look, and the Claude menu, stay dark, so together they make a mixed screen.
 
@@ -327,7 +335,7 @@ Everything in the list comes from Claude Code, tmux or Git. No model writes a su
 - **What is kept:** `~/.local/state/claude-sidebar`, with a folder for each tmux server and in it `for-you.json`. Only you can read it. It has short texts of your requests and of the answers. Uninstalling deletes it, and your settings, for good.
 - **The frame:** the sidebar is a second tmux around yours, with your page at the right. Closing the window only closes the view. Between the list and your page one column is left: tmux needs it for the line between two panes.
 - **The changes:** at your request the program notes what the files are like, through a copy of Git's index. What you had staged stays as it is. The noted files are kept in the repository's own store, which Git cleans by itself.
-- **The browser keys** have two halves: Ghostty sends a code for the key, and tmux acts on it. So that `Ctrl+Shift+T` and `Ctrl+Shift+Tab` also arrive with a newer tmux, the installer switches on `extended-keys`, a tmux setting, where it is off.
+- **`Ctrl+Shift+T`, `Ctrl+Tab` and `Ctrl+Shift+Tab`** work in two steps: Ghostty sends a code for the key, and tmux acts on it. So that `Ctrl+Shift+T` and `Ctrl+Shift+Tab` also arrive with a newer tmux, the installer switches on `extended-keys`, a tmux setting, where it is off.
 - **What the installer changes:** it adds lines to your settings of tmux and Ghostty, and hooks to the settings of Claude Code: in `~/.claude`, or in the folder that the variable `CLAUDE_CONFIG_DIR` of your shell names. It says so when that variable names a folder that it cannot use, or when the settings of Claude Code name another one. Uninstalling takes the hooks out of every folder that it put them in. Every file is copied to the backups first. Two of the lines for Ghostty change something outside the sidebar too: Ghostty no longer asks before it closes a window (`confirm-close-surface = false`), and on a Mac it quits when its last window is closed (`quit-after-last-window-closed = true`).
 - **After an update:** `claude-sidebar reload` starts the open lists again, and `tmux source-file ~/.tmux.conf` loads the keys. Then close the window (on a Mac, quit Ghostty) and open it again.
 
@@ -374,12 +382,12 @@ python3 improvements/claude-sidebar/tests/demo.py --set theme=light --set motion
 
 This shows the real list at work, in the terminal you are in, with small stand-ins in place of Claudes. No Claude is started. The moments are `ordinary`, `busy`, `one`, `quiet`, `limit` and `back`; `demo.py list` prints them. `--seconds N` says how long it stays, and 0 means until you end it. `--set NAME=VALUE` gives it a setting from the table above.
 
-It makes a home folder of its own below `/tmp` and starts a tmux of its own there, so nothing of yours is touched. In it, `Ctrl-b a` brings the keyboard to the list. To end it, press `Esc`, then `Ctrl-b` and `q`. At the end it removes everything it made and says so. Should a folder `/tmp/sidebar-demo-…` stay behind, for example because the demo was ended by force, you can delete it. It needs Python 3.9, tmux and Git.
+It makes a home folder of its own below `/tmp` and starts a tmux of its own there, so nothing of yours is touched. In it, `Ctrl-b a` brings the keyboard to the list. To end it, press `Esc`, then `Ctrl-b` and `q`. If you start it inside a tmux that also has the prefix `Ctrl-b`, as in a Ghostty window with this kit installed, press `Ctrl-b` twice each time, because the first one goes to your own tmux. At the end it removes everything it made and says so. Should a folder `/tmp/sidebar-demo-…` stay behind, for example because the demo was ended by force, you can delete it. It needs Python 3.9, tmux and Git.
 
 ## Known limits
 
 - A row can move by one column or one row when `9m` becomes `10m`, because the longer time needs the room.
-- A name that is too long for its row is cut, as in `architecture-overv…`, wherever the list has no row left over, and in a list that scrolls. Other things get a free row first, so a taller window can cut a name that a lower one shows whole. In a low window, the one row that can be spared goes to the free row above the keys at the bottom.
+- A name that is too long for its row is cut, as in `architecture-overv…`, wherever the list has no row left over, and in a list that scrolls. Other things get a free row first, so a taller window can cut a name that a lower one shows whole. In a low window a long name can stay cut although there is one free row above the keys at the bottom.
 - Some vowel signs of Indian scripts are measured one column wrong. Two versions of tmux do not agree on their width, so in such a row the time can stand a little to the left.
 - A list whose window was closed ends by itself, after 13 seconds at the latest.
 - Two tmux servers have two lists, and a note in one is not in the other.
@@ -389,18 +397,23 @@ It makes a home folder of its own below `/tmp` and starts a tmux of its own ther
 
 - **tmux 3.4 or newer.**
 - **Python 3.9 or newer.** The installer writes the path of one into the first line of the program: the one that is already named there, else `/usr/bin/python3`, else the first `python3` that is not in an environment of Python or conda and has no space in its path.
-- **Claude Code 2.1.353 or newer.** Without it the list stays empty.
+- **Claude Code 2.1.353 or newer.** With an older one the installer stops and says so. Without Claude Code the list stays empty.
 - **Ghostty 1.3 or newer**, if you use Ghostty. Without it the sidebar does not open by itself, and there are no notifications yet.
-- **`~/.local/bin` on your PATH**, so that you can type `claude-sidebar`.
+- **Git**, for the size of a change and for `d`. Everything else works without it, and `./install check` does not look for it.
+- **`~/.local/bin` on your PATH**, the list of folders in which your terminal looks for a program, so that you can type `claude-sidebar`. If it is not there, put this line at the end of `~/.zshrc` (for zsh, as on a Mac) or `~/.bashrc` (for bash), and open a new terminal:
 
-`./install check` tests all of these and says how to mend what is missing.
+  ```sh
+  export PATH="$HOME/.local/bin:$PATH"
+  ```
+
+`./install check` tests all of these but Git, and says how to mend what is missing.
 
 ## Tested on
 
 | Where | The sidebar's checks | When |
 | --- | --- | --- |
-| A laptop with Ubuntu 24.04, tmux 3.4, Python 3.12 | 1641 pass | 30 Dec 2026 |
-| The container `tests/mac-like.Dockerfile`: tmux 3.8a, Python 3.9 | 1636 pass. The others cannot be done there, because something that they need is missing or in another place. | 30 Dec 2026 |
+| A laptop with Ubuntu 24.04, tmux 3.4, Python 3.12 | 1643 pass | 30 Dec 2026 |
+| The container `tests/mac-like.Dockerfile`: tmux 3.8a, Python 3.9 | 1638 pass. The others cannot be done there, because something that they need is missing or in another place. | 30 Dec 2026 |
 | GitHub's Ubuntu 24.04, tmux 3.4, Python 3.12 | All pass (commit bb972d9). Earlier that day, at 059b352, there were 1593. | 30 Dec 2026 |
 | GitHub's container with the newer tmux | All pass (commit bb972d9). At 059b352 there were 1590. | 30 Dec 2026 |
 | GitHub's Mac: macOS 26 on Apple's own chip, tmux 3.8a, Python 3.9.6 | 1589 pass, **2 fail** (commit bb972d9), both of the group `demo`: `those keys end it from the whole window too` and `and after Ctrl-b, a the key f shows the whole window there`. In the run before it, `--set gives the list a setting before it starts: the light look, and round label ends` failed as well. See the next section. | 30 Dec 2026 |
@@ -428,9 +441,11 @@ The first and the third failed in the last two runs, the second only in the one 
 | 683c9ba, 17:16 | The same. A demo that ended by itself after `Ctrl-b a` left its folder in `/tmp`, although it printed that everything was removed. The last rows of the list still said `Ctrl-b a  keys to this list`, which the list shows while the keyboard is elsewhere. |
 | bb972d9, 18:56 | The checks printed a report. It says why the keyboard does not arrive: see below. No folder was left this time. |
 
+The report is in the log of the last run: number 52730864506 of the workflow `check` (`.github/workflows/check.yml`), in the Mac's job, step `Sidebar`. The workflow can also be started by hand, under Actions on GitHub.
+
 **What the report of the last run says.** The demo has two tmux servers: the one of the page, and the one around the list and the page. This page calls that second one the frame; its socket is called `sidebar-demo-<number>-frame`. In both demos:
 
-- The frame's server answered just after `Ctrl-b a`, and then stopped. Every command to it (`list-panes`, `list-clients`) timed out after 5 seconds. In the first demo it answered once more, about 50 seconds later: the page still had the keyboard. At the end of the demo it did obey `kill-server`.
+- The frame's server answered just after `Ctrl-b a`, and then stopped. Every command to it (`list-panes`, `list-clients`) timed out after 5 seconds. In the first demo it answered once more, about 50 seconds later: the page still had the keyboard. Then it stopped answering again. At the end of the demo it did obey `kill-server`.
 - The page's server kept answering. It had one client, with the prefix `C-b` and the key bound as it should be.
 - The command of the key, run by the check itself ten seconds later, ended with a Python traceback: `subprocess.TimeoutExpired`, because the frame's server did not answer `list-panes`. So `focus` did not catch a tmux that does not answer. That is a small fault of its own, and not the reason why the server hangs.
 
@@ -457,9 +472,9 @@ bind a run-shell -b "$HOME/.local/bin/claude-sidebar focus #{client_tty}"
 
 **What to try first:**
 
-1. Run the demo in a real window: `python3 improvements/claude-sidebar/tests/demo.py`. Press `Ctrl-b` and then `a`. When the keyboard is in the list, the row `Ctrl-b a  keys to this list` goes away and one row is marked. `f` then shows the whole window. End the demo with `Esc`, then `Ctrl-b` and `q`. After that, `ls -d /tmp/sidebar-demo-*` should find nothing. If all this works, the fault is in the check's own terminal, and the checks are what to mend.
+1. Run the demo in a real window without tmux, such as one of Terminal.app: `echo $TMUX` prints an empty line there. Inside a tmux with the prefix `Ctrl-b`, that tmux takes the key, and the demo looks broken in exactly this way although nothing is. The command is `python3 improvements/claude-sidebar/tests/demo.py`. Press `Ctrl-b` and then `a`. When the keyboard is in the list, the row `Ctrl-b a  keys to this list` goes away and one row is marked. `f` then shows the whole window. End the demo with `Esc`, then `Ctrl-b` and `q`. After that, `ls -d /tmp/sidebar-demo-*` should find nothing. If all this works, the fault is in the check's own terminal, and the checks are what to mend. With the kit installed, also try the prefix and then `a` in Ghostty itself: that is the same key in a real window.
 2. Run the group alone: `python3 improvements/claude-sidebar/tests/run.py demo`. A check that fails prints a report: what the demo's tmux said about the keyboard over time, the panes and clients of both its tmux servers, the prefix and the key as they are bound, what the list and the page showed, what the command of the key printed when the check ran it itself, and what the demo left in its folder.
-3. If the key does not work in the real window, find out whether the frame's server answers. Start the demo with `--seconds 0` and use a second terminal. The sockets, the files through which a tmux is reached, are in `/tmp/sidebar-demo-*/tmux-*/`. The one whose name ends in `-frame` is the tmux around the sidebar; the other is the page's:
+3. If the key does not work in the real window, find out whether the frame's server answers. Start the demo with `--seconds 0`, again in a window without tmux, and use a second terminal. The sockets, the files through which a tmux is reached, are in `/tmp/sidebar-demo-*/tmux-*/`. The one whose name ends in `-frame` is the tmux around the sidebar; the other is the page's:
 
    ```sh
    tmux -S PAGE_SOCKET list-clients -F '#{client_tty}'

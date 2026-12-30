@@ -8,7 +8,7 @@ Clone this repo, open Claude Code in it, and say:
 
 > Set this computer up from this repo.
 
-Claude follows [CLAUDE.md](CLAUDE.md). To do it yourself:
+Claude follows [CLAUDE.md](CLAUDE.md). To do it yourself, you need Claude Code, tmux 3.4 or newer and Python 3.9 or newer. Ghostty 1.3 or newer, a terminal program, is recommended: in another terminal the sidebar does not open by itself, and there are no notifications yet. `./install check` says what is missing. A part that lacks something it needs is not installed and says so, while the others are. Run `./install` again when it is there.
 
 | Command | What it does |
 | --- | --- |
@@ -24,7 +24,7 @@ The installer adds its own lines to your settings files, and copies each file to
 1. Open Ghostty. The list of your Claudes is on the left and your tabs are as you left them. After a restart of the computer, each conversation comes back in its own tab. Tabs without a Claude come back only with tmux-resurrect and tmux-continuum, which [terminal-tools](improvements/terminal-tools/README.md) sets up.
 2. Press your tmux prefix and then Space. A short menu shows what you can do, and most lines name the key that does it directly. It is the one key to remember; the prefix and ? show the keys worth knowing on one page.
 3. Start a Claude from the menu. You choose how hard it thinks and you name its tab.
-4. Work on something else. The list says for each Claude what it is doing and since when, with whoever needs you at the top: Needs you, Finished, Working, Paused, Your turn or Idle. Finished work stays Finished until you check it with x. In another app, a notification and GNOME's top bar tell you who needs you or finished.
+4. Work on something else. The list says for each Claude what it is doing and since when, with whoever needs you at the top: Needs you, Finished, Working, Paused, Your turn or Idle. Finished work stays Finished until you check it: the prefix and a bring the keyboard to the list, and x on its row checks it. In another app, a notification and GNOME's top bar tell you who needs you or finished.
 5. The prefix and u take you to who is up next. Alt and a number go to the tab with that number (not on a Mac), and Ctrl+Shift+T opens a new tab.
 6. Close the window when you are done. Nothing stops: open Ghostty again and everything is as it was.
 

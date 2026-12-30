@@ -85,7 +85,7 @@ def needs():
     if read(APP) is None and app_file(True)[1]:
         yield False, f"GNOME does not know Ghostty's snap by the name it uses, and drops its notifications. Installing adds {short(APP)}, which solves that."
     if str(PROGRAM.parent) not in os.environ.get("PATH", "").split(os.pathsep):
-        yield False, "~/.local/bin is not on your PATH, so typing claude-sidebar will not work until you add it."
+        yield False, "~/.local/bin is not on your PATH, so typing claude-sidebar will not work until you add it: put this line at the end of ~/.zshrc (for zsh) or ~/.bashrc (for bash), and open a new terminal: export PATH=\"$HOME/.local/bin:$PATH\""
 
 
 def hooks(found, install):
@@ -225,11 +225,12 @@ def for_you():
 
 
 if __name__ == "__main__":
+    ghostty = find_ghostty()
     try:
         start(__doc__, "The sidebar", plan, needs, warnings, [PROGRAM, VIEWS],       # both as programs: of any other file a dry run prints every line
-              "To see it: quit Ghostty completely and open it again. Claude sessions that are already open appear after their next message."
+              ("To see it: quit Ghostty completely and open it again." if ghostty else "To see it: open a terminal and type claude-sidebar.") + " Claude sessions that are already open appear after their next message."
               "\nIf tmux or the sidebar was already running, first run: claude-sidebar reload ; tmux source-file " + short(tmux_conf()) + for_you(),
-              "Removed. Quit Ghostty completely and open it again; your tmux sessions keep running. tmux forgets the sidebar's keys when it is restarted."
+              "Removed. " + ("Quit Ghostty completely" if ghostty else "Close the window with the sidebar") + " and open it again; your tmux sessions keep running. tmux forgets the sidebar's keys when it is restarted."
               "\nWhat the sidebar kept is deleted for good, without a copy: your own notes, the work to check, what Claudes left for you, and your settings of it.")
     except SystemExit as end:
         if sys.argv[1:] == ["uninstall"] and not end.code:
