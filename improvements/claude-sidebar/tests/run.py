@@ -1877,15 +1877,21 @@ def rows_(w):
     w.same("with motion still neither of them moves", [on_its_way(kind, state, cols, "still")[2] for kind, state in (("finish", "done"), ("stand", "needs")) for cols in (34, 163)], [[0]] * 4)
     # The clock of a movement starts with its first picture. Between learning of the change and that picture the list asks tmux a few
     # times, and on a slow computer that took longer than the first frames last: the figure was found waving without having got up.
-    s = sidebar(moment(["needs"]), "overview")
-    s.picture(34, 47)
-    s.once, s.due = {"%0": ("stand", None)}, time.monotonic() + 0.9
-    before = (s.beat()[1:], 0 <= s.pause() <= 0.9)
-    s.data["now"] = 2000.0
-    first = s.moment()["flourish"].get("%0")
-    s.data["now"] = 2000.0 + 1.5 * s.held("stand")
-    w.same("a figure that gets up or finishes begins with its first frame at its first picture, however long the list took to come to it, and goes on from there; until then the list neither fails nor waits for it",
-           (before, first, s.moment()["flourish"].get("%0"), s.once["%0"]), (([0], True), ["stand", 1], ["stand", 2], ("stand", 2000.0)))
+    # A key that waited meanwhile lays the list out as well, and nobody sees that picture.
+    for state, kind in (("needs", "stand"), ("done", "finish")):
+        s = sidebar(moment([state] * 9), "overview", rows=20)
+        s.known, s.later, s.looking = {a["target"]: ("work", 0) if a["target"] == "%0" else (a["state"], a["since"]) for a in s.data["agents"]}, {}, True
+        s.data["now"], s.due = s.data["agents"][0]["since"] + 1, time.monotonic() + 0.9
+        s.alert()
+        learned, before = dict(s.once), (s.beat()[1:], 0 <= s.pause() <= 0.9)
+        s.scroll(True)
+        s.picture(34, 20)
+        s.data["now"] = 2000.0
+        s.output(34, 20)
+        first = s.moment()["flourish"].get("%0")
+        s.data["now"] = 2000.0 + 1.5 * s.held(kind)
+        w.same(f"a figure begins with its first frame ({kind}) at the first picture that you see, however long the list took to come to it and whatever key waited meanwhile, and goes on from there; until then the list neither fails nor waits for it",
+               (learned, before, first, s.moment()["flourish"].get("%0"), s.once.get("%0")), ({"%0": (kind, None)}, ([0], True), [kind, 1], [kind, 2], (kind, 2000.0)))
 
     # a fault in the file that draws
     s = sidebar(moment(["work", "needs"]), "overview", "%1")
@@ -2153,6 +2159,14 @@ def facts_(w):
     fire("UserPromptSubmit", prompt=long + "Then say why the last one failed.")
     w.same("a request of yours is not taken for a planned one: neither a table, where a planned one is only a block of code, nor one that starts with the 240 signs of a planned one",
            (table, (task()[:18], w.option(one, "task_old"), w.option(one, "said"))), (("", "", ""), ("Look at the deploy", "", "")))
+    big = "Go through the open points of the shop,\none after the other, and say what is new. " * 20
+    fire("UserPromptSubmit", prompt="Write the report")
+    fire("Stop", last_assistant_message="Report written.", session_crons=[*crons, {"prompt": f"{big[:1000]}… [+{len(big) - 1000} chars]"}])
+    fire("UserPromptSubmit", prompt=big)
+    planned = (task(), w.option(one, "task_old"), w.option(one, "said"))
+    fire("UserPromptSubmit", prompt=big[:900] + "Then stop.")
+    w.same("of a planned one with more than 1000 signs Claude Code names only the start: it is known again by that, and a request of yours that shares only a part of the start is not",
+           (planned, (task()[:18], w.option(one, "task_old"), w.option(one, "said"))), (("Write the report", "1", "Report written."), ("Go through the ope", "", "")))
     fire("UserPromptSubmit", prompt="Now the refunds")
     w.same("the next one of yours counts again", (task(), w.option(one, "task_old")), ("Now the refunds", ""))
     fire("PostToolBatch", tool_calls=[], agent_id="helper1", cwd="/srv/helper", transcript_path="/srv/helper.jsonl")
@@ -6174,6 +6188,13 @@ def whole(w):
     time.sleep(0.4)
     w.type("\x1b[<0;13;1M\x1b[<0;13;1m")
     w.check("a click on the bar drops the question, and the keyboard goes back to your page", lambda: w.view() == "List" and "Close " not in w.left() and not w.in_sidebar())
+    for name in ("signup-form", "checkout-tests"):          # you meant another one: the keyboard is in the list by then, and it was the first click that brought it
+        time.sleep(0.6)
+        w.click(name, button=2)
+        until(lambda: f"Close {name}?" in w.left())
+    asked = "Close checkout-tests?" in w.left()
+    w.type("n")
+    w.check("after two right-clicks on two rows, an answer other than y gives the keyboard back to your page as well", lambda: asked and "Close " not in w.left() and not w.in_sidebar(), 4)
     w.keyboard()
     time.sleep(0.4)
     w.click("signup-form", button=2)
@@ -6265,6 +6286,16 @@ def whole(w):
     subprocess.run([w.program, "reload"], env=w.env)
     until(lambda: "Needs you" not in w.left(), 2)
     w.check("the same after a reload of the sidebar while the keyboard is in it", lambda: narrow() and "Needs you" in w.left() and w.in_sidebar() and w.selected() and "keys to this list" not in w.left(), 6)
+    # While you are in another app, or in another window with the sidebar, a new list does not have your keyboard yet
+    w.type("\x1b[O")
+    until(lambda: not w.focused() and not w.selected())
+    subprocess.run([w.program, "reload"], env=w.env)
+    until(lambda: "Needs you" not in w.left(), 2)
+    until(lambda: "Needs you" in w.left())
+    time.sleep(1.2)                     # its second look is over by then: a row that is chosen late would be seen too
+    away = bool(w.selected()), "keys to this list" in w.left()
+    w.type("\x1b[I")
+    w.check("a list that starts while you are in another app shows no row of the keyboard until you come back", lambda: away == (False, True) and w.selected() and "keys to this list" not in w.left(), 4)
     w.back()
 
     # only the Claude in the tab behind the whole window waits

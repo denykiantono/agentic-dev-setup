@@ -94,12 +94,26 @@ def request(prompt):
     return plain(re.sub(r"</?pasted_content\b[^>]*>", "\n", str(prompt)))
 
 
-def mark_of(prompt):
+def mark_of(prompt, most=None):
     """A few signs that stand for a whole prompt, to know again a request that Claude planned for itself. Of all of it, not of its first
     words: a request of yours can begin like a planned one, and a table or a block of code has no words at all. Nothing for an empty one.
-    As the sidebar does it. When you type the very words of a planned request, nothing tells the two apart: it counts as the planned one."""
-    text = " ".join(str(prompt).split())
+    As the sidebar does it. When you type the very words of a planned request, nothing tells the two apart: it counts as the planned one.
+    With most, of so many signs at its start."""
+    text = " ".join(str(prompt).split())[:most]
     return "%08x-%x" % (binascii.crc32(text.encode("utf-8", "replace")), len(text)) if text else ""
+
+
+def planned_mark(prompt):
+    """The mark of a request that Claude planned, as it said when it stopped. Of one with more than 1000 signs Claude Code gives only the
+    beginning, with a note such as "… [+600 chars]" after it. The mark of a beginning ends in a +."""
+    start = re.sub(r"[\ud800-\udfff]?… ?\[\+\d+ chars\]\s*\Z", "", str(prompt))
+    return mark_of(prompt) if start == str(prompt) or not start.strip() else mark_of(start) + "+"
+
+
+def is_planned(prompt, marks):
+    """Whether this whole request is one of those that Claude planned, by their marks."""
+    known = [re.fullmatch(r"([0-9a-f]{8}-([0-9a-f]+))(\+?)", str(mark)) for mark in (marks if isinstance(marks, list) else [])]
+    return any(one and one[1] == mark_of(prompt, int(one[2], 16) if one[3] else None) for one in known)
 
 
 def without_for_you(answer):
@@ -437,7 +451,7 @@ def hook():
         prompt = str(ev.get("prompt") or "").strip()
         if name == "UserPromptSubmit":
             rec["turn_open"], rec["stopped"] = True, False
-            if prompt and mark_of(prompt) in rec.get("planned", []):       # one it gave itself, as it said when it stopped: yours stays, and the answer to it
+            if prompt and is_planned(prompt, rec.get("planned")):         # one it gave itself, as it said when it stopped: yours stays, and the answer to it
                 rec["planned_turn"] = "open"                                # until this turn has an answer of its own
             elif prompt and (not prompt.startswith("<") or prompt.startswith("<pasted_content")):       # "<" is Claude Code talking to itself, except around what you pasted
                 rec.update(task=request(prompt), said="", said_bare="", planned_turn="")        # an answer belongs to its request: this one has none yet
@@ -445,7 +459,7 @@ def hook():
             agents = [t for t in ev.get("background_tasks") or [] if t.get("type") not in ("shell", "monitor")]
             rec.update(turn_open=bool(agents), said=plain(ev.get("last_assistant_message")), said_bare=plain(without_for_you(ev.get("last_assistant_message"))),
                        ended_turn_at=now, seen=False, stopped=False, planned_turn="answered" if rec.get("planned_turn") else "",
-                       planned=[mark_of(one["prompt"]) for one in ev.get("session_crons") or [] if isinstance(one, dict) and mark_of(one.get("prompt") or "")])
+                       planned=[planned_mark(one["prompt"]) for one in ev.get("session_crons") or [] if isinstance(one, dict) and mark_of(one.get("prompt") or "")])
         elif name in ("Interrupt", "StopFailure"):
             yours = name == "Interrupt" and ev.get("source") == "user"         # as the sidebar reads it: a stop by another session, a hook or the system is news to you
             rec.update(turn_open=False, ended_turn_at=now, seen=yours, stopped=yours)
@@ -471,14 +485,15 @@ def show_status(pane, pid, rec):
         cmd = [["set", "-pu", "-t", pane, "@comeback_id"]]
         put = lambda key, value: cmd.append(["set", "-p", "-t", pane, "@claude_" + key, str(value)])
         # A turn that Claude planned itself is not about your last request: the sidebar quotes none then, by this mark. That is the turn which
-        # the restart cut off, or the one whose answer is the last. One that failed without an answer left yours and its answer as they were.
+        # the restart cut off, the one whose answer is the last, or one that you stopped: "you stopped it" is not about your request then. One
+        # that failed without an answer left yours and its answer as they were.
         quote = lambda yours: cmd.append(["set", "-pu", "-t", pane, "@claude_task_old"] if yours else ["set", "-p", "-t", pane, "@claude_task_old", "1"])
         if there and rec.get("turn_open"):
             for key, value in (("state", "needs"), ("why", CUT_OFF), ("who", "main"), ("since", int(time.time())), ("task", rec.get("task") or "")):
                 put(key, value)
             quote(not rec.get("planned_turn"))
         elif there and rec.get("ended_turn_at"):
-            quote(rec.get("planned_turn") != "answered")
+            quote(not (rec.get("planned_turn") == "answered" or rec.get("planned_turn") and rec.get("stopped")))
             # The sidebar tells a turn that you stopped from one that finished by these words, and asks you to check only the second.
             for key, value in (("state", "done"), ("why", STOPPED if rec.get("stopped") else ""), ("since", rec["ended_turn_at"]), ("task", rec.get("task") or "")):
                 put(key, value)

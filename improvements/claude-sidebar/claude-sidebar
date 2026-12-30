@@ -235,7 +235,7 @@ def event(ev, now):
 
     what     start, prompt, ask, before_tool, after_tools, step, notice, stop, fail, interrupt or end; None for anything else
     agent    "main", or the id of a helper;  sid  the conversation;  log  its file;  cwd  the folder, only from the main one
-    text     your request (None when Claude Code wrote it itself), what it asks, or the words of a notice
+    text     your request (None when Claude Code wrote it itself), what it asks, or the words of a notice;  whole  all of a request
     kind     of an ask or a notice: permission, question, fired, stale or disabled;  command  what it asks to do, whole
     doing    a kind of work and two or three words for it;  steps  changes to its list, or with "all" a new one;  touched  files and commands
     said     its answer;  left  what it leaves for you, when the setting for_you is on;  busy  True while helpers go on;  planned  the requests it will give itself;  reason  a few words, for the status
@@ -253,7 +253,7 @@ def event(ev, now):
     elif what == "prompt":
         prompt = str(ev.get("prompt") or "").strip()
         own = prompt.startswith("<") and not prompt.startswith("<pasted_content")       # "<" is Claude Code talking to itself
-        rec["text"], rec["mark"] = request(prompt) if prompt and not own else None, mark_of(prompt)
+        rec["text"], rec["whole"] = request(prompt) if prompt and not own else None, prompt
     elif what == "ask":
         rec["kind"], rec["text"], rec["command"] = asked(tool, given, str(ev.get("cwd") or ""))
     elif what == "notice":
@@ -292,7 +292,7 @@ def details(what, ev, tool, given):
     if what == "step":
         return {"steps": [[str(ev.get("task_id") or ""), "pending", tidy(ev.get("task_subject"))]]}
     if what == "stop":
-        return {"planned": [mark for mark in (mark_of(t.get("prompt") or "") for t in dicts(ev.get("session_crons"))) if mark][:99]}
+        return {"planned": [mark for mark in (planned_mark(t.get("prompt") or "") for t in dicts(ev.get("session_crons"))) if mark][:99]}
     if what != "after_tools" or ev.get("agent_id"):
         return {}
     calls = dicts(ev.get("tool_calls"))
@@ -315,12 +315,26 @@ def request(prompt):
     return plain(re.sub(r"</?pasted_content\b[^>]*>", "\n", prompt), 240)
 
 
-def mark_of(prompt):
+def mark_of(prompt, most=None):
     """A few signs that stand for a whole prompt, to know again a request that Claude planned for itself. Of all of it, not of its first
     words: a request of yours can begin like a planned one, and a table or a block of code has no words at all. Nothing for an empty one.
-    When you type the very words of a planned request, nothing tells the two apart: it counts as the planned one."""
-    text = " ".join(str(prompt).split())
+    When you type the very words of a planned request, nothing tells the two apart: it counts as the planned one.
+    With most, of so many signs at its start."""
+    text = " ".join(str(prompt).split())[:most]
     return "%08x-%x" % (binascii.crc32(text.encode("utf-8", "replace")), len(text)) if text else ""
+
+
+def planned_mark(prompt):
+    """The mark of a request that Claude planned, as it said when it stopped. Of one with more than 1000 signs Claude Code gives only the
+    beginning, with a note such as "… [+600 chars]" after it. The mark of a beginning ends in a +."""
+    start = re.sub(r"[\ud800-\udfff]?… ?\[\+\d+ chars\]\s*\Z", "", str(prompt))
+    return mark_of(prompt) if start == str(prompt) or not start.strip() else mark_of(start) + "+"
+
+
+def is_planned(prompt, marks):
+    """Whether this whole request is one of those that Claude planned, by their marks."""
+    known = [re.fullmatch(r"([0-9a-f]{8}-([0-9a-f]+))(\+?)", str(mark)) for mark in (marks if isinstance(marks, list) else [])]
+    return any(one and one[1] == mark_of(prompt, int(one[2], 16) if one[3] else None) for one in known)
 
 
 def asked(tool, given, folder):
@@ -803,8 +817,7 @@ def hook():
             values.update(task=clean(last["task"], 240), said=clean(last["said"], 240), asked=last["asked"] or None, checked=last["checked"] or None, task_old=last["task_old"] or None)
             rec["planned"] = [mark for mark in last["planned"] if isinstance(mark, str)][:99]
     if what == "prompt" and rec["text"] is not None:
-        planned = read_json(live).get("planned")
-        if isinstance(planned, list) and rec["mark"] in planned:    # one it gave itself, as it said it would. It is not yours, and yours is not what it does now
+        if is_planned(rec["whole"], read_json(live).get("planned")):    # one it gave itself, as it said it would. It is not yours, and yours is not what it does now
             values["task_old"] = 1
         elif not near(old["fired"]):    # else it is how Claude Code itself goes on after a limit: then yours is still what it does
             happened.add("request")
@@ -2292,8 +2305,7 @@ class Sidebar:
             return {"tmux": False, "now": time.time(), "keyboard": self.keyboard, "typing": self.typing, "full": len(self.typing or "") >= LONGEST,
                     "note": self.note if 0 < self.note_until - time.time() <= NOTE else ""}
         now = self.data["now"]
-        self.once = {pane: (kind, now if start is None else start) for pane, (kind, start) in self.once.items()}       # this picture is the first of it
-        doing = {pane: [kind, int((now - start) / self.held(kind)) + 1] for pane, (kind, start) in self.once.items()}
+        doing = {pane: [kind, int((now - (now if start is None else start)) / self.held(kind)) + 1] for pane, (kind, start) in self.once.items()}
         self.once = {pane: self.once[pane] for pane, (kind, at) in doing.items() if self.chosen["motion"] != "still" and 0 < at <= len(self.drawing.ONCE[kind])}
         return {**self.data, "zone": time.localtime(now).tm_gmtoff, "home": os.path.expanduser("~"), "keyboard": self.keyboard, "top": self.top, "whole": self.frame.whole,
                 "prefix": self.data["prefix"] if self.frame.on else "", "menu": os.path.exists(os.path.expanduser("~/.local/bin/claude-menu")),
@@ -2400,7 +2412,10 @@ class Sidebar:
             known = self.sent if isinstance(self.sent, list) and len(self.sent) == rows else [None] * rows
             fresh = "".join(f"\x1b[{i + 1};1H\x1b[0m\x1b[2K{line}" for i, line in enumerate(lines) if line != known[i])
             self.sent = lines
-        self.shown_as = self.shown_as_now()     # not in lay_out(): that also runs between two keys of one read, and nobody sees that picture
+        # Not in lay_out(): that also runs for a key that waited, and nobody sees that picture
+        self.shown_as = self.shown_as_now()
+        now = self.data["now"] if self.data else time.time()
+        self.once = {pane: (kind, now if start is None else start) for pane, (kind, start) in self.once.items()}      # this picture is the first of it
         return f"\x1b[?2026h{fresh}\x1b[?2026l" if fresh else ""
 
     # ---- what a row stands for
@@ -2724,8 +2739,9 @@ class Sidebar:
         if button == 2:
             place = self.place(one) if one else None
             if place:
-                # by_mouse: the keyboard came with this click, so it goes back with the answer. One that you had put here stays
-                self.by_mouse, self.keyboard = not whole and time.monotonic() - self.before[1] < 0.3, True
+                # by_mouse: the keyboard came with this click, or with the one whose question is still there, so it goes back with the answer.
+                # One that you had put here stays
+                self.by_mouse, self.keyboard = not whole and (time.monotonic() - self.before[1] < 0.3 or bool(self.asking) and self.by_mouse), True
                 self.cursor = one if one in self.targets else self.cursor
                 return self.ask(place)
         elif button == 0:
@@ -2842,14 +2858,18 @@ class Sidebar:
             tty.setraw(fd)
             write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b]2;Claude sidebar\x07" + ("\x1b[?1004h" if self.frame.on else ""))
             # tmux tells a program that the keyboard came, not that it is there already: after a reload with the keyboard in the list, the
-            # new list would take it to be in your page, and what you type for Claude would be keys of the list.
+            # new list would take it to be in your page, and what you type for Claude would be keys of the list. While you are in another app
+            # or window it is not here yet: tmux says so when you come back.
+            there = False
             try:
                 if self.frame.on and self.frame.ask(self.frame.pane, "#{pane_active}") == "1":
                     self.refresh()
-                    self.picture(*os.get_terminal_size(fd))       # a row can only be chosen once it is known which rows there are
-                    self.start_keyboard()
+                    there = self.looking
+                    if there:
+                        self.picture(*os.get_terminal_size(fd))       # a row can only be chosen once it is known which rows there are
+                        self.start_keyboard()
             except Exception:
-                self.keyboard = True
+                self.keyboard = self.keyboard or there
             while not ending:
                 if time.monotonic() >= self.due:
                     try:

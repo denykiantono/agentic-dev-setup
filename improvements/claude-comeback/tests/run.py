@@ -669,7 +669,8 @@ def resurrect(folder):
     short, block = w.tab("delta", "short", "lab"), w.tab("delta", "block", "lab")
     loop, price = w.tab("delta", "loop", "lab"), w.tab("delta", "price", "lab")
     plan, midway = w.tab("delta", "plan", "lab"), w.tab("delta", "midway", "lab")
-    tabs = {"api": api, "web": web, "docs": docs, "solo": solo, "extra": extra, "short": short, "block": block, "loop": loop, "price": price, "plan": plan, "midway": midway}
+    halt, yours = w.tab("delta", "halt", "lab"), w.tab("delta", "yours", "lab")
+    tabs = {"api": api, "web": web, "docs": docs, "solo": solo, "extra": extra, "short": short, "block": block, "loop": loop, "price": price, "plan": plan, "midway": midway, "halt": halt, "yours": yours}
     claudes = {name: w.claude(pane) for name, pane in tabs.items()}
     for name, pane in tabs.items():
         w.do(pane, event="UserPromptSubmit", prompt=f"work on {name}")
@@ -712,12 +713,33 @@ def resurrect(folder):
     w.do(plan, event="Stop", last_assistant_message="A third answer.", session_crons=crons)
     w.do(plan, event="UserPromptSubmit", prompt="write the report")
     w.do(plan, event="Stop", last_assistant_message="The report is written.", session_crons=crons)
+    # Claude Code gives a planned one of more than 1000 signs only by its start, with a note of how many are missing
+    big = "Go through the open points of the shop,\none after the other, and say what is new. " * 20
+    crons.append({"id": "4", "prompt": f"{big[:1000]}… [+{len(big) - 1000} chars]"})
+    w.do(plan, event="Stop", last_assistant_message="The report is written.", session_crons=crons)
+    w.do(plan, event="UserPromptSubmit", prompt=big)
+    same("a long one that Claude planned, of which Claude Code names only the start, is known again too", record_of(plan), ("write the report", "The report is writ"))
+    w.do(plan, event="Stop", last_assistant_message="Nothing is new.", session_crons=crons)
+    w.do(plan, event="UserPromptSubmit", prompt=big[:900] + "Then stop.")
+    same("and a request of yours that shares only a part of that start is yours", record_of(plan), ("Go through the ope", ""))
+    w.do(plan, event="UserPromptSubmit", prompt="write the report")
+    w.do(plan, event="Stop", last_assistant_message="The report is written.", session_crons=crons)
     w.do(plan, event="UserPromptSubmit", prompt="check the deploy")
     w.do(plan, event="Stop", last_assistant_message="Deploy: no change.", session_crons=crons)
     (w.home / f"kept-{claudes['plan']['id']}").write_text("Deploy: no change.")
     w.do(midway, event="Stop", last_assistant_message="The page is written.", session_crons=crons)
     w.do(midway, event="UserPromptSubmit", prompt="check the deploy")          # and the restart comes while it does that
     (w.home / f"kept-{claudes['midway']['id']}").write_text("The page is written.")
+    w.do(halt, event="Stop", last_assistant_message="All is green.", session_crons=crons)
+    w.do(halt, event="UserPromptSubmit", prompt="check the deploy")
+    w.do(halt, event="Interrupt", source="user")                                # you stopped what it had planned, not your own request
+    (w.home / f"kept-{claudes['halt']['id']}").write_text("All is green.")
+    w.do(yours, event="Stop", last_assistant_message="The page is up.", session_crons=crons)
+    w.do(yours, event="UserPromptSubmit", prompt="check the deploy")
+    w.do(yours, event="Stop", last_assistant_message="Deploy: no change.", session_crons=crons)
+    w.do(yours, event="UserPromptSubmit", prompt="make the button blue")
+    w.do(yours, event="Stop", last_assistant_message="It is blue.", session_crons=crons)
+    (w.home / f"kept-{claudes['yours']['id']}").write_text("It is blue.")
     w.do(price, event="Stop", last_assistant_message="It costs \\$5 in $HOME.\n\nFor you:\n- ask: Pay it")
     (w.home / f"kept-{claudes['price']['id']}").write_text("It costs \\$5 in $HOME.")
     w.tmux("run-shell", f"{w.home}/plugin/scripts/save.sh")
@@ -736,7 +758,7 @@ def resurrect(folder):
     same("with tmux-resurrect and no automatic restore, it waits for your restore", len(w.starts()), n)
     w.tmux("run-shell", f"{w.home}/plugin/scripts/restore.sh")
     back = until(lambda: len(w.resumed(n)) == len(tabs) and w.resumed(n), wait=30)
-    same("after the restore, all eleven conversations are resumed, each once", sorted(s["id"] for s in back or []), sorted(c["id"] for c in claudes.values()))
+    same("after the restore, all thirteen conversations are resumed, each once", sorted(s["id"] for s in back or []), sorted(c["id"] for c in claudes.values()))
     got = {name: next((w.where(s["pane"]).rsplit("|", 1)[0] for s in back or [] if s["id"] == c["id"]), None) for name, c in claudes.items()}
     same("each in the tab it was in when tmux-resurrect saved, also the two in the same folder", got, want)
     pane = lambda name: next(s["pane"] for s in back if s["id"] == claudes[name]["id"])
@@ -758,6 +780,8 @@ def resurrect(folder):
          (answer("plan"), old("plan"), w.option(pane("plan"), "@claude_task")), ("Deploy: no change.", "1", "write the report"))
     same("one that the restart cut off is not shown as your request cut off, which was finished long before",
          (w.option(pane("midway"), "@claude_why"), old("midway")), ("Cut off by the restart. Say: continue", "1"))
+    same("nor is one that you stopped shown as your request stopped: that one was finished", (w.option(pane("halt"), "@claude_why"), old("halt"), answer("halt")), ("you stopped it", "1", "All is green."))
+    same("a request of yours that came after a turn which Claude planned is quoted", (w.option(pane("yours"), "@claude_task"), old("yours"), answer("yours")), ("make the button blue", "", "It is blue."))
     same("a request of yours is quoted as before, also beside a planned turn that failed without an answer", (old("extra"), old("api"), old("docs"), old("loop")), ("", "", "", ""))
     w.do(pane("loop"), event="UserPromptSubmit", prompt="check the **deploy**")
     same("what it planned is still known after the restart, so the next planned request there takes the place neither of yours nor of its answer, and a second restart brings both back",
