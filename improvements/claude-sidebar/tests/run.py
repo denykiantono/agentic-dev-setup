@@ -5839,8 +5839,8 @@ def used(w):
     before = moving()
     choose = lambda *what: subprocess.run([w.program, "set", *what], env=w.env, capture_output=True)
     choose("motion", "still")
-    time.sleep(1.3)
-    w.same("a running list hears of a setting: with motion still, nothing moves", (before > 1, moving()), (True, 1))
+    # The clock and the times go on: they can change once a minute meanwhile
+    w.record(before > 1 and until(lambda: moving() == 1, 8), "a running list hears of a setting: with motion still, nothing moves", str(before))
     choose("theme", "light")
     w.check("and another theme is there within a moment", lambda: w.coloured("Overview", "188;192;204") or "38;2;205;214;244" not in w.screen(True), 3)
     (w.home / ".config/claude-sidebar/settings").write_text("motion = still\n")          # a theme that you chose would count for more
