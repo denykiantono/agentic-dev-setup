@@ -1051,7 +1051,7 @@ def top_bar(c, f, view):
     names, x, edge, clock, day = x, max(36, x + 1), cols - 1, f.clock(f.now), f.day()
     if x + len(clock) <= edge:                               # the clock first, at the right end
         c.right(cols - 1, 0, clock, fg="NAME", bg="BAR")
-        c.at_right["%H:%M"] = edge - len(clock)
+        c.at_right["%H:%M"] = edge - len(clock)              # for tmux: it writes the clock itself. The day it would write in the language of the system
         edge = cols - 8
     first = f.answer()[0][0] if f.answer() else ""
     if x + len(first) > edge and names + 3 + len(first) <= edge:         # the answer starts at one column wherever it fits there, and else closer to the names
@@ -1064,7 +1064,7 @@ def top_bar(c, f, view):
         x = drawn + 3
     if edge == cols - 8 and drawn + 2 <= cols - 8 - len(day):               # and the day, where two columns stay free before it
         c.right(cols - 8, 0, day, fg="QUIET_TEXT", bg="BAR")
-        c.at_right["%a %-d %b"] = cols - 8 - len(day)
+        c.at_right[day] = cols - 8 - len(day)
 
 
 def time_and_here(c, right, y, a, fg, bg=None):
@@ -2143,20 +2143,26 @@ def whole_window(c, f, t=0, top=0):
 
 
 # ---- one screen --------------------------------------------------------------------------------------
+def stopped(moment):
+    """Whether this moment says that tmux is not running."""
+    return moment is None or isinstance(moment, dict) and moment.get("tmux") is False
+
+
 def picture(moment, cols, rows, view="overview", theme="dark", motion="lively", frame=0, cursor=None, header=True, round_labels=True, top=0, follow=None, hold=True):
     """One whole screen as a Screen: its lines() are the text for the terminal. moment: what the program knows, or None when tmux is
-    not running. follow: what has to be in sight although the keyboard is not on it. hold=False: what the keyboard is on need not be in
-    sight. header=False: the row of view names stands in a bar above, so the first row here is the one after it. From 90
+    not running ("tmux": False in it says the same, for a list in which you type a note). follow: what has to be in sight although the
+    keyboard is not on it. hold=False: what the keyboard is on need not be in sight. header=False: the row of view names stands in a bar above, so the first row here is the one after it. From 90
     columns on, the desks of the whole window are drawn, whatever the view is; a window too low for a desk shows the rows of the view."""
     theme = theme if theme in LOOKS else "dark"
     c = Screen(cols, rows + (0 if header else 1), theme, motion if motion in ("lively", "calm", "still") else "lively", round_labels)
     c.follow, c.hold, f = follow, hold, Facts(moment, c.motion == "still")
     whole = c.cols >= WIDE and c.rows >= LOW
     view = "overview" if whole or view not in dict(NAMES) else view
-    words = ["tmux is not running."] if moment is None else ["tmux is not open in any window.", "Run: claude-sidebar"] if f.client == "" else []
+    words = ["tmux is not running."] if stopped(moment) else ["tmux is not open in any window.", "Run: claude-sidebar"] if f.client == "" else []
     if words:
         for i, line in enumerate(words):
             c.put(1, 2 + i, cut(line, c.cols - 2), fg="NAME")
+        instead(c, f)
     elif whole:
         whole_window(c, f, frame, top)
     elif view == "list":
@@ -2166,7 +2172,7 @@ def picture(moment, cols, rows, view="overview", theme="dark", motion="lively", 
     else:
         overview(c, f, frame, cursor, top)
     c.window(c.rows)
-    top_bar(c, f if moment is not None else None, view)
+    top_bar(c, None if stopped(moment) else f, view)
     if not header:
         c.cells, c.rows = c.cells[1:], c.rows - 1
         c.spans = [(y0 - 1, y1 - 1, what) for y0, y1, what in c.spans]
@@ -2177,7 +2183,7 @@ def picture(moment, cols, rows, view="overview", theme="dark", motion="lively", 
 def bar(moment, cols, view="overview", theme="dark", round_labels=True):
     """The bar across the top of the window, as one row of cells: the same row that the list draws when no bar is above it."""
     c = Screen(cols, 1, theme if theme in LOOKS else "dark", round_labels=round_labels)
-    top_bar(c, Facts(moment) if moment is not None else None, view)
+    top_bar(c, None if stopped(moment) else Facts(moment), view)
     return c
 
 
@@ -2199,8 +2205,8 @@ def border_style(theme="dark"):
 
 def bar_tmux(moment, cols, view="overview", theme="dark", round_labels=True):
     """The same row as text for a tmux status line of this many columns. Each view name is a place to click. It holds only fixed words and
-    numbers, never a text from a Claude. Date and clock are there as the signs that tmux replaces itself (%H:%M), at its right end, so
-    this text does not change with the time. tmux has to be asked to replace them: #{T:@option}.
+    numbers, never a text from a Claude. The clock is there as the signs that tmux replaces itself (%H:%M), at its right end, so this
+    text changes only once a day with the time. tmux has to be asked to replace them: #{T:@option}.
 
     The rest of the line is tmux's own, so `status-style` has to be set to bar_style(theme) with it: in the looks plain and none that
     is "default", and with another style there the row would stand on a colour that the look does not have."""
@@ -2232,5 +2238,5 @@ def bar_tmux(moment, cols, view="overview", theme="dark", round_labels=True):
         out.append(cell[0].replace("#", "##").replace("%", "%%"))
     out.append("#[norange]")
     if c.at_right:
-        out.append("#[align=right]" + "".join(styled(row[x]) + words + ("  " if words[1] == "a" else " ") for words, x in sorted(c.at_right.items(), key=lambda one: one[1])))
+        out.append("#[align=right]" + "".join(styled(row[x]) + words + ("  " if words != "%H:%M" else " ") for words, x in sorted(c.at_right.items(), key=lambda one: one[1])))
     return "".join(out) + "#[default]"

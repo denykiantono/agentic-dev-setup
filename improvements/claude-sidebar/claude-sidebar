@@ -64,8 +64,7 @@ SERVER = ["-L", os.environ["CLAUDE_SIDEBAR_SERVER"]] if os.environ.get("CLAUDE_S
 SEP = "\u241f"
 OUTER = os.environ.get("CLAUDE_SIDEBAR_OUTER", "claude-sidebar")     # the wrapping tmux server
 WIDTH = 34
-SIDE_ENV = ["-e", "CLAUDE_SIDEBAR_FRAME=1"] + (["-e", "CLAUDE_SIDEBAR_SERVER=" + SERVER[1]] if SERVER else []) \
-    + (["-e", "NO_COLOR=1"] if os.environ.get("NO_COLOR") else [])
+SIDE_ENV = ["-e", "CLAUDE_SIDEBAR_FRAME=1"] + (["-e", "CLAUDE_SIDEBAR_SERVER=" + SERVER[1]] if SERVER else [])
 # macOS has no /proc, so processes are looked up with ps there. CLAUDE_SIDEBAR_PS=1 tests that on Linux.
 PROC = os.path.isdir("/proc/self") and not os.environ.get("CLAUDE_SIDEBAR_PS")
 
@@ -1200,11 +1199,13 @@ CLICKS = [["bind", "-n", f"{kind}{button}Pane", "select-pane", "-t", "=", "\\;",
 
 
 # The bar across the top: the status line of the wrapping tmux. The list writes its words into @sidebar_bar, and tmux itself puts in date and
-# clock (T:), so the clock is right while a list starts again. With one pane left there is no list, so what it wrote last is not shown.
-BAR = "#{?#{==:#{window_panes},1},,#{T:@sidebar_bar}}"
+# clock (T:). They are only shown while the list that wrote them runs: once it has ended, or an older version that knows no bar has taken its
+# place, they would go on saying what was true then. A pane has another process with every program that is started in it.
+MARKED = "#{==:#{@sidebar_list},#{pane_pid}}"
+BAR = f"#{{P:#{{?{MARKED},#{{T:@sidebar_bar}},}}}}"
 BAR_KEYS = {"\x1b[97~": "overview", "\x1b[96~": "list", "\x1b[95~": "foryou"}          # keys no keyboard sends: a click on that name in the bar
 # Only a pane that a list has marked as its own gets such a key: your own tmux never does. When the list is hidden, a click shows it first.
-BAR_CLICK = ("if -F -t :.0 '#{@sidebar_list}' { if -F '#{&&:#{window_zoomed_flag},#{==:#{pane_index},1}}' "
+BAR_CLICK = (f"if -F -t :.0 '{MARKED}' " "{ if -F '#{&&:#{window_zoomed_flag},#{==:#{pane_index},1}}' "
              f"{{ resize-pane -Z -t :.1 ; resize-pane -t :.0 -x {WIDTH} }} ; "
              + " ; ".join(f"if -F '#{{==:#{{mouse_status_range}},{view}}}' {{ send-keys -t :.0 -l '{key}' }}" for key, view in BAR_KEYS.items()) + " }")
 # A quick second click comes under another name. What tmux does by itself with the wheel, the right button and Ctrl on such a line, such as
@@ -1235,14 +1236,14 @@ def list_command():
 
 
 def open_windows():
-    """Every window with the sidebar: the pane of the list, or "" when that has ended, your own pane beside it, its terminal, and whether the
-    list is hidden. The list is known by the command it was started with. Its place says nothing: once it has ended, your own tmux is
-    the first pane, and nothing meant for the list may reach that."""
+    """Every window with the sidebar: its session, the pane of the list, or "" when that has ended, your own pane beside it, its terminal, and
+    whether the list is hidden or covers your own pane. The list is known by the command it was started with. Its place says nothing: once it
+    has ended, your own tmux is the first pane, and nothing meant for the list may reach that."""
     windows = {}
-    for line in (tmux("list-panes", "-a", "-F", "#{window_id} #{pane_id} #{pane_tty} #{window_zoomed_flag} #{pane_start_command}", server=["-L", OUTER]) or "").splitlines():
-        window, pane, tty, hidden, started = (line + " ").split(" ", 4)
-        one = windows.setdefault(window, {"list": "", "yours": "", "tty": "", "hidden": hidden == "1"})
-        one.update({"list": pane} if started.strip("\"' ").endswith(" list") else {"yours": pane, "tty": tty})
+    for line in (tmux("list-panes", "-a", "-F", "#{session_id} #{window_id} #{pane_id} #{pane_tty} #{window_zoomed_flag} #{pane_active} #{pane_start_command}", server=["-L", OUTER]) or "").splitlines():
+        session, window, pane, tty, zoomed, active, started = (line + " ").split(" ", 6)
+        one = windows.setdefault(window, {"session": session, "list": "", "yours": "", "tty": "", "hidden": zoomed == "1", "covers": False})
+        one.update({"list": pane, "covers": zoomed == active == "1"} if started.strip("\"' ").endswith(" list") else {"yours": pane, "tty": tty})
     return list(windows.values())
 
 
@@ -1285,19 +1286,42 @@ def narrowed(pane):
     return ["if", "-F", "-t", pane, WHOLE, f"resize-pane -Z -t {pane} ; resize-pane -t {pane} -x {WIDTH}"]
 
 
+def covering(client):
+    """The window in which the list covers this terminal of yours, or None."""
+    return next((one for one in open_windows() if one["tty"] == client and one["covers"]), None) if client else None
+
+
 def uncover(client):
-    """Somebody else than the list opens a Claude in this terminal of yours. When the list has that whole window, it makes room, and the keyboard goes along."""
-    for one in open_windows() if client else []:
-        if one["tty"] == client and one["list"] and one["hidden"]:
-            tmux("if", "-F", "-t", one["list"], WHOLE, f"resize-pane -Z -t {one['list']} ; resize-pane -t {one['list']} -x {WIDTH} ; select-pane -t {one['yours']}", server=["-L", OUTER])
+    """Somebody else than the list opens a Claude in this terminal of yours. When the list has that whole window, it makes room, and the
+    keyboard goes along. Tells whether it had."""
+    one = covering(client)
+    if one:
+        tmux("if", "-F", "-t", one["list"], WHOLE, f"resize-pane -Z -t {one['list']} ; resize-pane -t {one['list']} -x {WIDTH} ; select-pane -t {one['yours']}", server=["-L", OUTER])
+    return bool(one)
 
 
-def next_waiting(data, remember=True):
+def used_last():
+    """The terminal of yours that you used last, or "" when no window has the sidebar. What you press in a list never reaches your own tmux,
+    so the one around it is asked. A terminal without the sidebar counts when you used it after all of those."""
+    yours, seen = {one["session"]: one["tty"] for one in open_windows() if one["yours"]}, []
+    for line in (tmux("list-clients", "-F", "#{session_id} #{client_activity} #{client_flags}", server=["-L", OUTER]) or "").splitlines():
+        session, used, flags = line.split(" ", 2)
+        if session in yours:
+            seen.append(("focused" in flags, int(used or 0), yours[session]))
+    if not seen:
+        return ""
+    _, used, mine = max(seen)
+    others = [(int(used_ or 0), name) for used_, _, name in (line.partition(" ") for line in (tmux("list-clients", "-F", "#{client_activity} #{client_name}", server=SERVER) or "").splitlines())
+              if name not in yours.values()]
+    return max(others)[1] if others and max(others)[0] > used else mine
+
+
+def next_waiting(data, remember=True, covered=False):
     """Choose where the shortcut goes, and remember who had a turn. Returns a pane or None.
 
     A round visits every waiting Claude once, most urgent first. Who was visited is stored by
     pane and process, not by place in the list, because opening a finished one changes its place.
-    Without remember it only tells, for the hint under the list.
+    Without remember it only tells, for the hint under the list. covered: the list has the whole window, so you do not see the tab you are in.
     """
     name = lambda a: f'{a["target"]}:{a["pid"]}'
     line = sorted((a for a in data["agents"] if a["state"] in WAITING), key=lambda a: (WAITING.index(a["state"]), a["since"]))
@@ -1308,7 +1332,7 @@ def next_waiting(data, remember=True):
         for a in line:
             if name(a) not in visited:
                 visited.append(name(a))
-                if not a["here"]:               # where you already are is no news
+                if covered or not a["here"]:    # where you already are is no news
                     if remember:
                         tmux("set", "-g", "@claude_round", " ".join(visited), server=SERVER)
                     return a["target"]
@@ -1330,10 +1354,10 @@ def tell(data, text, wait=2500):
 
 
 def go_next(client):
-    data = load(client)
-    pane = data and next_waiting(data)
+    data = load(client or used_last())
+    covered = data and uncover(data["client"])          # also when nobody waits: the sentence about that stands in your own tmux
+    pane = data and next_waiting(data, covered=covered)
     if pane:
-        uncover(data["client"])
         jump(data, pane)
     elif data:
         tell(data, nobody(data))
@@ -1344,8 +1368,8 @@ def say_next(client):
 
     Nothing is opened and nobody loses a turn. Nothing is printed when nobody waits.
     """
-    data = load(client)
-    pane = data and next_waiting(data, remember=False)
+    data = load(client or used_last())
+    pane = data and next_waiting(data, remember=False, covered=bool(covering(data["client"])))
     for a in data["agents"] if pane else []:
         if a["target"] == pane:
             fields = [a["state"], a["session"], a["tab"], a["window"], a["title"]]
@@ -1365,9 +1389,16 @@ def open_tab(number, client):
                 tell(data, f"This session has no tab {clean(number, 20)}.", 2000)
 
 
+def without_colour():
+    """Whether the lists of a window have colours, as a setting of its session: every list that starts there later finds it. Always both ways,
+    because the tmux around them may have been started with the other one."""
+    return ["NO_COLOR", os.environ.get("NO_COLOR", "")]
+
+
 def reload():
     """Restart the list in every open window, also where it has ended; your own tmux beside it is not touched."""
     for one in open_windows():
+        tmux("set-environment", "-t", one["session"], *without_colour(), server=["-L", OUTER])
         if one["list"]:
             tmux("respawn-pane", "-k", *SIDE_ENV, "-t", one["list"], list_command(), server=["-L", OUTER])
         elif one["yours"]:
@@ -1403,7 +1434,7 @@ def open_frame():
         ["set", "-g", "set-titles", "on"], ["set", "-g", "set-titles-string", TITLE],
         ["bind", "-n", "C-S-s", TOGGLE], *CLICKS,
         ["set-hook", "-gw", "window-resized", f"if -F '#{{window_zoomed_flag}}' '' 'resize-pane -t :.0 -x {WIDTH}'"],
-        ["new-session", right], *bar_set_up(views(), settings()["theme"]),
+        ["new-session", right], ["set-environment", *without_colour()], *bar_set_up(views(), settings()["theme"]),
         ["split-window", "-hbd", "-l", str(WIDTH), *SIDE_ENV, list_command()],
         ["set", "destroy-unattached", "on"],
     ]
@@ -1475,7 +1506,7 @@ class Frame:
     def set_up(self, drawing, theme):
         """Give this window its bar. The list does that itself when it starts, because an older version may have opened the window."""
         if self.on:
-            self.tell([["set", "-p", "-t", self.pane, "@sidebar_list", "1"], *bar_set_up(drawing, theme, self.session)])
+            self.tell([["set", "-p", "-F", "-t", self.pane, "@sidebar_list", "#{pane_pid}"], *bar_set_up(drawing, theme, self.session)])
 
     def dress(self, drawing, theme):
         """You chose another look. Whether there is a bar stays as it is."""
@@ -1511,10 +1542,15 @@ class Frame:
         tmux("if", "-F", "-t", self.pane, "#{window_zoomed_flag}", "", f"resize-pane -Z -t {self.pane}", server=self.server)
         self.whole = True
 
-    def narrow(self):
-        """Back to the sidebar. The keyboard stays in it."""
+    def width(self):
+        """How many columns the list has now."""
+        found = self.ask(self.pane, "#{pane_width}")
+        return int(found) if found.isdigit() else 0
+
+    def narrow(self, dragged=False):
+        """Back to the sidebar. The keyboard stays in it. dragged: also when it does not have the whole window, but you made it wide with the mouse."""
         if self.on:
-            tmux(*narrowed(self.pane), server=self.server)
+            self.tell([narrowed(self.pane)] + [["if", "-F", "-t", self.pane, "#{window_zoomed_flag}", "", f"resize-pane -t {self.pane} -x {WIDTH}"]] * dragged)
             self.whole = False
 
     def give_focus_back(self):
@@ -1547,6 +1583,7 @@ SEEN = 0.9                  # seconds that an answer has to be in front of you b
 BREAK, BACK = 900, 600      # seconds without use after which the Overview says what happened meanwhile, and how long it does
 NOTE = 4                    # seconds that a short note stays under the list
 LONGEST = 200               # letters of a note of yours
+BY_WIDTH = "The width decides here: from 90 columns on the list is the whole window."       # in a terminal of its own
 
 VIEW_NAMES = ("overview", "list", "foryou")
 VIEW_OF = {**{name: name for name in VIEW_NAMES}, "urgent": "overview", "map": "list"}      # the last two are what an older version called them
@@ -2049,7 +2086,7 @@ def go(pane, wait=8):
     """Show this Claude in the window you used last. Waits a moment for a window that is still opening."""
     end = time.monotonic() + wait
     while True:
-        data = load()
+        data = load(used_last())
         if not data or pane not in [a["target"] for a in data["agents"]]:
             sys.exit("This Claude is not there any more.")
         if data["client"]:
@@ -2062,6 +2099,16 @@ def go(pane, wait=8):
 
 def plural(n, word):
     return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+ENDS = signal.SIGHUP, signal.SIGTERM, signal.SIGINT
+
+
+def end(*_):
+    """What such a signal does to the list."""
+    for s in ENDS:                  # a window that is closed says so twice, and the second one must not stop what is still to be done
+        signal.signal(s, signal.SIG_IGN)
+    sys.exit(0)
 
 
 class Sidebar:
@@ -2212,8 +2259,9 @@ class Sidebar:
 
     def moment(self):
         """Everything that the file which draws reads: what load() and facts() know, and what only the list itself knows."""
-        if not self.data:
-            return None
+        if not self.data:           # tmux is not running. What you type is on the screen all the same
+            return {"tmux": False, "now": time.time(), "keyboard": self.keyboard, "typing": self.typing, "full": len(self.typing or "") >= LONGEST,
+                    "note": self.note if 0 < self.note_until - time.time() <= NOTE else ""}
         now, frame = self.data["now"], self.drawing.FRAME["once"] if self.drawing else 1
         doing = {pane: [kind, int((now - start) / frame) + 1] for pane, (kind, start) in self.once.items()}
         self.once = {pane: self.once[pane] for pane, (kind, at) in doing.items() if self.chosen["motion"] != "still" and 0 < at <= len(self.drawing.ONCE[kind])}
@@ -2230,6 +2278,10 @@ class Sidebar:
     def desks(self):
         """Whether the desks of the whole window are drawn: that depends on the size alone. The bar above the list is a row of the window too."""
         return bool(self.drawing) and self.size[0] >= self.drawing.WIDE and self.size[1] + self.frame.bar >= self.drawing.LOW
+
+    def desks_now(self):
+        """The same, for a key: tmux is asked, because the list hears of another width only a moment after it was made wider or narrower."""
+        return self.desks() if not self.frame.on else bool(self.drawing) and self.frame.width() >= self.drawing.WIDE and self.size[1] + self.frame.bar >= self.drawing.LOW
 
     def beat(self):
         """Which frame each figure is in now: when it is another one, a new picture is due. Without the file that draws, or while it fails, nothing moves."""
@@ -2388,7 +2440,7 @@ class Sidebar:
 
     def up_next(self):
         self.refresh()              # what is on screen can be a second old
-        pane = self.data and next_waiting(self.data)
+        pane = self.data and next_waiting(self.data, covered=self.frame.whole)
         if pane:
             self.go(pane)
         elif self.data:
@@ -2520,9 +2572,12 @@ class Sidebar:
 
     def show(self, view):
         """Open this view. It is kept for the next list that starts, and an open list in another window stays as it is."""
-        if self.frame.whole and view != "overview":
+        desks = self.desks_now()
+        if (self.frame.whole or desks) and view != ("overview" if desks else self.view):
+            if not self.frame.on:
+                return self.say(BY_WIDTH)
             self.stay()
-            self.frame.narrow()     # the whole window has only the Overview
+            self.frame.narrow(dragged=True)     # desks are the Overview, and a window too small for them has one view as well
         if view == self.view or not self.data:
             return
         self.view, self.top, self.trail = view, 0, []
@@ -2531,7 +2586,7 @@ class Sidebar:
         edit_store(self.data["socket"], lambda kept: kept.update(view=view), time.time())
 
     def next_view(self):
-        shown = VIEW_NAMES[0] if self.frame.whole else self.view or VIEW_NAMES[0]
+        shown = VIEW_NAMES[0] if self.desks_now() else self.view or VIEW_NAMES[0]
         self.show(VIEW_NAMES[(VIEW_NAMES.index(shown) + 1) % len(VIEW_NAMES)])
 
     def stay(self):
@@ -2542,10 +2597,10 @@ class Sidebar:
     def whole_window(self):
         """f: give the list the whole window, or make it the sidebar again. In a terminal of its own the width alone decides."""
         if not self.frame.on:
-            self.say("The width decides here: from 90 columns on the list is the whole window.")
-        elif self.frame.whole:
+            self.say(BY_WIDTH)
+        elif self.frame.whole or self.desks_now():
             self.stay()
-            self.frame.narrow()
+            self.frame.narrow(dragged=True)
         else:
             self.stay()
             self.frame.widen()
@@ -2570,6 +2625,8 @@ class Sidebar:
             self.due = 0
         elif key in ("\x7f", "\b"):
             self.typing = self.typing[:-1]
+        elif key in ("\x1b\x7f", "\x1b\b"):      # Alt+Backspace. Any other key with Alt does nothing: it must not lose what you typed
+            self.typing = re.sub(r"\S*\s*$", "", self.typing)
         elif key == "\x15":
             self.typing = ""
         elif key.isprintable() and len(self.typing) < LONGEST:
@@ -2654,8 +2711,10 @@ class Sidebar:
         elif key == POKE:                       # you went to another tab: look now. It is not a key, so a question and a note stay open
             self.due = 0
         elif key in BAR_KEYS:                   # a click on a name in the bar. The keyboard stays where it is
-            self.asking = None
+            back, self.asking = bool(self.asking) and self.by_mouse, None
             self.show(BAR_KEYS[key])
+            if back:                            # it was only here for a question that a right-click asked
+                self.leave()
         elif key == FOCUS_IN:
             self.before, self.pasting = (self.sent, time.monotonic()), False       # the end of a paste can have gone to another pane
             self.start_keyboard()
@@ -2723,13 +2782,7 @@ class Sidebar:
         os.set_blocking(wake_w, False)
         signal.signal(signal.SIGWINCH, lambda *_: None)
         signal.set_wakeup_fd(wake_w)
-        ends = signal.SIGHUP, signal.SIGTERM, signal.SIGINT
-
-        def end(*_):
-            for s in ends:          # a window that is closed says so twice, and the second one must not stop what is still to be done
-                signal.signal(s, signal.SIG_IGN)
-            sys.exit(0)
-        for s in ends:
+        for s in ENDS:
             signal.signal(s, end)
         write = lambda text: (sys.stdout.write(text), sys.stdout.flush())
         try:
@@ -2779,16 +2832,15 @@ class Sidebar:
                 if not text:
                     return
                 # Several keys can arrive in one read, so handle them one at a time. One that is not whole yet waits for its end.
-                keys = re.findall(r"\x1b\[[0-9;<?]*[@-~]|\x1b\[[0-9;<?]*$|\x1bO.|\x1b[!-~]|\x1b|.", rest + reader.decode(text), re.S)
+                # Esc and the key right after it are one: Alt with that key looks the same, and nobody meant that key of the list by it.
+                keys = re.findall(r"\x1b\[[0-9;<?]*[@-~]|\x1b\[[0-9;<?]*$|\x1bO.|\x1b[\b\r\n -\x7f]|\x1b|.", rest + reader.decode(text), re.S)
                 rest, full = keys.pop() if keys and re.fullmatch(r"\x1b\[[0-9;<?]*", keys[-1]) else "", len(text) == 1024
                 for at, key in enumerate(keys):
                     if key == "\x1b" and at == len(keys) - 1 and not rest and (self.pasting or full):
                         rest = key              # not the key Esc: what it begins, such as the mark after a paste, comes with the next read
                         break
-                    if re.fullmatch(r"\x1b[!-~]", key) and not self.pasting and (self.asking or self.typing is not None):
-                        key = "\x1b"            # Esc and a letter right after it, or Alt with that letter, which look the same. The letter
-                    try:                        # does nothing: with Alt, nobody meant that key of the list
-                        if at and key != POKE:
+                    try:
+                        if at and key != POKE and not self.pasting:     # a long text that is pasted would take many seconds otherwise
                             self.picture(*self.size)            # the key before it can have changed what this one is about
                         if self.key(key):
                             return
@@ -2796,7 +2848,7 @@ class Sidebar:
                         self.asking = None
                         self.say("That did not work. Try it again.")
         finally:
-            for s in ends:          # also when it ends by a key
+            for s in ENDS:          # also when it ends by a key
                 signal.signal(s, signal.SIG_IGN)
             # Each by itself: when its window was closed the terminal is gone, and the time of the last use has to be kept all the same.
             for last in (lambda: write("\x1b[?2004l\x1b[?1004l\x1b[?1006l\x1b[?1000l\x1b[0m\x1b[?25h\x1b[?1049l"),

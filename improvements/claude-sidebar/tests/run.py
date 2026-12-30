@@ -101,12 +101,23 @@ class Window:
     def term(self, *args): return self.tmux("term", *args)
 
     def close(self):
-        """Stop every server that was asked for anything, also one whose name a group has put another in the place of."""
+        """Stop every server that was asked for anything, also one whose name a group has put another in the place of. And wait for what ran in
+        them: a list stores something when it ends, and would make its folder again after that was removed."""
+        ran = []
         for server in sorted(self.started):
             try:
-                subprocess.run([TMUX, "-L", server, "kill-server"], env=self.env, capture_output=True, timeout=15)
+                for what in (("list-panes", "-a", "-F", "#{pane_pid}"), ("kill-server",)):
+                    ran += subprocess.run([TMUX, "-L", server, *what], env=self.env, capture_output=True, text=True, timeout=15).stdout.split()
             except subprocess.TimeoutExpired:
                 pass                        # the others have to go all the same
+
+        def there(pid):
+            try:
+                os.kill(int(pid), 0)
+            except OSError:
+                return False
+            return True
+        until(lambda: not any(map(there, ran)), 5)
 
     # ---- set up
 
@@ -4868,9 +4879,9 @@ def pictures(w):
             words, _, right = [re.sub(r"#\[[^\]]*\]", "", part) for part in re.split("(#\\[align=right\\])", form)]
             ranges = re.findall(r"#\[range=user\|(\w+)\]((?:(?!#\[range|#\[norange).)*)#\[norange\]", form)
             cells_ = v.bar(nasty, 163, view, theme)
-            w.same(f"the bar for tmux has the words of the drawn bar, the signs for date and clock in the place of these, and every view name is a place to click that ends: {theme}, {view}",
+            w.same(f"the bar for tmux has the words of the drawn bar, the signs for the clock in its place but the day in English words, and every view name is a place to click that ends: {theme}, {view}",
                    (words.rstrip(), right, [(name, re.sub(r"#\[[^\]]*\]", "", inside).strip("\ue0b6\ue0b4 ").split(" ")[0]) for name, inside in ranges], form.count("#[range="), form.endswith("#[default]")),
-                   (cells_.text()[0][:cells_.text()[0].index("Tue 12 Jan")].rstrip(), "%a %-d %b  %H:%M ", [("overview", "Overview"), ("list", "List"), ("foryou", "For")], 3, True))
+                   (cells_.text()[0][:cells_.text()[0].index("Tue 12 Jan")].rstrip(), "Tue 12 Jan  %H:%M ", [("overview", "Overview"), ("list", "List"), ("foryou", "For")], 3, True))
     form = v.bar_tmux(kept("busy"), 163, "list", "dark") + v.bar_tmux(kept("busy"), 163, "list", "plain") + v.bar_tmux(kept("busy"), 163, "list", "none")
     w.same("its open view is bold in every look and underlined where no label can be drawn, and without colour it names none",
            (re.findall(r"#\[([^\]]*)\]List", form), sorted(set(re.findall(r"(?:fg|bg)=([^,\]]+)", v.bar_tmux(kept("busy"), 163, "list", "none"))))),
@@ -5100,7 +5111,7 @@ def live(w):
 def framed(w, name, folder, cols=163, rows=48):
     """A made-up moment in a window with the bar: the live list at the left and a tmux of its own beside it."""
     stage = play(w, name, folder, seen=False)
-    w.open("webshop-api", cols=cols, rows=rows, LC_TIME="C", **theirs(w))
+    w.open("webshop-api", cols=cols, rows=rows, **theirs(w))
     w.inner("select-window", "-t", "webshop-api:checkout-tests")
     w.wait_for("the bar", lambda: w.frame("show", "-v", "@sidebar_bar"))
     return stage
@@ -5149,6 +5160,12 @@ def bar(w):
         same_picture(w, want(view), f"a click on {names_[view]} in the bar opens it, cell by cell", 9, left)
         same_bar(w, v, view, "dark", f"and the bar marks {names_[view]}")
     w.record(not w.in_sidebar(), "the keyboard stays in your tmux then")
+    choose("theme", "plain")
+    same_picture(w, want("foryou", "plain"), "in plain too the list under the bar is the drawn one, cell by cell", 9, left)
+    press("overview")
+    same_picture(w, want("overview", "plain"), "with its figures as well", 9, left)
+    choose("theme", "dark")
+    until(lambda: w.view() == "Overview")
     time.sleep(0.4)
     press("list")
     until(lambda: w.view() == "List", 0.25)
@@ -5164,6 +5181,8 @@ def bar(w):
         time.sleep(0.2)
     time.sleep(0.3)
     w.same("the wheel and the right button do nothing there", (w.view(), w.frame("list-windows"), "Swap" in w.screen()), ("Overview", before, False))
+    w.same("only the press of the left button means anything there: every other key that tmux itself has for such a line is gone",
+           sorted(set(re.findall(r"\S*Status\S*", w.frame("list-keys", "-T", "root"))) - {"#{mouse_status_range}"}), ["MouseDown1Status", "SecondClick1Status", "TripleClick1Status"])
     w.type(HIDE)
     w.wait_for("a hidden list", w.hidden)
     press("list")
@@ -5194,8 +5213,8 @@ def bar(w):
     w.check("when one more needs you the bar says so", lambda: re.search(r"^ ?.?Overview.*2 need you   1 working", w.screen().split("\n")[0]))
     w.same("written once", len([call for call in sent() if "@sidebar_bar" in call]), 1)
     words = re.sub(r"#\[(range=user\|(overview|list|foryou)|norange|align=right|default|fg=#[0-9a-f]{6},bg=#[0-9a-f]{6},none(,bold)?)\]", "", w.frame("show", "-v", "@sidebar_bar"))
-    w.record(re.fullmatch(r"[\ue0b6 ]Overview[\ue0b4 ]  List   For you \d+ +2 need you   1 working   2 to check%a %-d %b  %H:%M ", words) and not ran.exists(),
-             "no word of a Claude or a tab is in it: only names of views, numbers and the signs for date and clock", words)
+    w.record(re.fullmatch(r"[\ue0b6 ]Overview[\ue0b4 ]  List   For you \d+ +2 need you   1 working   2 to check(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d+ [A-Z][a-z][a-z]  %H:%M ", words) and not ran.exists(),
+             "no word of a Claude or a tab is in it: only names of views, numbers, the day and the signs for the clock", words)
     tool.unlink()
     tool.symlink_to(TMUX)                       # this list was started with a tmux at this place
     stage.fire(next(sid for sid, (there, _) in stage.panes.items() if there == pane["checkout-tests"]), "PostToolBatch", tool_calls=[])
@@ -5206,7 +5225,12 @@ def bar(w):
         choose("theme", theme)
         same_bar(w, v, "overview", theme, f"in the look {theme} too the bar is the one that is drawn, colours included")
         if theme == "light":
-            w.check("there the edge of the list is its colour as well", lambda: {(fg, bg) for _, fg, bg, _ in line()} == {(v.LIGHT["PANEL"],) * 2})
+            edge = lambda: {(fg, bg) for _, fg, bg, _ in line()} == {(v.LIGHT["PANEL"],) * 2}
+            w.check("there the edge of the list is its colour as well", edge)
+            subprocess.run([w.program, "reload"], env=w.env)
+            until(lambda: w.frame("show", "-v", "@sidebar_bar") and "Needs you" in w.left())
+            same_bar(w, v, "overview", theme, "a list that starts in the light look gives its window the light bar")
+            w.check("and the light edge", edge)
         else:
             w.check(f"in the look {theme} a thin line tells the list from your page", lambda: {(sign, bg) for sign, _, bg, _ in line()} == {("│", "")} and len({fg for _, fg, _, _ in line()}) == 1)
     choose("theme", "dark")
@@ -5234,9 +5258,18 @@ def bar(w):
     press("overview")
     (home / ".config/claude-sidebar/settings").write_text("")            # a theme that you chose would count for more
     subprocess.run([w.program, "reload"], env=dict(w.env, NO_COLOR="1"))
-    w.check("reload with NO_COLOR gives a list and a bar without colours", lambda: "Needs you" in w.left() and "Overview" in w.screen().split("\n")[0] and not [cell for row in on_screen(w) for cell in row[:34] + (row if row is on_screen(w)[0] else []) if cell[1] or cell[2]])
+    w.check("reload with NO_COLOR gives a list and a bar without colours", lambda: "Needs you" in w.left() and "Overview" in w.screen().split("\n")[0] and not (lambda grid: [cell for cell in grid[0] + [cell for row in grid[1:] for cell in row[:35]] if cell[1] or cell[2]])(on_screen(w)))
     subprocess.run([w.program, "reload"], env=w.env)
-    until(lambda: w.view() == "Overview")
+    w.check("and reload without it brings them back", lambda: w.view() == "Overview")
+
+    # an older version, which knows no bar, in the place of the list
+    w.frame("respawn-pane", "-k", "-t", ":.0", "cat -v")
+    w.check("when another program takes the place of the list, the bar says nothing old", lambda: len(heights()) == 2 and not w.screen().split("\n")[0].strip())
+    press("list")
+    time.sleep(0.3)
+    w.record("^[" not in w.screen(), "and a click there types nothing into it", w.screen())
+    w.frame("respawn-pane", "-k", "-e", "CLAUDE_SIDEBAR_FRAME=1", "-e", "CLAUDE_SIDEBAR_SERVER=" + w.names["inner"], "-t", ":.0", w.program + " list")
+    w.check("a list there has its bar again", lambda: w.view() == "Overview" and "2 working" in w.screen().split("\n")[0])
 
     # half an update
     views_ = Path(w.program).parent / "claude-sidebar-views.py"
@@ -5251,6 +5284,10 @@ def bar(w):
     w.check("after the whole update the bar is itself again", lambda: w.view() == "Overview" and "2 working" in w.screen().split("\n")[0])
     os.kill(int(w.frame("list-panes", "-F", "#{pane_pid}").split("\n")[0]), signal.SIGKILL)
     w.check("when the list is gone, the bar does not go on saying what it said last", lambda: len(heights()) == 1 and not w.screen().split("\n")[0].strip())
+    choose("theme", "plain")
+    w.open(cols=163, rows=48, **theirs(w))
+    same_bar(w, v, "overview", "plain", "a window that is opened with a look chosen before has the bar in that look")
+    w.check("and the line beside the list", lambda: {(sign, bg) for sign, _, bg, _ in line()} == {("│", "")})
 
 
 def ends(w):
@@ -5276,7 +5313,12 @@ def ends(w):
         def play_it():
             while not stop.is_set():
                 try:
-                    if select.select([master], [], [], 0.1)[0] and re.search(rb"\x1b\[>0?q", os.read(master, 65536)) and answer:
+                    if not select.select([master], [], [], 0.1)[0]:
+                        continue
+                    part = os.read(master, 65536)
+                    if not part:                # so a Mac says that nobody has the other end any more
+                        return
+                    if answer and re.search(rb"\x1b\[>0?q", part):
                         os.write(master, f"\x1bP>|{answer}\x1b\\".encode())
                 except OSError:
                     return
@@ -5305,6 +5347,12 @@ def ends(w):
         until(lambda: round_() == (True, True))
         attach("xterm-256color", "")
         w.check("with two terminals on one window both have to be known", lambda: len(clients()) == 2 and round_() == (False, False))
+        known = [("xterm-ghostty", "ghostty 1.4.0"), ("xterm-kitty", "kitty(0.32.2)"), ("xterm-256color", "VTE(7600)"), ("xterm-256color", "WezTerm 20240203"), ("xterm-256color", "iTerm2 3.5.0"), ("xterm-ghostty", ""), ("xterm-kitty", "")]
+        unknown = [("xterm-256color", ""), ("alacritty", ""), ("xterm-256color", "XTerm(390)"), ("tmux-256color", "tmux 3.4"), ("", "")]
+        w.same("the terminals that are known to draw them, by what they answer or by their name, and no others", w.ask_program(f"[[m.draws_round(*one) for one in some] for some in ({known}, {unknown})]").strip(), str([[True] * len(known), [False] * len(unknown)]))
+        for name, good in (("xterm-256color", False), ("xterm-kitty", True)):
+            w.start(w.program + " list", cols=34, rows=47, **{**theirs(w), "TERM": name, "TERMINFO": str(folder) if good else ""})
+            w.check(f"a list in a terminal of its own goes by the name in TERM: {name} gives {'round' if good else 'square'} ends", lambda: "Needs you" in w.screen() and ("\ue0b6" in w.screen()) == good)
     finally:
         stop.set()
         for run, master in open_:
@@ -5422,6 +5470,46 @@ def whole(w):
     w.type("\x1b")
     until(narrow)
 
+    # with the mouse
+    w.click("f whole window")
+    w.check("a click on f at the foot gives it the whole window, with the keyboard in it", lambda: wide() and w.in_sidebar())
+    time.sleep(0.5)
+    w.record(wide() and w.in_sidebar(), "and it stays so", w.screen())
+    row, line = next((i, text) for i, text in enumerate(w.screen().split("\n"), 1) if "2 changelog-script" in text)
+    w.type(f"\x1b[<2;{line.index('2 changelog') + 4};{row}M\x1b[<2;{line.index('2 changelog') + 4};{row}m")
+    w.check("a right-click on a desk asks before it closes that Claude", lambda: "Close changelog-script?" in w.screen())
+    w.type("n")
+    w.check("and n keeps it, still on the whole window", lambda: wide() and w.in_sidebar() and "Close " not in w.screen() and "changelog-script" in w.tabs("docs-site"))
+    w.type("\x1b")
+    until(narrow)
+    time.sleep(0.4)
+    w.click("signup-form", button=2)
+    w.check("a right-click in the sidebar brings the keyboard for its question", lambda: "Close signup-form?" in w.left() and w.in_sidebar())
+    time.sleep(0.4)
+    w.type("\x1b[<0;13;1M\x1b[<0;13;1m")
+    w.check("a click on the bar drops the question, and the keyboard goes back to your page", lambda: w.view() == "List" and "Close " not in w.left() and not w.in_sidebar())
+    time.sleep(0.4)
+    w.type("\x1b[<0;3;1M\x1b[<0;3;1m")
+    until(lambda: w.view() == "Overview")
+
+    # a list that was made wide with the mouse
+    def drag():
+        w.frame("resize-pane", "-t", ":.0", "-x", 120)
+        w.wait_for("desks in a wide list", lambda: w.width() == 120 and "Left for you" in w.screen())
+    drag()
+    w.type("\x1b[<0;13;1M\x1b[<0;13;1m")
+    w.check("in a list that you dragged so wide that it has desks, a click on List in the bar gives the List in the sidebar", lambda: narrow() and w.view() == "List")
+    w.keyboard()
+    drag()
+    w.type("f")
+    w.check("f does what it says there: back to the sidebar", lambda: narrow() and w.view() == "List" and w.in_sidebar())
+    drag()
+    w.type("vv")
+    w.check("and v goes on from the desks that you see, twice if you press it twice", lambda: narrow() and w.view() == "For you")
+    w.type("v")
+    until(lambda: w.view() == "Overview")
+    w.back()
+
     # an answer that comes while you look at the desks is not read yet
     w.type("\x1b[I")
     until(w.focused)
@@ -5442,6 +5530,12 @@ def whole(w):
     w.check("in a window of 80 columns f gives the list all of it, and its last row says how to go back", lambda: w.width() == 80 and "f back to the sidebar" in w.screen())
     w.type("f")
     w.check("and the way back is the same", narrow)
+    for now, after in (("Overview", "List"), ("List", "For you"), ("For you", "Overview")):
+        until(lambda: narrow() and w.view() == now)
+        w.type("f")
+        until(lambda: w.width() == 80)
+        w.type("v")
+        w.check(f"without desks v goes on from the view that is there: from {now} to {after}, in the sidebar", lambda: narrow() and w.view() == after and w.in_sidebar())
     w.back()
     w.term("resize-window", "-t", "term", "-x", 163, "-y", 48)
     until(lambda: w.width() == 34)
@@ -5462,6 +5556,104 @@ def whole(w):
     widen()
     subprocess.run([w.program, "reload"], env=w.env)
     w.check("reload there gives the sidebar", lambda: narrow() and "Needs you" in w.left())
+
+    # only the Claude in the tab behind the whole window waits
+    for name, where in pane.items():
+        if name != "retry-webhooks" and w.state(where) != "work":
+            w.inner("set", "-p", "-t", where, "@claude_state", "idle")
+    w.inner("switch-client", "-c", w.client(), "-t", pane["retry-webhooks"])
+    until(lambda: w.at().startswith("webshop-api:retry-webhooks") and "signup-form" in w.left() and "Finished" not in w.left())
+    for how, do in (("u", lambda: w.type("u")), ("claude-sidebar next", lambda: subprocess.run([w.program, "next"], env=env))):
+        widen()
+        w.same("(next --say names the one behind the whole window)", subprocess.run([w.program, "next", "--say"], env=env, capture_output=True, text=True).stdout.split("\t")[0], "needs")
+        do()
+        w.check(f"{how} opens the one in the tab behind the whole window, which you do not see", lambda: narrow() and w.at().startswith("webshop-api:retry-webhooks") and not w.in_sidebar())
+    w.inner("set", "-p", "-t", pane["retry-webhooks"], "@claude_state", "idle")
+    widen()
+    subprocess.run([w.program, "next"], env=env)
+    w.check("when nobody waits, claude-sidebar next makes room for the sentence that says so", lambda: narrow() and "Nobody is waiting for you" in w.screen())
+
+
+def two(w):
+    """Two windows with the sidebar on the same tmux, and one without."""
+    w.session("alpha", "home", "one", "two")
+    w.session("beta", "home", "three")
+    for tab in ("alpha:one", "alpha:two", "beta:three"):
+        w.claude(tab + ".1", "done", "Task " + tab, 60, seen=True)
+    ids = {tab: w.inner("display", "-p", "-t", tab + ".1", "#{pane_id}") for tab in ("alpha:one", "alpha:two", "beta:three")}
+    own, env = w.names["term"], {k: x for k, x in w.env.items() if k != "TMUX"}
+    run = lambda *what: subprocess.run([w.program, *what], env=env, capture_output=True, text=True)
+
+    def in_(number, do):
+        w.names["term"] = f"{own}-{number}"
+        try:
+            return do()
+        finally:
+            w.names["term"] = own
+
+    def windows():
+        """For each window, in the order in which they were opened: its session, the width of its list, whether that covers the page, and what the page shows."""
+        found, at = {}, dict(line.split(" ", 1) for line in w.inner("list-clients", "-F", "#{client_name} #{session_name}:#{window_name}").split("\n"))
+        for line in w.frame("list-panes", "-a", "-F", "#{session_id} #{pane_index} #{pane_width} #{window_zoomed_flag}#{pane_active} #{pane_tty}").split("\n"):
+            session, index, cols, whole_, tty = line.split(" ")
+            found.setdefault(session, []).extend([int(cols), whole_ == "11"] if index == "0" else [at.get(tty), tty])
+        return [found[session] for session in sorted(found, key=lambda one: int(one[1:]))]
+    wide = lambda number: windows()[number - 1][:2] == [160, True]
+    narrow = lambda number: windows()[number - 1][:2] == [34, False]
+    page = lambda number: windows()[number - 1][2]
+
+    # NO_COLOR belongs to a window, not to the tmux around them that the first one started
+    colours = lambda number: (any(cell[1] or cell[2] for row in in_(number, lambda: on_screen(w)) for cell in row[:34]), "#" in w.frame("show", "-v", "-t", w.frame("list-sessions", "-F", "#{session_id}").split("\n")[number - 1], "status-style"))
+    in_(1, lambda: w.open("alpha:one", NO_COLOR="1"))
+    w.same("a window that is opened with NO_COLOR has no colours, in the list and in the bar", colours(1), (False, False))
+    in_(2, lambda: w.start(w.program + " open"))
+    w.wait_for("two windows", lambda: len(windows()) == 2 and all(len(one) == 4 and one[2] for one in windows()) and "Finished" in in_(2, w.left))
+    w.same("one that is opened beside it without NO_COLOR has them", (colours(2), colours(1)), ((True, True), (False, False)))
+    run("reload")
+    w.check("and reload without it gives both windows colours", lambda: (colours(1), colours(2)) == ((True, True), (True, True)))
+    until(lambda: all("Finished" in in_(number, w.left) for number in (1, 2)))
+
+    # which window go and next act on
+    w.inner("switch-client", "-c", windows()[1][3], "-t", "beta:home")
+    until(lambda: page(1) == "alpha:one" and page(2) == "beta:home")
+    in_(1, lambda: w.type("\x1b[O"))
+    in_(2, lambda: w.type("\x1b[I "))
+    time.sleep(1.2)                             # tmux keeps the time of the last use in whole seconds
+    in_(2, lambda: w.type("\x1b[O"))
+    in_(1, lambda: w.type("\x1b[I"))
+    in_(1, lambda: w.click("f whole window"))
+    until(lambda: wide(1))
+    in_(1, lambda: w.type("\x1b[B"))
+    time.sleep(0.2)
+    run("go", ids["alpha:two"])
+    w.check("go acts on the window that you used last, also when you only used the list in it, and makes room there", lambda: narrow(1) and page(1) == "alpha:two")
+    w.same("the other window stays as it is", page(2), "beta:home")
+    in_(1, lambda: w.click("f whole window"))
+    until(lambda: wide(1))
+    run("next")
+    w.check("and so does next", lambda: narrow(1) and page(1) != "alpha:two" and page(2) == "beta:home")
+
+    # both of them covered
+    for number in (1, 2):
+        in_(number, lambda: w.click("f whole window"))
+        until(lambda: wide(number))
+    run("next", windows()[1][3])
+    w.check("next for one window makes room in that one", lambda: narrow(2) and page(2) != "beta:home")
+    time.sleep(0.3)
+    w.record(wide(1), "and the list of the other one keeps its whole window and the keyboard", str(windows()))
+
+    # a terminal without the sidebar
+    time.sleep(1.2)
+    in_(3, lambda: w.start(f"{shlex.quote(TMUX)} -L {w.names['inner']} attach -t alpha:home"))
+    plain_ = lambda: next(line.split(" ")[1] for line in w.inner("list-clients", "-F", "#{client_name} #{session_name}:#{window_name}").split("\n") if line.split(" ")[0] not in [one[3] for one in windows()])
+    until(lambda: plain_() == "alpha:home")
+    in_(3, lambda: w.type(" "))
+    for one in windows():
+        w.inner("switch-client", "-c", one[3], "-t", "beta:home")
+    time.sleep(0.2)
+    run("go", ids["alpha:two"])
+    w.check("a terminal without the sidebar is the one that go acts on when you used that last", lambda: plain_() == "alpha:two")
+    w.same("and both windows stay as they are", (wide(1), narrow(2), page(1), page(2)), (True, True, "beta:home", "beta:home"))
 
 
 def used(w):
@@ -5616,6 +5808,14 @@ def used(w):
     w.check("each list has its own view", lambda: w.view() == "Overview")
     w.type("f")
     w.check("a list in a terminal of its own says after f that the width decides there", lambda: "The width decides here: from 90 columns on the list is the whole window." in w.flat())
+    w.term("resize-window", "-t", "term", "-x", 120, "-y", 47)
+    until(lambda: "Left for you" in w.screen())
+    time.sleep(4.2)                     # the sentence of f is gone by then
+    w.record("The width decides here" not in w.screen(), "(it no longer says so)", w.screen())
+    w.type("v")
+    w.check("so does v where that list is so wide that it has the desks", lambda: "The width decides here: from 90 columns on" in w.screen())
+    w.term("resize-window", "-t", "term", "-x", 34, "-y", 47)
+    w.check("and its view stays the same", lambda: "width decides" in w.flat() and w.view() == "Overview")
     time.sleep(1.5)
     w.names["term"] = names
     w.same("and a change in one leaves the other", w.view(), "For you")
@@ -5731,18 +5931,34 @@ def steady(w):
     w.type("tbuy milk")
     until(lambda: "buy milk" in w.left())
     w.inner("kill-server")
-    w.check("when tmux ends, with a Claude at work, the list stays and says so", lambda: "tmux is not running." in w.left())
+    w.check("when tmux ends, with a Claude at work, the list stays and says so, and the note is still on its line", lambda: "tmux is not running." in w.left() and "buy milk▏" in w.left())
     w.type("\r")
-    time.sleep(0.5)
+    w.check("Enter says there that it could not be kept", lambda: "tmux is not running." in w.left() and "Could not keep the note." in w.left() and "buy milk▏" in w.left())
     work()
     w.check("it goes on when tmux is there again, and the note that was typed is still there", lambda: w.word("one") == "Working" and "buy milk▏" in w.left())
     w.type("\r")
     w.check("and can be kept then", lambda: [one["text"] for one in kept()["notes"]] == ["buy milk"])
 
     # keys that arrive together, or in parts
-    w.type("tabc\x1bv")
-    w.check("Esc drops a note also when another key follows at once", lambda: "Your note:" not in w.left())
-    w.same("and that key does nothing, because Alt with a letter looks the same", w.view(), "Overview")
+    until(lambda: "Your note:" not in w.left())
+    where = lambda: w.inner("list-clients", "-F", "#{window_name}")
+    before = where()
+    w.type("tbuy milk and bread")
+    for key in ("\x1b\r", "\x1bv", "\x1b ", "\x1bx"):
+        w.type(key)
+        time.sleep(0.15)
+    w.record("milk and bread▏" in w.left() and (w.view(), where()) == ("Overview", before), "a key with Alt loses no note, types nothing in it and is not a key of the list", w.left())
+    w.type("\x1b\x7f")
+    w.check("but Alt+Backspace takes the last word away", lambda: "buy milk and" in w.left() and "bread" not in w.left())
+    w.type("\x1b")
+    w.check("and Esc drops the note", lambda: "Your note:" not in w.left())
+    w.type("\x1b\r\x1bv")
+    time.sleep(0.3)
+    w.same("nor is it one on a row", (w.view(), where()), ("Overview", before))
+    w.type("X")
+    until(lambda: "Close " in w.left())
+    w.type("\x1b\r")
+    w.check("a question is dropped by it, and nothing is opened or closed", lambda: "Close " not in w.left() and where() == before and len(w.tabs("alpha")) == 3)
     for extra in (1016, 1017, 1018):
         w.type("t")
         until(lambda: "Your note:" in w.left())
@@ -5751,6 +5967,18 @@ def steady(w):
         time.sleep(0.3)
         w.type("\x1b")
         w.check(f"after a paste of {extra} letters the keys are keys again", lambda: "Your note:" not in w.left(), 3)
+
+    for what, first, then, seen in (("on the list", "", "t", "Your note:"), ("into a note", "t", "\x15short", "short▏")):
+        w.type(first)
+        until(lambda: not first or "Your note:" in w.left())
+        for part in ("\x1b[200~", *["log " * 500] * 6, "\x1b[201~"):          # tmux takes no longer text in one command
+            w.type(part)
+        w.type(then)
+        started = time.monotonic()
+        until(lambda: seen in w.left(), 30)
+        w.record(time.monotonic() - started < 2, f"after 12,000 letters are pasted {what} the next key is answered at once", f"{time.monotonic() - started:.1f} seconds")
+        w.type("\x1b")
+        until(lambda: "Your note:" not in w.left())
 
     # a tmux that does not answer in time
     (folder / "bin").mkdir()
@@ -5780,6 +6008,8 @@ def steady(w):
         os.kill(int((folder / "pid").read_text()), getattr(signal, "SIG" + name))
         until(lambda: "ended" in w.left())
         w.same(f"the signal {name} ends it without a word on your screen", w.left().strip(), "ended 0")
+    twice = "exec('try:\\n    m.end()\\nexcept SystemExit:\\n    pass') or [m.signal.getsignal(getattr(m.signal, name)).name for name in ('SIGHUP', 'SIGTERM', 'SIGINT')]"
+    w.same("the first of these signals switches all three off, so that a second one cuts nothing short", w.ask_program(twice).strip(), str(["SIG_IGN"] * 3))
     file().write_text(json.dumps(dict(kept(), seen=kept()["seen"] - 1200)))
     listed()
     w.check("a list that starts twenty minutes after that shows what happened meanwhile", lambda: "While you were away · 20m" in w.left())
@@ -5861,7 +6091,7 @@ def demo(w):
              "--set gives the list a setting before it starts: the light look, and round label ends", f"{behind(parts)}, without it {dark}")
     w.record("back to the sidebar" in words(parts) and "Left for you" in words(parts), "and after Ctrl-b, a the key f shows the whole window there", words(parts)[-1500:])
     parts, made, left, running, done = shown("--set", "theme=pink")
-    w.record("theme can be: dark, light, plain, none" in words(parts) and (len(made), left, done) == (1, [], 1), "a setting that there is not is refused before anything is played", words(parts)[-600:])
+    w.record("theme can be: dark, light, plain, none" in words(parts) and (len(made), left, done) == (1, [], 1), "a setting that there is not is refused before anything is played", f"{(made, left, done)} {words(parts)[-600:]}")
 
     def close(master, text):
         if "Usage" in text:
@@ -5882,7 +6112,7 @@ def demo(w):
 GROUPS = {"hooks": (hooks, "list"), "map": (map_, "list"), "manage": (manage, "list"), "cards": (cards, "list"), "notify": (notify, "list"),
           "turns": (turns, "list"), "next": (next_, "list"), "outside": (outside, "list"), "size": (size_, "list"), "alive": (alive_, "list"),
           "names": (names, "list"), "poke": (poke, "list"), "leave": (leave, "list"), "tabs": (tabs, "list"), "rows": (rows_, "list"), "facts": (facts_, "list"), "limit": (limit_, "list"), "store": (store_, "list"), "change": (change, "list"),
-          "frame": (frame, "list"), "ghostty": (ghostty, "list"), "install": (install, "list"), "pictures": (pictures, "list"), "live": (live, ""), "bar": (bar, ""), "ends": (ends, ""), "whole": (whole, ""), "used": (used, ""), "steady": (steady, "overview"), "demo": (demo, "")}
+          "frame": (frame, "list"), "ghostty": (ghostty, "list"), "install": (install, "list"), "pictures": (pictures, "list"), "live": (live, ""), "bar": (bar, ""), "ends": (ends, ""), "whole": (whole, ""), "two": (two, "overview"), "used": (used, ""), "steady": (steady, "overview"), "demo": (demo, "")}
 
 
 def run_group(name):
