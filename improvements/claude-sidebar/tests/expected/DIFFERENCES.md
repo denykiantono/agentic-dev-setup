@@ -48,7 +48,10 @@ tmux, the whole window at 100, 120, 141 and 142 columns, in a window of 30 rows 
 whose Claude works again, the look without colour (also a limit and everyone asleep), scrolling, a long question
 and command, many steps, a status that is not known (of one, of one alone and of all), the only Claude put away,
 the kind of work `think`, a Claude that needs you in the short form of a row, where the lower edge cuts its card
-(`own-short-needs`, also in light, in plain and at 24 columns): the design draws no pane that is too low for its cards. And the
+(`own-short-needs`, also in light, in plain and at 24 columns): the design draws no pane that is too low for its cards. The first
+card gets that form as well where it does not fit whole, and so does a card that is taller than the pane has rows for it
+(`own-short-first`, also in light); and when nobody else is out of sight, the row under it says `↓ whole card below` in quiet text
+(`own-short-alone`). Only the card that the keyboard is on is still shown as far as it goes. And the
 keyboard on a row of the List that does not need you (`own-list-keys`, in light, without colour, on a tab without a Claude, and
 `own-list-plain` and `own-list-keys-busy-plain` in the terminal's own colours): a bar down the left edge of that row, in the colour
 of the word `here`. The design's one List with the keyboard in it, `side-list-busy`, is a list without cards in the dark look: there

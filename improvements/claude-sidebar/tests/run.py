@@ -4116,27 +4116,64 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     span = next(((y0, y1) for y0, y1, what in c.spans if what == "%10"), (0, 0))
     w.same("one that asks a question has it there, on two lines at most, the second one cut", [" ".join(line.split()) for line in c.text()[span[0]:span[1]]],
            ["Needs you changelog-script 1m", "Which of the two tags is the", "last release, v2.3.0 or v2.4.…"])
-    wrong, short_, full = [], 0, 0
-    for name, data in (("busy", kept("busy")), ("12", crowd(12)), ("20", crowd(20))):
+    # a card that is taller than the rows that are there, or the only thing that would be in view: the short form before a card cut in two
+    rows_of = lambda c, one: [" ".join(line.split()) for y0, y1, what in c.spans if what == one for line in c.text()[y0:y1]]
+    edge_rows = lambda c: [line.strip() for line in c.text() if re.match(" [↑↓]", line)]
+    c = v.picture(kept("busy"), 34, 9, "overview", "dark", "still")
+    w.same("a card that needs you and is taller than the rows that are there is drawn in the short form too, with its whole question, not cut off in the middle of it: busy at 34x9",
+           (c.short, c.part, rows_of(c, "%6"), edge_rows(c)), ({"%6"}, 0, ["Needs you signup-form 14m", "Should a wrong email block the", "form, or only warn?"], ["↓ 1 needs you, 8 more below"]))
+    c = v.picture(kept("busy"), 34, 12, "overview", "dark", "still")
+    w.same("and the next one that needs you then has the rows for its own short form, and is not counted: busy at 34x12",
+           (c.short, c.part, rows_of(c, "%10"), edge_rows(c)), ({"%6", "%10"}, 0, ["Needs you changelog-script 1m", "permission"], ["↓ 3 finished, 5 more below"]))
+    asks = dict(kind="question", why="Which of the two tags is the last release, v2.3.0 or v2.4.0-rc1?", command="")
+    for cols, rows, facts, want in ((34, 8, {}, ["Needs you retry-webhooks 2m", "permission"]), (34, 9, asks, ["Needs you retry-webhooks 2m", "Which of the two tags is the", "last release, v2.3.0 or v2.4.…"]),
+                                    (24, 14, {}, ["Needs you 2m", "retry-webhooks", "permission"]), (24, 14, asks, ["Needs you 2m", "retry-webhooks", "Which of the two", "tags is the last re…"])):
+        c = v.picture(with_("ordinary", "%2", **facts), cols, rows, "overview", "dark", "still")
+        w.same(f"the first card is no exception: where it does not fit whole, the name and what it asks stand there in the short form, without half a figure: {cols}x{rows}, {'a question' if facts else 'a permission'}",
+               (c.short, c.part, rows_of(c, "%2")), ({"%2"}, 0, want))
+    c = v.picture(kept("busy"), 34, 9, "overview", "dark", "still", 0, "%6")
+    w.same("the card that the keyboard is on stays the card, as far as it goes", (c.short, c.part, [line.split()[-2:] for line in rows_of(c, "%6")[1:3]]), (set(), 1, [["signup-form", "14m"], ["wrong", "email"]]))
+    c = v.picture(crowd(20), 20, 32, "overview", "dark", "still")
+    w.same("three that need you, the second and the third in the short form, each with its own name and what it asks: 20 Claudes at 20x32",
+           (sorted(c.short), [rows_of(c, one) for one in ("%8", "%0")], edge_rows(c)), (["%0", "%8"], [["Needs you 59m", "price-alerts", "The export can", "group invoices…"], ["Needs you 3m", "checkout-discou…", "Should the", "discount be tak…"]], ["↓ 3 finished"]))
+    # nobody else is out of sight: the row under the short forms does not read as if somebody were
+    pair = moment(["needs", "needs"])
+    pair["agents"][0].update(kind="question")
+    pair["agents"][1].update(kind="permission", why="Allow this command?", command="git log --oneline v2.3.0..v2.4.0")
+    pair.update(zone=0, keyboard=True, home="/srv")
+    c = v.picture(pair, 34, 18, "overview", "dark", "still")
+    w.same("when the short form brings the last Claude into view, the row under it says that the whole card is below, in quiet text, and not that more are",
+           (sorted(c.short), edge_rows(c), {cell[1] for cell in c.cells[c.text().index(" ↓ whole card below") if " ↓ whole card below" in c.text() else 0][1:10]}), (["%0"], ["↓ whole card below"], {"QUIET_TEXT"}))
+    wrong, short_, full, apart = [], 0, 0, 0
+    long_ = with_("busy", "%6", kind="permission", why="Allow this command?", command="git log --oneline --decorate --graph v2.3.0..v2.4.0 -- src/ docs/ tests/ | sort | uniq -c | head -40")
+    for name, data in (("busy", kept("busy")), ("12", crowd(12)), ("20", crowd(20)), ("long", long_)):
         everyone = data.get("agents") or [a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"]]
         needs, shown = [a["target"] for a in everyone if a["status"] == "needs" and not a["away"]], v.Facts(data).shown
         for cols in (20, 24, 28, 34, 46):
             for rows in range(8, 48):
                 for theme, top in (("dark", 0), ("plain", 0) if rows % 2 else ("dark", 7)):
-                    c = v.picture(dict(data, top=top), cols, rows, "overview", theme, "still")
+                    c = v.picture(dict(data, keyboard=True), cols, rows, "overview", theme, "still", 0, None, True, True, top)
                     text, seen = c.text(), {what: (y0, y1) for y0, y1, what in c.spans}
                     edges = [line for line in text if re.match(" [↑↓]", line)]
                     told = sum(int(n) for line in edges for n in re.findall(r"(\d+) needs? you", line))
-                    blank = next((n for n in range(rows) if text[rows - 4 - n].strip()), 0) if any(re.match(" ↓", line) for line in text[rows - 3:rows - 2]) else 0
-                    least = min((v.short_card(v.Dry(c), 0, a, 1) for a in shown if a["id"] in needs and a["id"] not in seen), default=99)
+                    edge, up = next((y for y, line in enumerate(text) if re.match(" ↓", line)), 0), any(re.match(" ↑", line) for line in text)
+                    blank = next((n for n in range(edge) if text[edge - 1 - n].strip()), 0)            # the free rows right above the row that says who is below
+                    rows_for = lambda one, most=1: v.short_card(v.Dry(c), 0, next(a for a in shown if a["id"] == one), most)
+                    least = min((rows_for(one) for one in needs if one not in seen), default=99)
+                    halved = [one for one in needs if one in seen and one not in c.short and edge and 1 + up <= seen[one][0] < edge < seen[one][1] and rows_for(one) <= edge - seen[one][0]]
                     short_, full = short_ + bool(c.short), full + bool(set(needs) & set(seen) - c.short)
                     bad = [("counted and drawn", told != len([one for one in needs if one not in seen]) and rows >= 8 and bool(edges)), ("not one that needs you", not c.short <= set(needs)), ("without scrolling", bool(c.short) and not c.most),
-                           ("rows were free", bool(re.search(r"↓ \d+ needs? you", " ".join(edges))) and blank >= least),
+                           ("rows were free", bool(re.search(r"↓ \d+ needs? you", " ".join(edges))) and blank - 1 >= least), ("a card cut in two", bool(halved)),
                            ("a figure", any(sign in " ".join(text[seen[one][0]:seen[one][1]]) for one in c.short for sign in "█▛▜")),
                            ("not tinted", theme == "dark" and any(cell[2] != "WARM" for one in c.short for y in range(*seen[one]) for cell in c.cells[y])),
                            ("no bar", theme == "plain" and any(c.cells[y][0][0] != "▎" for one in c.short for y in range(*seen[one])))]
+                    if theme == "dark" and not top and rows >= 12:      # the keyboard is elsewhere: the free row above the last rows makes no card short
+                        away_ = v.picture(dict(data, keyboard=False, prefix="Ctrl-b"), cols, rows, "overview", theme, "still")
+                        apart += 1
+                        bad.append(("short for a free row", away_.short != c.short))
                     wrong += [(name, cols, rows, theme, top, [what for what, is_ in bad if is_])] * any(is_ for _, is_ in bad)
-    w.record(not wrong and short_ > 100 and full > 500, f"in {short_} pictures of 20 to 46 columns a Claude that needs you is in the short form: only where its card is cut, never while its card fits, never counted as out of sight as well, "
+    w.record(not wrong and short_ > 100 and full > 500 and apart > 300, f"in {short_} pictures of 20 to 46 columns a Claude that needs you is in the short form: only where its card is cut, never while its card fits "
+             f"(nor for the free row above the last rows while the keyboard is elsewhere: {apart} pictures), never counted as out of sight as well, never cut in two where the short form has room, "
              "on the ground of the others that need you, and none is left out while the rows for its short form are free", f"{short_} short, {full} with a full card\n" + "\n".join(map(str, wrong[:8])))
     w.same("an edge row that names a status says how many more Claudes are on its side, without the last word where the pane is too narrow for it, and only the first number in a narrower one still",
            {cols: [line.strip() for line in here(kept("busy"), "--size", f"{cols}x20", "--text") if re.match(" [↑↓]", line)] for cols in (34, 26, 20)},
@@ -4171,7 +4208,7 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
         for cols in widths:
             for rows in range(8, 61):
                 c = v.picture(data, cols, rows, "overview", "dark", "still", 0)
-                broken, drawn = lost(v, data, "overview", c.text(), c.spans, c.spots, cols, rows), drawn + 1
+                broken, drawn = lost(v, data, "overview", c.text(), c.spans, c.spots, cols, rows, c.short), drawn + 1
                 empty += [(which, cols, rows, broken)] * bool(broken)
     w.record(not empty and drawn > 6000, f"{drawn} pictures of one Claude alone, of a quiet moment and of the ordinary one, at 20 to 60 columns and 8 to 60 rows, break no rule about their words: "
              "no pane is empty because its only Claude, or the first, is one row too tall", "\n      ".join(map(str, empty[:8])))
@@ -4881,6 +4918,20 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     levels = {rows: (v.picture(elsewhere("back"), 34, rows, "overview", "dark", "still").level, v.picture(kept("back"), 34, rows, "overview", "dark", "still").level,
                      v.picture(elsewhere("back"), 34, rows, "overview", "dark", "still").text()[rows - 4].strip()[:9]) for rows in (43, 44)}
     w.same("that free row is the first thing to go: where the list would have to give way a step further for it, the three rows stand right under the list", levels, {43: (2, 2, ""), 44: (1, 1, "“one page")})
+    card = v.picture(elsewhere("busy"), 34, 20, "overview", "dark", "still")
+    w.same("it never costs a card: one that needs you and fits whole without the free row stays the whole card, with what it wants to do, and the three rows stand right under the list: busy at 34x20",
+           (card.short, "git log v2.3.0..v2.4.0" in " ".join(card.text()), bool(card.text()[16].strip()), card.text()[17].strip()), (set(), True, True, "Ctrl-b a  keys to this list"))
+    renamed = kept("ordinary")
+    claude(renamed, "%1")["name"], claude(renamed, "%6")["name"] = "checkout-flow-tests", "changelog-script-fix"
+    cut_, whole_ = [], 0
+    for label, data in (("ordinary", kept("ordinary")), ("longer names", renamed)):
+        names = [a["name"] for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"]]
+        for cols in (24, 28, 34, 40):
+            for rows in range(12, 61):
+                away_, with_keys = (" ".join(v.picture(dict(data, keyboard=on), cols, rows, "overview", "dark", "still").text()) for on in (False, True))
+                whole_ += sum(name in with_keys for name in names)
+                cut_ += [(label, cols, rows, name) for name in names if name in with_keys and name not in away_]
+    w.record(not cut_ and whole_ > 1000, f"nor a name: one that stands whole with the keyboard in the list is whole with the keyboard elsewhere, at 24 to 40 columns and 12 to 60 rows ({whole_} names)", "\n".join(map(str, cut_[:8])))
     wrong, free, tight = [], 0, 0
     for name in ("one", "ordinary", "busy", "quiet", "limit", "back"):
         for view in ("overview", "list", "foryou"):
@@ -4892,7 +4943,7 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
                     text = a.text()
                     roomy = not texts[rows][rows - 4].strip()
                     up, down = (any(line.startswith(" " + arrow) for line in texts[rows - 1]) for arrow in "↑↓")
-                    spared = roomy or (b.way == c.way and seen_(b) == seen_(c) and all(y0 >= (1 if view == "overview" else 2) + up and y1 <= rows - 4 - down for y0, y1, _ in c.spans)
+                    spared = roomy or (b.way == c.way and seen_(b) == seen_(c) and b.short == c.short and all(y0 >= (1 if view == "overview" else 2) + up and y1 <= rows - 4 - down for y0, y1, _ in c.spans)
                                        and sum(bool(re.match(" [↑↓]", line)) for line in texts[rows]) == up + down)
                     like = texts[rows][1:rows - 3] if roomy or not spared else texts[rows - 1][1:rows - 4] + [""]
                     free, tight = free + spared, tight + (not spared)

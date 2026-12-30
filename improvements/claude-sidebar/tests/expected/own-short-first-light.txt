@@ -1,0 +1,12 @@
+Overview  List   For you 11
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ Needs you signup-form        14m
+   Should a wrong email block the
+   form, or only warn?
+ Needs you changelog-script    1m
+   permission
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ ↓ 3 finished, 5 more below
+
+ n next who needs you
+ f whole window        2 put away

@@ -1656,7 +1656,7 @@ def overview(c, f, t=0, cursor=None, top=0, less=0):
                 break
         else:
             second = 0                                       # it scrolls: a row more for a whole name costs nothing then
-    c.level = c.way = lv
+    c.level = lv
 
     def short(page, id, y, room):
         """A Claude that needs you whose card the lower edge cuts, and those after it: the short form, where it fits in the rows that
@@ -1667,6 +1667,7 @@ def overview(c, f, t=0, cursor=None, top=0, less=0):
         a = next((a for a in f.shown if a["id"] == id and a["state"] == "needs"), None)
         return next((short_card(page, y, a, most) for most in (2, 1) if a and short_card(dry, 0, a, most) <= room), 0)
     end = scrolled(c, f, lambda page: compose(page, f, lv, second, t, cursor, names), 1, limit, cursor, top, whole=False, short=short)
+    c.way = (lv, min(names, c.wanted))                       # how far it gave way, and how many long names have a row for themselves
     if f.usage and (reserve or low - end >= 12) and end + 1 + usage_rows(f) <= low:
         end += 1 + usage_block(c, 1, end + 1, c.cols - 2, f)
     c.end, c.low = end, low
@@ -1720,16 +1721,20 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0, whole=True, short=Non
     c.top, c.shown, c.most, c.spans = top, at, most, []
     high, low = first + (1 if said and at > 0 else 0), limit - (1 if said and at < most else 0)          # the rows that show the list itself
     above, below, partly = [], [], []                        # what is shown in part is in none of them: a row says "more above" then
+    measure = Dry(c)
+    shorter = lambda y0, what: bool(short) and y0 >= high and short(measure, what, y0, low - y0) > 0        # the lower edge cuts it, and its shorter form fits there
     for y0, y1, what in ((y0 - at, y1 - at, what) for y0, y1, what in spans):
         if y1 <= high or y0 >= low:
             (above if y1 <= high else below).append(what)
-        elif (y0 >= high and y1 <= low) or y1 - y0 > low - high or what == cursor:
+        elif (y0 >= high and y1 <= low) or what == cursor or (y1 - y0 > low - high and not shorter(y0, what)):
             c.spans.append((y0, y1, what))
         else:
             partly.append((y0, y1, what))
     if not c.spans and partly:                               # nothing is in view whole: the one that starts in view is shown as far as it
-        one = partly.pop() if partly[-1][0] >= high else partly.pop(0)      # goes, and at the end of the list the end of the last one
-        c.spans.append(one)
+        one = partly[-1] if partly[-1][0] >= high else partly[0]            # goes, and at the end of the list the end of the last one.
+        if not shorter(one[0], one[2]):                      # But in a shorter form it is whole, and that comes first
+            partly.remove(one)
+            c.spans.append(one)
     c.part = sum(y0 < high or y1 > low for y0, y1, _ in c.spans)
     for y0, y1, what in partly:
         c.cells[max(y0, high):min(y1, low)] = [c.blank() for _ in range(max(y0, high), min(y1, low))]
@@ -1755,6 +1760,11 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0, whole=True, short=Non
     claudes = {a["id"]: "" if a["state"] == "needs" and a["away"] else a["state"] for a in f.all}
     for edge, arrow, where, out in ([(first, "↑", "above", above)] * (at > 0) + [(limit - 1, "↓", "below", below)] * (at < most)) * said:
         c.edges += 1
+        if where == "below" and c.short and not out:         # nothing is out of sight but the rest of the cards that stand here in the short
+            words = "↓ whole card%s" % ("s" if len(c.short) > 1 else "")                # form: quietly, so that it does not read as if
+            c.cells[edge] = c.blank()                        # somebody else were waiting further down
+            c.put(1, edge, next((form for form in (words + " below", words) if len(form) <= c.cols - 2), "↓ more"), fg="QUIET_TEXT")
+            continue
         out = [what for what in dict.fromkeys(out) if whole or what in claudes]
         states = [claudes[what] for what in out if what in claudes]
         word = next((state for state in ("needs", "done") if state in states), None)
@@ -2269,11 +2279,12 @@ def picture(moment, cols, rows, view="overview", theme="dark", motion="lively", 
         if not f.keyboard and f.prefix and not instead_lines(f, c.cols) and c.end >= c.low:
             # The keyboard is elsewhere: the foot has a third row, which stands where the free row above the keys was, and the list
             # reaches down to it. A free row above the three is wanted, but it is the first thing to go when rows are short: the
-            # list gets one row less only where it then gives way no further, shows the same things, each whole, and still says what is out of sight.
+            # list gets one row less only where it then gives way no further, gives every long name the row it had, shows the same
+            # things, each whole and none in a shorter form than before, and still says what is out of sight.
             freer = Screen(c.cols, c.rows, c.look, c.motion, c.round)
             freer.follow, freer.hold = c.follow, c.hold
             draw(freer, 1)
-            if (freer.way, freer.edges, freer.part) == (c.way, c.edges, 0) and {what for _, _, what in freer.spans} == {what for _, _, what in c.spans}:
+            if (freer.way, freer.edges, freer.part, freer.short) == (c.way, c.edges, 0, c.short) and {what for _, _, what in freer.spans} == {what for _, _, what in c.spans}:
                 c = freer
     c.window(c.rows)
     top_bar(c, None if stopped(moment) else f, view)
