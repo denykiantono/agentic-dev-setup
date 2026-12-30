@@ -2224,7 +2224,8 @@ class Sidebar:
         self.asking, self.by_mouse = None, False
         self.typing, self.pasting = None, False         # the note that you type
         self.note, self.note_until = "", 0.0
-        self.known, self.told, self.alerts, self.alerted, self.looking = None, {}, [], 0.0, True
+        self.known, self.told, self.alerts, self.alerted = None, {}, [], 0.0
+        self.looking = None                     # whether you are in this window, or None before the first look that tmux answered
         self.unproven = {}                      # who should wait for a limit but does not say so, and since when
         self.later, self.once = {}, {}          # figures that do something once: kept until you look, and those that do it now, since when (None: its first picture is still to come)
         self.used, self.kept_used = 0, 0        # when this terminal was last used, and what the store says about it
@@ -2522,6 +2523,18 @@ class Sidebar:
         if self.at_desks:           # they have no rows, and the list can be the sidebar again already: the next picture with rows selects it
             self.meant = self.meant or next(iter(names), "")
         self.by_mouse = False
+
+    def found_keyboard(self, size):
+        """tmux tells a program that the keyboard came, not that it is there already: after a reload with the keyboard in the list, the new list
+        would take it to be in your page, and what you type for Claude would be keys of the list. While you are in another app or window it is
+        not here yet: tmux says so when you come back. Returns whether this is settled: a tmux that did not answer is asked again."""
+        if self.frame.on and not self.keyboard:
+            if self.looking is None:
+                return False
+            if self.looking and self.frame.ask(self.frame.pane, "#{pane_active}") == "1":
+                self.picture(*size)             # a row can only be chosen once it is known which rows there are
+                self.start_keyboard()
+        return True
 
     def leave(self):
         self.cursor = self.asking = self.meant = None
@@ -2913,23 +2926,12 @@ class Sidebar:
         try:
             tty.setraw(fd)
             write("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[?2004h\x1b]2;Claude sidebar\x07" + ("\x1b[?1004h" if self.frame.on else ""))
-            # tmux tells a program that the keyboard came, not that it is there already: after a reload with the keyboard in the list, the
-            # new list would take it to be in your page, and what you type for Claude would be keys of the list. While you are in another app
-            # or window it is not here yet: tmux says so when you come back.
-            there = False
-            try:
-                if self.frame.on and self.frame.ask(self.frame.pane, "#{pane_active}") == "1":
-                    self.refresh()
-                    there = self.looking
-                    if there:
-                        self.picture(*os.get_terminal_size(fd))       # a row can only be chosen once it is known which rows there are
-                        self.start_keyboard()
-            except Exception:
-                self.keyboard = self.keyboard or there
+            settled = False
             while not ending:
                 if time.monotonic() >= self.due:
                     try:
                         self.refresh()
+                        settled = settled or self.found_keyboard(os.get_terminal_size(fd))
                     except Exception:           # for example a tmux that does not answer in time. The next look is a second later
                         pass
                     changed = True

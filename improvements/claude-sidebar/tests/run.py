@@ -6461,15 +6461,31 @@ def whole(w):
     until(lambda: "Needs you" not in w.left(), 2)
     w.check("the same after a reload of the sidebar while the keyboard is in it", lambda: narrow() and "Needs you" in w.left() and w.in_sidebar() and w.selected() and "keys to this list" not in w.left(), 6)
     # While you are in another app, or in another window with the sidebar, a new list does not have your keyboard yet
+    def new_list(name, late=0):
+        """Start the list again with a stand-in for tmux that notes every look, which is two questions about when a terminal was last used, and
+        that can leave the first of them without an answer. Then wait until its second look is over: a row that is chosen late would be seen too."""
+        place = w.home / "looks" / name
+        place.mkdir(parents=True)
+        (place / "asked").write_text("")
+        (place / "tmux").write_text(f"#!/bin/sh\ncase \"$*\" in *client_activity*) echo look >> {place}/asked; [ $(wc -l < {place}/asked) -gt {late} ] || exec sleep 7;; esac\nexec {shlex.quote(TMUX)} \"$@\"\n")
+        (place / "tmux").chmod(0o755)
+        subprocess.run([w.program, "reload"], env=dict(w.env, PATH=str(place) + os.pathsep + w.env["PATH"]))         # tmux gives a new pane the PATH of the command that made it
+        w.wait_for("two looks of a new list", lambda: (place / "asked").read_text().count("look") >= 5 + late and "Needs you" in w.left(), 25)
+        return bool(w.selected()), "keys to this list" in w.left()
     w.type("\x1b[O")
     until(lambda: not w.focused() and not w.selected())
+    away = new_list("away")
+    w.type("\x1b[I")
+    w.check("a list that starts while you are in another app shows no row of the keyboard until you come back", lambda: away == (False, True) and w.selected() and "keys to this list" not in w.left())
+    w.same("one whose first look got no answer from tmux finds that the keyboard is in it with a later look", (new_list("late", 1), w.in_sidebar()), ((True, False), True))
+    w.type("\x1b[O")
+    until(lambda: not w.focused() and not w.selected())
+    w.same("and does not take it to be there while you are in another app", new_list("away-late", 1), (False, True))
+    w.type("\x1b[I")
+    until(w.selected)
     subprocess.run([w.program, "reload"], env=w.env)
     until(lambda: "Needs you" not in w.left(), 2)
-    until(lambda: "Needs you" in w.left())
-    time.sleep(1.2)                     # its second look is over by then: a row that is chosen late would be seen too
-    away = bool(w.selected()), "keys to this list" in w.left()
-    w.type("\x1b[I")
-    w.check("a list that starts while you are in another app shows no row of the keyboard until you come back", lambda: away == (False, True) and w.selected() and "keys to this list" not in w.left(), 4)
+    w.wait_for("a list that asks tmux itself again", lambda: "Needs you" in w.left() and w.selected())
     w.back()
 
     # only the Claude in the tab behind the whole window waits
