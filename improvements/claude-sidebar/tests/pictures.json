@@ -85,7 +85,11 @@
   "own-list-keys-light": {"moment": "ordinary", "options": ["--view", "list", "--cursor", "%1", "--theme", "light"]},
   "own-list-keys-none": {"moment": "ordinary", "options": ["--view", "list", "--cursor", "%5", "--theme", "none"]},
   "own-list-keys-tab": {"moment": "ordinary", "options": ["--view", "list", "--cursor", "$1:@3"]},
-  "own-list-keys-busy-plain": {"moment": "busy", "options": ["--view", "list", "--cursor", "%8", "--theme", "plain"]}
+  "own-list-keys-busy-plain": {"moment": "busy", "options": ["--view", "list", "--cursor", "%8", "--theme", "plain"]},
+  "own-no-keyboard-free-row": {"moment": "limit", "options": ["--size", "34x43"], "set": {"keyboard": false}},
+  "own-no-keyboard-free-row-low": {"moment": "ordinary", "options": ["--size", "34x24", "--frame", "4"], "set": {"keyboard": false}},
+  "own-no-keyboard-no-free-row": {"moment": "back", "options": ["--size", "34x44", "--frame", "4"], "set": {"keyboard": false}},
+  "own-keys-wider": {"moment": "busy", "options": ["--size", "46x47", "--frame", "4", "--cursor", "%8"]}
  },
  "frames": {
   "side-overview-ordinary-anim": {"moment": "ordinary", "frames": 8},

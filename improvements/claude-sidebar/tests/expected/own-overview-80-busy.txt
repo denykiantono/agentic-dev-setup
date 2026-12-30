@@ -44,4 +44,4 @@
 
 
  n next who needs you
- f whole window                                                      2 put away
+ v next view  f whole window                                         2 put away

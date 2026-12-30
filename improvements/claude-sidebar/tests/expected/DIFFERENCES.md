@@ -52,5 +52,8 @@ the kind of work `think`, a Claude that needs you in the short form of a row, wh
 keyboard on a row of the List that does not need you (`own-list-keys`, in light, without colour, on a tab without a Claude, and
 `own-list-plain` and `own-list-keys-busy-plain` in the terminal's own colours): a bar down the left edge of that row, in the colour
 of the word `here`. The design's one List with the keyboard in it, `side-list-busy`, is a list without cards in the dark look: there
-the band stands on the panel's own ground, and it stays as the design has it, without the bar. Both are on the plan's list of
-differences of 29 and 30 Dec 2026, not yet seen by the person.
+the band stands on the panel's own ground, and it stays as the design has it, without the bar. And the last rows: with the keyboard
+elsewhere, a free row above the three of them where the list can spare one (`own-no-keyboard-free-row`, `-low`) and none where it
+cannot (`own-no-keyboard-no-free-row`); the keys for the next view and the whole window wherever one fits in its place
+(`own-keys-wider`, `own-overview-80-busy`, `own-needs-cursor`). The design's panes of 34 columns keep their last rows. All of these
+are on the plan's list of differences of 29 and 30 Dec 2026, not yet seen by the person.

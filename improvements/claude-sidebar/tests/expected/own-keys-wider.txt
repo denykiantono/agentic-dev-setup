@@ -1,0 +1,47 @@
+Overview  List   For you 11           15:12
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+  █       Needs you question
+  █▐▛███▜▌ signup-form                    14m
+  ▀▜█████▛ Should a wrong email block the
+    ▌▌ ▐▐  form, or only warn?
+ “check the email before the form is sent”
+ customer-portal-frontend
+
+  █       Needs you permission
+  █▐▛███▜▌ changelog-script                1m
+  ▀▜█████▛ Allow this command?
+    ▌▌ ▐▐  git log v2.3.0..v2.4.0
+ “try the script on the last three releases”
+ docs-site
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ Finished  rust-practice                  25m
+   not checked  1 file +140 −0
+   “ten short exercises on lifetimes”
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ ▗▀▀▀▀▀▖   Finished · not checked
+ ▟▙███▟▙██ dark-mode                       9m
+ ▝▛▛▀▜▜▘▀▀ 11 files  +340 −85
+
+ You asked add a dark theme that follows the
+           system
+ It did    The portal now follows the system
+           theme.
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ Finished  architecture-overview-page      6m
+   not checked  2 files +96 −0
+   “one page that explains the services”
+
+ Working   password-reset                 41m
+   quiet for 12m · writing tests · 5 of 7
+   “add the reset link and its tests”
+ Working   rate-limiter               here 3m
+   running tests · 1 of 4
+   same folder as price-rounding
+   “limit each key to 100 requests a minute”
+
+
+
+ ↓ 3 Claudes below
+
+ n next who needs you  d changes
+ x checked  v next view  f whole window

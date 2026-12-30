@@ -4836,6 +4836,61 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
            keys_, {"one put away, nobody needs you": [["t note", "v next view"], ["f whole window", "1 put away"]], "one put away, one needs you": [["n next who needs you"], ["f whole window", "1 put away"]],
                    "nobody put away": [["t note", "v next view"], ["f whole window"]]})
 
+    # the last rows: the same order of keys everywhere, and the two that work everywhere wherever they fit
+    disorder, left_out, states, more = [], [], 0, 0
+    for name in ("one", "ordinary", "busy", "quiet", "limit", "back"):
+        for view in ("overview", "list", "foryou"):
+            things = [None] + v.picture(kept(name), 34, 200, view, "dark", "still").order
+            for cols in (34, 35, 36, 41, 46, 52, 60):
+                for cursor in things:
+                    c = v.picture(kept(name), cols, 47, view, "dark", "still", 0, cursor)
+                    text, found = c.text(), sorted((y, x0, what[4:]) for y, x0, _, what in c.spots if what.startswith("key-"))
+                    keys_, states = [key for _, _, key in found], states + 1
+                    disorder += [(name, view, cols, cursor, keys_)] * (keys_ != sorted(keys_, key="ndxtvf".index) or len(set(keys_)) != len(keys_))
+                    more += cols > 34 and len(keys_) > 3
+                    for key, word in (("v", "next view"), ("f", "whole window")):
+                        for y in (45, 46) if key not in keys_ else ():
+                            line = re.sub(r" {2,}\d+ put away$", "", text[y].rstrip())
+                            end = cols - 1 - (len(text[y].rstrip()) - len(line) if line != text[y].rstrip() else 0)
+                            before, after = [k for yy, _, k in found if yy < y], [k for yy, _, k in found if yy > y]
+                            fits = len(line) + 2 + 2 + len(word) <= end and all("ndxtvf".index(k) < "ndxtvf".index(key) for k in before) and all("ndxtvf".index(k) > "ndxtvf".index(key) for k in after)
+                            left_out += [(name, view, cols, cursor, key, text[45:])] * fits
+    w.record(not disorder and states > 500, f"in {states} pictures of every view, with the keyboard on each thing and on none, at 34 to 60 columns, the keys of the last rows stand in the one order n d x t v f", "\n".join(map(str, disorder[:6])))
+    w.record(not left_out and more > 50, f"and the keys for the next view and the whole window, which work everywhere, are offered wherever one fits in its place in the long words: {more} wider panes have a key more for it",
+             "\n".join(map(str, left_out[:6])))
+    w.same("the pane of 34 columns keeps the last rows of the approved pictures: a row that is selected has no room for the fifth key, and beside the count of the ones put away there is none for the next view",
+           [[line.strip() for line in v.picture(kept(name), 34, 47, "overview", "dark", "still", 0, cursor).text()[-2:]] for name, cursor in (("ordinary", "%6"), ("busy", None))],
+           [["n next who needs you  d changes", "x done with it  f whole window"], ["n next who needs you", "f whole window        2 put away"]])
+
+    # the keyboard is elsewhere: three last rows, and a free row above them while that costs nothing but rows that can be spared
+    elsewhere = lambda name: dict(kept(name), keyboard=False)
+    seen_ = lambda c: sorted({what for _, _, what in c.spans})
+    for name, rows in (("limit", 43), ("back", 43), ("ordinary", 24)):
+        away_, with_keys = (v.picture(data, 34, rows, "overview", "dark", "still") for data in (elsewhere(name), kept(name)))
+        text = away_.text()
+        w.same(f"with the keyboard elsewhere a free row stands above the three last rows, and the list above it gives way no further and shows the same Claudes as with the keyboard in it: {name} at 34x{rows}",
+               (text[rows - 4].strip(), text[rows - 3].strip(), bool(text[rows - 5].strip()), away_.level, seen_(away_)), ("", "Ctrl-b a  keys to this list", True, with_keys.level, seen_(with_keys)))
+    levels = {rows: (v.picture(elsewhere("back"), 34, rows, "overview", "dark", "still").level, v.picture(kept("back"), 34, rows, "overview", "dark", "still").level,
+                     v.picture(elsewhere("back"), 34, rows, "overview", "dark", "still").text()[rows - 4].strip()[:9]) for rows in (43, 44)}
+    w.same("that free row is the first thing to go: where the list would have to give way a step further for it, the three rows stand right under the list", levels, {43: (2, 2, ""), 44: (1, 1, "“one page")})
+    wrong, free, tight = [], 0, 0
+    for name in ("one", "ordinary", "busy", "quiet", "limit", "back"):
+        for view in ("overview", "list", "foryou"):
+            for cols in (34, 26, 48):
+                for rows in [rows for rows in range(12, 61) if rows != 24]:          # at 24 rows the room for the usage begins: a pane of 23 is not the same list with a row less
+                    a, b, c = (v.picture(data, cols, size, view, "dark", "still") for data, size in ((elsewhere(name), rows), (kept(name), rows), (kept(name), rows - 1)))
+                    text = a.text()
+                    roomy = not b.text()[rows - 4].strip()
+                    up, down = (any(line.startswith(" " + arrow) for line in c.text()) for arrow in "↑↓")
+                    spared = roomy or (b.way == c.way and seen_(b) == seen_(c) and all(y0 >= (1 if view == "overview" else 2) + up and y1 <= rows - 4 - down for y0, y1, _ in c.spans) and sum(bool(re.match(" [↑↓]", line)) for line in b.text()) == sum(bool(re.match(" [↑↓]", line)) for line in c.text()))
+                    like = b.text()[1:rows - 3] if roomy or not spared else c.text()[1:rows - 4] + [""]
+                    free, tight = free + spared, tight + (not spared)
+                    bad = [what for what, is_ in (("the row of the prefix", not text[rows - 3].startswith(" Ctrl-b ")), ("a free row", bool(text[rows - 4].strip()) == spared),
+                                                  ("the list", [line.rstrip() for line in text[1:rows - 3]] != [line.rstrip() for line in like])) if is_]
+                    wrong += [(name, view, cols, rows, bad)] * bool(bad)
+    w.record(not wrong and free > 800 and tight > 100, f"so it is in every view, at 12 to 60 rows: in {free} pictures the three last rows have a free row above them, over the list as a pane with one row less shows it, "
+             f"and in {tight} they have none, because the list would then give way further, show less, or show a thing in part", "\n".join(map(str, wrong[:8])))
+
 
 def pictures(w):
     """The new look. The installed program draws made-up moments once, without tmux; the pictures are compared with the stored ones, which
@@ -4948,7 +5003,7 @@ def pictures(w):
     under = [line for line in words_of(on) if re.search(r"^▌ ?(It did|Open|Branch) ", line)]
     w.same("under its request stand what it did, what is open and its branch", [re.search(r"^▌ ?(It did|Open|Branch) ", line)[1] for line in under], ["It did", "Open", "Branch"])
     w.record("Read the retry code" in " ".join(words_of(on)) and "Write the test" in " ".join(words_of(on)) and "retry-fix" in " ".join(words_of(on)), "with what is stored about them", "\n".join(words_of(on)))
-    w.same("and the foot offers no key that would put it away", [line.strip() for line in text[-2:]], ["n next who needs you", "f whole window"])
+    w.same("and the foot offers no key that would put it away, but the one for the next view, which works there too", [line.strip() for line in text[-2:]], ["n next who needs you", "v next view  f whole window"])
     w.same("while on a row of finished work it does", [line.strip() for line in card(47, "%4")[2][-2:]], ["n next who needs you  d changes", "x checked  f whole window"])
 
     # long things

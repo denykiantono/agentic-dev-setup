@@ -342,7 +342,9 @@ class Screen:
         self.order = []                                  # every thing of the list from top to bottom, also what is out of sight
         self.follow = None                               # the thing that has to be in sight although the keyboard is not on it
         self.hold = True                                 # what the keyboard is on has to be in sight too
-        self.level = self.end = self.top = self.shown = self.most = 0
+        self.level = self.end = self.top = self.shown = self.most = self.low = 0
+        self.edges = self.part = 0                       # the rows that say what is out of sight, and the things that are shown in part
+        self.way = None                                  # how the view gave way to fit: two pictures with the same value differ only in rows that can be spared
         self.step = 3                                    # how many rows one step of the wheel moves
 
     def blank(self):
@@ -951,6 +953,7 @@ def rest_sign(c):
 KEY = {k: (k, word, short) for k, word, short in (("n", "next who needs you", "needs you"), ("d", "changes", "changes"), ("x", "done with it", "done"), ("v", "next view", "view"),
                                                   ("f", "whole window", "window"), ("t", "note", "note"))}
 NARROW = ("f", "back to the sidebar", "sidebar")
+KEY_ORDER = "ndxtvf"                    # the keys of the last rows stand in this order, in every view and every state
 CHECKED, BACK, CLOSE = ("x", "checked", "checked"), ("x", "bring it back", "back"), ("x", "done with it", "done")
 
 
@@ -983,10 +986,21 @@ def foot(c, f, first, second=(), right=""):
         c.right(c.cols - 1, last, right, fg="QUIET_TEXT")
         c.spots.append((last, c.cols - 1 - len(right), c.cols - 1, "put-away"))
         end -= len(right) + 2
-    first, second = ([NARROW if one == "f" and f.whole else one for one in line] for line in (first, second))      # a window too small for desks
-    keys(c, last - 1 if second else last, first, bright=f.keyboard, end=c.cols - 1 if second else end)
-    if second:
-        keys(c, last, second, bright=f.keyboard, end=end)
+    lines = [[NARROW if one == "f" and f.whole else KEY[one] if isinstance(one, str) else one for one in line] for line in (first, second) if line]     # a window too small for desks
+    ends = [c.cols - 1] * (len(lines) - 1) + [end]
+    full = lambda line: 1 + sum(len(one[0]) + 1 + len(one[1]) for one in line) + 2 * (len(line) - 1)
+    for key in "vf":                                         # the two keys that work everywhere are offered wherever one fits in its place
+        if any(one[0] == key for line in lines for one in line):                # with the long words: a later line first
+            continue
+        for i in reversed(range(len(lines))):
+            before = [one for one in lines[i] if KEY_ORDER.index(one[0]) < KEY_ORDER.index(key)]
+            longer = before + [NARROW if key == "f" and f.whole else KEY[key]] + lines[i][len(before):]
+            if all(KEY_ORDER.index(one[0]) < KEY_ORDER.index(key) for line in lines[:i] for one in line) \
+                    and all(KEY_ORDER.index(one[0]) > KEY_ORDER.index(key) for line in lines[i + 1:] for one in line) and full(longer) <= ends[i]:
+                lines[i] = longer
+                break
+    for i, line in enumerate(lines):
+        keys(c, last - (len(lines) - 1 - i), line, bright=f.keyboard, end=ends[i])
 
 
 def instead_lines(f, cols):
@@ -1614,19 +1628,20 @@ def overview_keys(f, cursor=None):
     offered only while someone does, also with Claudes put away: else the keys are those of a moment without them."""
     under = next((a for a in f.shown if a["id"] == cursor), None)
     if under:
-        return (["n"], ["f"], "") if under["state"] == "needs" else (["n", "d"], [CHECKED if under["state"] == "done" else "x", "f"], "")
+        return (["n"], ["v", "f"], "") if under["state"] == "needs" else (["n", "d"], [CHECKED if under["state"] == "done" else "x", "f"], "")
     needs = any(a["state"] == "needs" for a in f.shown)
     if f.hidden:                                             # the count of put-away rows stands at the end of the last line
         return (["n"], ["f"], "%d put away" % len(f.hidden)) if needs else (["t", "v"], ["f"], "%d put away" % len(f.hidden))
     return (["n"], ["v", "f"], "") if needs else (["t", "v"], ["f"], "")
 
 
-def overview(c, f, t=0, cursor=None, top=0):
+def overview(c, f, t=0, cursor=None, top=0, less=0):
     """The first view, in the order of need: (after a break: a heading), who needs you, the short "For you" block, finished and not
     checked, working, the rest. The first way of giving way that fits is used; when none does, the rows scroll. Usage is drawn when
-    the limit is near or reached, or when a quarter of the column would stay empty; it follows the content after one blank row."""
+    the limit is near or reached, or when a quarter of the column would stay empty; it follows the content after one blank row.
+    less: so many rows fewer for all of that, above the foot."""
     rows, said = c.rows, instead_lines(f, c.cols)
-    low = rows - 1 - max(2, len(said))                       # the row after the last one of the list: a blank row, then the foot or what stands in its place
+    low = rows - 1 - max(2, len(said)) - less                # the row after the last one of the list: a blank row, then the foot or what stands in its place
     reserve = 1 + usage_rows(f) if f.near_limit and rows >= 24 else 0
     limit = max(low - reserve, 2)
     n, dry = len(f.shown), Dry(c)
@@ -1641,7 +1656,7 @@ def overview(c, f, t=0, cursor=None, top=0):
                 break
         else:
             second = 0                                       # it scrolls: a row more for a whole name costs nothing then
-    c.level = lv
+    c.level = c.way = lv
 
     def short(page, id, y, room):
         """A Claude that needs you whose card the lower edge cuts, and those after it: the short form, where it fits in the rows that
@@ -1654,7 +1669,7 @@ def overview(c, f, t=0, cursor=None, top=0):
     end = scrolled(c, f, lambda page: compose(page, f, lv, second, t, cursor, names), 1, limit, cursor, top, whole=False, short=short)
     if f.usage and (reserve or low - end >= 12) and end + 1 + usage_rows(f) <= low:
         end += 1 + usage_block(c, 1, end + 1, c.cols - 2, f)
-    c.end = end
+    c.end, c.low = end, low
     if not instead(c, f, said):
         foot(c, f, *overview_keys(f, cursor))
 
@@ -1715,6 +1730,7 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0, whole=True, short=Non
     if not c.spans and partly:                               # nothing is in view whole: the one that starts in view is shown as far as it
         one = partly.pop() if partly[-1][0] >= high else partly.pop(0)      # goes, and at the end of the list the end of the last one
         c.spans.append(one)
+    c.part = sum(y0 < high or y1 > low for y0, y1, _ in c.spans)
     for y0, y1, what in partly:
         c.cells[max(y0, high):min(y1, low)] = [c.blank() for _ in range(max(y0, high), min(y1, low))]
         above.append(what) if y0 < high else below.insert(0, what)           # the lower edge cuts one thing at most, and that one comes before all below
@@ -1738,6 +1754,7 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0, whole=True, short=Non
             c.cells[y - step] = [(half, cell[2], c.bg, "") if cell[2] != c.bg else cell for cell in gap]
     claudes = {a["id"]: "" if a["state"] == "needs" and a["away"] else a["state"] for a in f.all}
     for edge, arrow, where, out in ([(first, "↑", "above", above)] * (at > 0) + [(limit - 1, "↓", "below", below)] * (at < most)) * said:
+        c.edges += 1
         out = [what for what in dict.fromkeys(out) if whole or what in claudes]
         states = [claudes[what] for what in out if what in claudes]
         word = next((state for state in ("needs", "done") if state in states), None)
@@ -1869,14 +1886,15 @@ def list_rows(c, f, air=1, cursor=None, asked=2):
     return (y - 1 if roomy else y - air) if f.sessions else y - 1         # a card brings its lower half row
 
 
-def list_view(c, f, cursor=None, top=0):
-    """The List. When it is too long, requests go to one line, then the blank rows between the projects go, and then it scrolls."""
+def list_view(c, f, cursor=None, top=0, less=0):
+    """The List. When it is too long, requests go to one line, then the blank rows between the projects go, and then it scrolls.
+    less: so many rows fewer for it, above the foot."""
     said, dry = instead_lines(f, c.cols), Dry(c)
-    limit = max(c.rows - 1 - max(2, len(said)), 3)
+    limit = max(c.rows - 1 - max(2, len(said)) - less, 3)
     for air, asked in ((1, 2), (1, 1), (0, 1)):
         if list_rows(dry, f, air, cursor, asked) <= limit:
             break
-    c.end = scrolled(c, f, lambda page: list_rows(page, f, air, cursor, asked), 2, limit, cursor, top)
+    c.end, c.low, c.way = scrolled(c, f, lambda page: list_rows(page, f, air, cursor, asked), 2, limit, cursor, top), limit, (air, asked)
     if instead(c, f, said):
         return
     under = next((a for a in f.all if a["id"] == cursor), None)
@@ -1993,13 +2011,14 @@ def for_you_sections(c, x, y, w, f, gap=1, waiting=True, desks=False, cursor=Non
     return y + gap + 1
 
 
-def foryou_view(c, f, cursor=None, top=0):
+def foryou_view(c, f, cursor=None, top=0, less=0):
     """One list over all Claudes that outlives their tabs. The keys say what they act on. The last line, which says how many were done
-    today, is there where the whole list fits: in a list that scrolls, a row would say "more below" for that line alone."""
+    today, is there where the whole list fits: in a list that scrolls, a row would say "more below" for that line alone.
+    less: so many rows fewer for it, above the foot."""
     said = instead_lines(f, c.cols)
-    limit = max(c.rows - 1 - max(2, len(said)), 3)
+    limit = max(c.rows - 1 - max(2, len(said)) - less, 3)
     today = for_you_sections(Dry(c), 1, 2, c.cols - 2, f, cursor=cursor) <= limit
-    c.end = scrolled(c, f, lambda page: for_you_sections(page, 1, 2, c.cols - 2, f, cursor=cursor, today=today), 2, limit, cursor, top)
+    c.end, c.low, c.way = scrolled(c, f, lambda page: for_you_sections(page, 1, 2, c.cols - 2, f, cursor=cursor, today=today), 2, limit, cursor, top), limit, today
     if instead(c, f, said):
         return
     if cursor and any(it["id"] == cursor for it in f.work):
@@ -2243,12 +2262,19 @@ def picture(moment, cols, rows, view="overview", theme="dark", motion="lively", 
         instead(c, f)
     elif whole:
         whole_window(c, f, frame, top)
-    elif view == "list":
-        list_view(c, f, cursor, top)
-    elif view == "foryou":
-        foryou_view(c, f, cursor, top)
     else:
-        overview(c, f, frame, cursor, top)
+        draw = {"list": lambda page, less: list_view(page, f, cursor, top, less), "foryou": lambda page, less: foryou_view(page, f, cursor, top, less)}.get(
+            view, lambda page, less: overview(page, f, frame, cursor, top, less))
+        draw(c, 0)
+        if not f.keyboard and f.prefix and not instead_lines(f, c.cols) and c.end >= c.low:
+            # The keyboard is elsewhere: the foot has a third row, which stands where the free row above the keys was, and the list
+            # reaches down to it. A free row above the three is wanted, but it is the first thing to go when rows are short: the
+            # list gets one row less only where it then gives way no further, shows the same things, each whole, and still says what is out of sight.
+            freer = Screen(c.cols, c.rows, c.look, c.motion, c.round)
+            freer.follow, freer.hold = c.follow, c.hold
+            draw(freer, 1)
+            if (freer.way, freer.edges, freer.part) == (c.way, c.edges, 0) and {what for _, _, what in freer.spans} == {what for _, _, what in c.spans}:
+                c = freer
     c.window(c.rows)
     top_bar(c, None if stopped(moment) else f, view)
     if not header:
