@@ -81,6 +81,24 @@ def ghostty_terminfo(home):
     return f"{home}/terminfo"
 
 
+def family(pids):
+    """These processes and everything that they started, however far down, as numbers. Without ps only they themselves."""
+    found, children = {int(pid) for pid in pids}, {}
+    try:
+        table = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid="], capture_output=True, text=True, timeout=15).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return found
+    for line in table.splitlines():
+        if len(line.split()) == 2:
+            children.setdefault(int(line.split()[1]), []).append(int(line.split()[0]))
+    look = list(found)
+    while look:
+        fresh = [pid for pid in children.get(look.pop(), ()) if pid not in found]
+        found.update(fresh)
+        look += fresh
+    return found
+
+
 class Window:
     """A simulated Ghostty window: your tmux ("inner"), the sidebar's frame, and the terminal itself ("term")."""
 
@@ -100,24 +118,22 @@ class Window:
     def frame(self, *args): return self.tmux("frame", *args)
     def term(self, *args): return self.tmux("term", *args)
 
-    def close(self):
+    def close(self, wait=16):
         """Stop every server that was asked for anything, also one whose name a group has put another in the place of. And wait for what ran in
-        them: a list stores something when it ends, and would make its folder again after that was removed."""
-        ran = []
+        them: a list stores something when it ends, and would make its folder again after that was removed. The process of a pane is often
+        only the shell around the program, which ends at once, so everything that those started is waited for too. A list has 13 seconds
+        for its last steps before it is ended by force."""
+        ran = set()
         for server in sorted(self.started):
             try:
-                for what in (("list-panes", "-a", "-F", "#{pane_pid}"), ("kill-server",)):
-                    ran += subprocess.run([TMUX, "-L", server, *what], env=self.env, capture_output=True, text=True, timeout=15).stdout.split()
+                ran |= family(subprocess.run([TMUX, "-L", server, "list-panes", "-a", "-F", "#{pane_pid}"], env=self.env, capture_output=True, text=True, timeout=15).stdout.split())
+                subprocess.run([TMUX, "-L", server, "kill-server"], env=self.env, capture_output=True, timeout=15)
             except subprocess.TimeoutExpired:
                 pass                        # the others have to go all the same
-
-        def there(pid):
-            try:
-                os.kill(int(pid), 0)
-            except OSError:
-                return False
-            return True
-        until(lambda: not any(map(there, ran)), 5)
+        until(lambda: not any(map(alive, ran)), wait)
+        left = sorted(pid for pid in ran if alive(pid))
+        self.record(not left, "what ran in the terminals of this group ended with them",
+                    subprocess.run(["ps", "-o", "pid=", "-o", "args=", "-p", ",".join(map(str, left))], capture_output=True, text=True).stdout.strip()[:2000] if left else "")
 
     # ---- set up
 
@@ -5313,6 +5329,27 @@ def pictures(w):
     finally:
         v.Screen.put = put
     w.same("on a low and wide window nothing is written over a desk while a note or a question stands under it, and without them the desks out of sight are told of", (over[:6], told[:6]), ([], []))
+    # What a question, a note or a sentence under the desks does to them: lower, never taller, and the same desks as long as each can have six rows
+    desks_of = lambda c: {what: y1 - y0 for y0, y1, what in c.spans if what.startswith("%") or what == "put-away"}
+    taller, gone, untold, lower = [], [], [], 0
+    for which in ("busy", "ordinary", "limit"):
+        for cols in (90, 110, 163, 200):
+            for rows in range(12, 61):
+                calm = v.picture(with_(which), cols, rows, "overview", "dark", "still", 0)
+                for more in ({"asking": asked}, {"typing": "a long note " * 14}, {"note": "It still needs an answer."}):
+                    data = with_(which, **more)
+                    data["agents"] = [a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"]]
+                    f, there = v.Facts(data, True), v.picture(with_(which, **more), cols, rows, "overview", "dark", "still", 0)
+                    was, now, total = desks_of(calm), desks_of(there), len(f.shown) + bool(f.hidden)
+                    free = rows - len(v.instead_lines(f, cols))             # the rows above what stands in the keys' place
+                    under = 3 if len(was) < total else 2 if f.usage and cols < 110 else 1          # who is out of sight, the usage, a free row
+                    floors = len({y0 for y0, _, what in calm.spans if what in was})
+                    taller += [(which, list(more)[0], cols, rows)] * any(high > was.get(what, 0) for what, high in now.items())
+                    gone += [(which, list(more)[0], cols, rows, len(was), len(now))] * (bool(floors) and (free - under - 2) // floors >= 6 and set(now) != set(was))
+                    lower += any(high < was[what] for what, high in now.items() if what in was)
+                    untold += [(which, list(more)[0], cols, rows)] * (len(now) < total and (max(y1 for _, y1, what in there.spans if what in now) <= free - 2 or max(now.values()) > 6) and "out of sight" not in " ".join(there.text()))
+    w.same(f"what stands under the desks makes none of them taller and takes none out of sight while each can have six rows: they only get lower ({lower} pictures), "
+           "and wherever a row is free above it, or a desk has more than six rows to give one, a row still says how many desks are out of sight", (taller[:6], gone[:6], untold[:6], lower > 200), ([], [], [], True))
 
     spilled = []
     for cols in (100, 110, 120, 142, 163):
@@ -5660,6 +5697,16 @@ def bar(w):
     w.open(cols=163, rows=48, **theirs(w))
     same_bar(w, v, "overview", "plain", "a window that is opened with a look chosen before has the bar in that look")
     w.check("and the line beside the list", lambda: {(sign, bg) for sign, _, bg, _ in line()} == {("│", "")})
+    # The list dresses the bar again when it starts, so the window above shows what the list did. What open itself tells tmux is read here:
+    # until the list has started, that is all there is.
+    given = {}
+    for look in ("dark", "light", "plain", "none"):
+        choose("theme", look)
+        told = w.ask_program("(setattr(m.subprocess, 'call', lambda args: print(json.dumps(args)) or 0), m.open_frame())").split("\n")[0]
+        args = json.loads(told) if told.startswith("[") else []
+        given[look] = tuple(next((args[i + 1] for i, word in enumerate(args[:-1]) if word == key and args[i - 1] != "-g"), None) for key in ("status-style", "pane-border-style", "pane-active-border-style"))
+    w.same("open itself gives a new window the bar and the line beside the list in the look that is chosen, before any list has started", given,
+           {look: (v.bar_style(look), v.border_style(look), v.border_style(look)) for look in given})
 
 
 def ends(w):
@@ -6947,8 +6994,8 @@ def run_group(name):
 def main(names):
     global ENV, TERMINFO
     # In /tmp because the path of a tmux socket has to be short, and a Mac's own temporary folder is not.
-    with tempfile.TemporaryDirectory(prefix="cst-", dir="/tmp") as folder:
-        folder = os.path.realpath(folder)
+    folder = os.path.realpath(tempfile.mkdtemp(prefix="cst-", dir="/tmp"))
+    try:
         ENV = make_home(folder + "/home")
         TERMINFO = ghostty_terminfo(folder)
         # Some groups ask the program inside this process: your home, your settings and your NO_COLOR are not theirs either.
@@ -6958,6 +7005,12 @@ def main(names):
         print(f"{subprocess.run([TMUX, '-V'], capture_output=True, text=True).stdout.strip()}, Python {sys.version.split()[0]}, {sys.platform}", flush=True)
         with ThreadPoolExecutor(min(len(names), max(2, (os.cpu_count() or 2) // 2))) as pool:
             results = list(pool.map(run_group, names))
+    finally:
+        for _ in range(30):                 # a hook's child can still be writing: a folder that is not empty must not make a run red in which every check passed
+            shutil.rmtree(folder, ignore_errors=True)
+            if not os.path.exists(folder):
+                break
+            time.sleep(0.1)
     passed, failed = map(sum, zip(*results))
     print(f"\n{passed} passed, {failed} failed")
     return 1 if failed else 0

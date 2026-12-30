@@ -2225,8 +2225,18 @@ def whole_window(c, f, t=0, top=0):
         return big, h if big else max(h, min(21, room // fit)), fit
     big, h, fit = laid(c.rows)
     drawn = lambda: y + min(fit, max(-(-cells // per_row), 1)) * h         # the row after the last desk
-    if said and drawn() > rows - (3 if cells > per_row * fit else 2 if f.usage and not listed else 1):
-        big, h, fit = laid(rows, 14 if big else 99)          # a question or a note changes nothing above it while there is room, and else only the height
+    under = 3 if cells > per_row * fit else 2 if f.usage and not listed else 1      # rows under the desks: who is out of sight, the usage, a free one
+    if said and drawn() > rows - under:
+        # A question or a note changes nothing above it while there is room, and else only the height: the same rows of desks, each
+        # lower. Only where a desk would have fewer than six rows then, a row of desks goes out of sight, and none gets taller for it.
+        lower = (rows - under - y) // min(fit, max(-(-cells // per_row), 1))
+        if lower >= 6:
+            big, h = big and lower >= 14 and large <= lower - 14, min(h, lower)
+        else:
+            was = h
+            big, h, fit = laid(rows, 14 if big else 99)
+            h = min(h, was)
+            fit = max(fit, (rows - 5 - y) // h)
     most = max(0, -(-cells // per_row) - fit)                # never on to a row without a desk
     top = max(0, min(top, most))
     c.top, c.shown, c.most, c.step = top, top, most, 1
