@@ -11,13 +11,13 @@ Only its own lines are added to or removed from your files. Every file it change
 is first copied to ~/.local/share/agentic-dev-setup/backups. Where Ghostty is a snap, it
 also adds the small file without which GNOME drops Ghostty's notifications.
 """
-import os, pwd, re, shutil, sys
+import functools, os, pwd, re, shutil, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from settings_files import BIN, HOME, MAC, PLUGINS, SETTINGS, Block, find, find_ghostty, ghostty_conf, read, settings, settings_text, short, start, tmux_conf, version
+from settings_files import BIN, HOME, MAC, PLUGINS, SETTINGS, Block, find, find_ghostty, ghostty_conf, python_for, read, settings, settings_text, short, start, tmux_conf, version, with_python
 
 if HOME != Path(pwd.getpwuid(os.getuid()).pw_dir) and HOME not in Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config").parents:
     del os.environ["XDG_CONFIG_HOME"]       # a trial in another home folder: this still points to your real settings
@@ -57,12 +57,18 @@ EVENTS = {"SessionStart": None, "UserPromptSubmit": None, "PermissionRequest": N
 NO_WAITING = ("PreToolUse",)        # Claude does not wait for these: they come before every tool, and only say what it is doing
 
 
+@functools.lru_cache(maxsize=None)
+def python():
+    """The Python that the program is started with. Looked for once: each try starts one."""
+    return python_for(PROGRAM)
+
+
 def needs():
     """Yield (must, message) for everything missing or too old."""
     brew = lambda what, linux: f"brew install {what}" if MAC else linux
-    python = version("/usr/bin/python3", "-IS", "-c", "import sys; print(sys.version)")
-    if not python or python < (3, 9):
-        yield True, "/usr/bin/python3 must be 3.9 or newer. " + ("Run: xcode-select --install" if MAC else "Update your system's python3 package.")
+    if not python():
+        yield True, ("No Python 3.9 or newer was found that the sidebar can use: one in a virtual environment, or with a space in its path, does not count. "
+                     + ("Run: xcode-select --install" if MAC else "Install or update your system's python3 package."))
     tmux = find("tmux")
     if not tmux:
         yield True, "tmux is not installed. " + brew("tmux", "Install the package called tmux, for example: sudo apt install tmux")
@@ -138,8 +144,8 @@ def ghostty_lines():
 
 def plan(install):
     """Every file of ours, as (path, text after)."""
-    now = settings()
-    return [(PROGRAM, read(HERE / "claude-sidebar") if install else None),
+    now, program = settings(), read(HERE / "claude-sidebar")
+    return [(PROGRAM, (with_python(program, python()) if python() else program) if install else None),
             (VIEWS, read(HERE / "claude-sidebar-views.py") if install else None),
             BLOCK.change(tmux_conf(), read(HERE / "tmux.conf").splitlines(), install, PLUGINS),
             BLOCK.change(ghostty_conf(), ghostty_lines(), install),

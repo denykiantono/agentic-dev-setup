@@ -3538,6 +3538,50 @@ def install(w):
     run("uninstall")
     w.same("uninstalling leaves your own lines, also the ones that are the same as ours", contents(folder), own)
 
+    # Which Python starts the program: its first line names one
+    folder, _ = home("python")
+    program, pythons = folder / ".local/bin/claude-sidebar", w.home / "pythons"
+    with_ = lambda **more: lambda *args: subprocess.run([sys.executable, str(TOOL / "install.py"), *args], env=dict(ENV, HOME=str(folder), SETUP_SYSTEM="Linux", **more), capture_output=True, text=True)
+    first_line = lambda: program.read_text().split("\n", 1)[0]
+    for name in ("mine", "other", "env/bin", "with space", "old", "stand-in"):
+        (pythons / name).mkdir(parents=True)
+    for name in ("mine", "other", "with space", "env/bin"):
+        (pythons / name / "python3").symlink_to(os.path.realpath(sys.executable))
+    (pythons / "env/pyvenv.cfg").write_text("home = /usr/bin\n")
+    (pythons / "linked").mkdir()
+    (pythons / "linked/python3").symlink_to(pythons / "env/bin/python3")
+    for name, does in (("old", 'case "$*" in *executable*) echo "$0";; *) echo 3.8.1;; esac'), ("stand-in", f"exec '{pythons}/other/python3' \"$@\"")):
+        script = pythons / name / "python3"
+        script.write_text(f"#!/bin/sh\n{does}\n")
+        script.chmod(0o755)
+    named = lambda name: f"#!{pythons}/{name}/python3 -IS"
+    path = lambda *names: os.pathsep.join([*(str(pythons / name) for name in names), ENV["PATH"]])
+    run = with_(PATH=path("env/bin", "other"), VIRTUAL_ENV=str(pythons / "env"))
+    run()
+    if os.path.exists("/usr/bin/python3"):
+        w.same("the program is started with the system's own Python, whatever is first on the PATH", first_line(), "#!/usr/bin/python3 -IS")
+    program.write_text(program.read_text().replace(first_line(), named("mine"), 1))
+    said = run("check")
+    w.same("a Python that is named there already stays, and check is content with it from inside a virtual environment that is switched on", (said.returncode, "up to date" in said.stdout, run().returncode, first_line()),
+           (0, True, 0, named("mine")))
+    (pythons / "mine/python3").unlink()
+    w.same("when that one is gone, check says so and installing names another", (run("check").returncode, run().returncode, first_line() != named("mine"), run("check").returncode), (1, 0, True, 0))
+    program.write_text(program.read_text().replace(first_line(), named("env/bin"), 1))
+    w.same("one in a virtual environment does not stay", (run("check").returncode, run().returncode, "/env/" in first_line()), (1, 0, False))
+    program.unlink()
+    run = with_(PATH=path("env/bin", "linked", "with space", "old", "other"), SETUP_PYTHON="/nowhere/python3", VIRTUAL_ENV=str(pythons / "env"))
+    w.same("without a good one of the system it takes the first on the PATH that is no part of a virtual environment, also not through a link, has no space in its path and is new enough",
+           (run().returncode, first_line(), run("check").returncode), (0, named("other"), 0))
+    w.same("and the program runs with it", subprocess.run([str(program), "set", "theme"], env=dict(ENV, HOME=str(folder)), capture_output=True, text=True).stdout.split(), "theme = dark # dark, light, plain, none".split())
+    program.unlink()
+    run = with_(PATH=path("stand-in"), SETUP_PYTHON="/nowhere/python3")
+    w.same("of a script that starts another Python it names that Python, because a Mac takes no script in that line", (run().returncode, first_line().startswith("#!/") and "stand-in" not in first_line(), run("check").returncode), (0, True, 0))
+    program.unlink()
+    if not any(os.path.exists(place + "/python3") for place in PLACES):
+        run = with_(PATH=os.pathsep.join([str(pythons / "env/bin"), str(folder / ".local/bin")]), SETUP_PYTHON="/nowhere/python3")
+        done = run()
+        w.record(done.returncode == 1 and "No Python 3.9 or newer was found" in done.stdout and not program.exists(), "with no good Python at all it says so and changes nothing", done.stdout + done.stderr)
+
     # GNOME and Ghostty's snap, in made-up folders
     snap = "[Desktop Entry]\nX-SnapInstanceName=ghostty\nVersion=1.0\nName=Ghostty\nType=Application\nExec=/snap/bin/ghostty --one\nIcon=/snap/ghostty/ghostty.png\nStartupWMClass=com.mitchellh.ghostty\nTerminal=false\nActions=new-window;\n\n[Desktop Action new-window]\nName=New Window\nExec=/snap/bin/ghostty --another\n"
     snaps, elsewhere = w.home / "snaps", w.home / "elsewhere"

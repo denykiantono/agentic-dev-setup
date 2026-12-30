@@ -32,6 +32,51 @@ def find(name, *places):
     return shutil.which(name) or shutil.which(name, path=os.pathsep.join(places))
 
 
+PYTHON = os.environ.get("SETUP_PYTHON") or "/usr/bin/python3"       # the one of the system. SETUP_PYTHON is for the tests
+
+
+def of_an_environment(path):
+    """Whether this program lies in a virtual environment, or is a link to one that does: it goes away when you delete that."""
+    for _ in range(40):                             # links that go round in a circle
+        folder = os.path.dirname(path)
+        if any(os.path.exists(os.path.join(place, "pyvenv.cfg")) for place in (folder, os.path.dirname(folder))):
+            return True
+        if not os.path.islink(path):
+            return False
+        path = os.path.normpath(os.path.join(folder, os.readlink(path)))
+    return True
+
+
+def good_python(path):
+    """Whether the first line of a program of ours can name this Python: a whole path without a space, because that line ends at one, to a
+    Python of 3.9 or newer that stays."""
+    return bool(re.fullmatch(r"/\S+", path)) and not of_an_environment(path) and (version(path, "-IS", "-c", "import sys; print(sys.version)") or (0,)) >= (3, 9)
+
+
+def python_for(program):
+    """The Python for the first line of this program, or None when there is no good one. The one that is named there already stays as long as
+    it is good, so that it does not depend on the terminal from which you install or check. Then the system's own, and then the others
+    on your PATH and in the usual places."""
+    named = re.match(r"#!(\S+) -IS$", (read(program) or "").split("\n", 1)[0])
+    folders = [*(folder for folder in os.environ.get("PATH", "").split(os.pathsep) if folder.startswith("/")), "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
+    for path in dict.fromkeys([*([named[1]] if named else []), PYTHON, *(os.path.join(folder, "python3") for folder in folders)]):
+        try:
+            with open(path, "rb") as f:
+                script = f.read(2) == b"#!"
+            if script:                              # a stand-in that starts another one, as pyenv has them. A Mac takes no script in that line
+                path = subprocess.run([path, "-IS", "-c", "import sys; print(sys.executable)"], capture_output=True, text=True, timeout=20).stdout.strip()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        if good_python(path):
+            return path
+    return None
+
+
+def with_python(text, path):
+    """This program with that Python in its first line."""
+    return f"#!{path} -IS\n" + text.split("\n", 1)[1]
+
+
 def find_ghostty():
     return find("ghostty", "/Applications/Ghostty.app/Contents/MacOS", str(HOME / "Applications/Ghostty.app/Contents/MacOS"))
 
