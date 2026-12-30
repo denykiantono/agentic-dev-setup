@@ -10,6 +10,7 @@ FIXES = Path(__file__).resolve().parent.parent
 ALL = FIXES.parent
 TMUX = shutil.which("tmux") or shutil.which("tmux", path="/opt/homebrew/bin:/usr/local/bin:/opt/local/bin")
 RESULTS = []
+os.environ.pop("CLAUDE_CONFIG_DIR", None)        # the folder of your own Claude Code: nothing here is about that one
 
 
 def record(good, label, detail=""):
@@ -183,7 +184,7 @@ def installer(folder):
             (place / path).parent.mkdir(parents=True, exist_ok=True)
             (place / path).write_text(text)
         env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": ""}
-        return place, lambda which, *args: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env=env, capture_output=True, text=True)
+        return place, lambda which, *args, **more: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env={**env, **more}, capture_output=True, text=True)
 
     def contents(place):
         return {str(f.relative_to(place)): f.read_text(errors="replace") for f in place.rglob("*") if f.is_file() and "backups" not in f.parts and "Caches" not in f.parts}
@@ -234,6 +235,15 @@ def installer(folder):
     same("it becomes 365", days(place), 365)
     run("terminal-fixes", "uninstall")
     same("and uninstalling puts your 20 back", contents(place), with_days(20))
+
+    two = {**with_days(20), "claude work/settings.json": '{\n  "cleanupPeriodDays": 25\n}\n'}
+    place, run = home("elsewhere", two)
+    there = {"CLAUDE_CONFIG_DIR": str(place / "claude work")}
+    run("terminal-fixes", **there)
+    same("with CLAUDE_CONFIG_DIR the folder that it names is changed, and ~/.claude is not", (json.loads((place / "claude work/settings.json").read_text())["cleanupPeriodDays"], days(place)), (365, 20))
+    run("terminal-fixes")
+    run("terminal-fixes", "uninstall", **there)
+    same("and after installing both ways, uninstalling with the variable puts back the time of each", contents(place), two)
 
     place, run = home("changed", mine)
     run("terminal-fixes")

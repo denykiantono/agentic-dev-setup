@@ -17,7 +17,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from settings_files import BIN, HOME, MAC, PLUGINS, SETTINGS, Block, find, find_ghostty, ghostty_conf, python_for, read, settings, settings_text, short, start, tmux_conf, version, with_python
+from settings_files import BIN, HOME, MAC, PLUGINS, Block, claude_folders, find, find_ghostty, ghostty_conf, python_for, read, settings, settings_text, short, start, tmux_conf, version, with_python
 
 if HOME != Path(pwd.getpwuid(os.getuid()).pw_dir) and HOME not in Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config").parents:
     del os.environ["XDG_CONFIG_HOME"]       # a trial in another home folder: this still points to your real settings
@@ -144,12 +144,13 @@ def ghostty_lines():
 
 def plan(install):
     """Every file of ours, as (path, text after)."""
-    now, program = settings(), read(HERE / "claude-sidebar")
+    program = read(HERE / "claude-sidebar")
+    claude = [(folder / "settings.json", settings(folder / "settings.json")) for folder in claude_folders(install)]
     return [(PROGRAM, (with_python(program, python()) if python() else program) if install else None),
             (VIEWS, read(HERE / "claude-sidebar-views.py") if install else None),
             BLOCK.change(tmux_conf(), read(HERE / "tmux.conf").splitlines(), install, PLUGINS),
             BLOCK.change(ghostty_conf(), ghostty_lines(), install),
-            (SETTINGS, settings_text(now, hooks(now[1], install))),
+            *((path, settings_text(now, hooks(now[1], install))) for path, now in claude),
             app_file(install)]
 
 

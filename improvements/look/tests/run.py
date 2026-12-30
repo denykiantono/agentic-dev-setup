@@ -11,6 +11,7 @@ LOOK = Path(__file__).resolve().parent.parent
 ALL = LOOK.parent
 TMUX = shutil.which("tmux") or shutil.which("tmux", path="/opt/homebrew/bin:/usr/local/bin:/opt/local/bin")
 RESULTS = []
+os.environ.pop("CLAUDE_CONFIG_DIR", None)        # the folder of your own Claude Code: nothing here is about that one
 NOW = int(time.time()) // 60 * 60 + 30              # every time in the checks counts from here, so a minute that ends halfway spoils nothing
 PALETTE = {"text": "#cdd6f4", "subtext0": "#a6adc8", "overlay2": "#9399b2", "overlay1": "#7f849c", "surface2": "#585b70", "surface1": "#45475a", "surface0": "#313244", "base": "#1e1e2e",
            "mantle": "#181825", "blue": "#89b4fa", "mauve": "#cba6f7", "yellow": "#f9e2af", "green": "#a6e3a1", "peach": "#fab387", "red": "#f38ba8"}
@@ -542,7 +543,7 @@ def installer(folder):
             (place / path).parent.mkdir(parents=True, exist_ok=True)
             (place / path).write_text(text)
         env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": ""}
-        return place, lambda which, *args: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env=env, capture_output=True, text=True)
+        return place, lambda which, *args, **more: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env={**env, **more}, capture_output=True, text=True)
 
     def contents(place):
         return {str(f.relative_to(place)): f.read_text(errors="replace") for f in place.rglob("*") if f.is_file() and "backups" not in f.parts and "Caches" not in f.parts}
@@ -616,6 +617,22 @@ def installer(folder):
     same("our own lines are never mistaken for yours", again, notes)
     run("look", "uninstall")
     same("and uninstalling gives those files back as they were", contents(place), clash)
+    other = {"claude work/settings.json": '{\n  "theme": "light",\n  "spinnerVerbs": {\n    "mode": "append",\n    "verbs": [\n      "Pondering"\n    ]\n  }\n}\n'}
+    place, run = home("elsewhere", {**mine, **other})
+    there = {"CLAUDE_CONFIG_DIR": str(place / "claude work")}
+    run("look", **there)
+    now = contents(place)
+    same("with CLAUDE_CONFIG_DIR the theme and the settings go into the folder that it names, and ~/.claude stays as it is",
+         (json.loads(now["claude work/settings.json"])["theme"], "claude work/themes/catppuccin-mocha.json" in now, now[".claude/settings.json"], ".claude/themes/catppuccin-mocha.json" in now, run("look", "check", **there).returncode),
+         ("custom:catppuccin-mocha", True, mine[".claude/settings.json"], False, 0))
+    run("look")
+    same("installed both ways, each says that it is up to date", (run("look", "check", **there).returncode, run("look", "check").returncode), (0, 0))
+    run("look", "uninstall", **there)
+    same("and uninstalling with the variable gives both folders back what they had", contents(place), {**mine, **other})
+    (place / "another name").symlink_to(place / ".claude")
+    run("look", CLAUDE_CONFIG_DIR=str(place / "another name"))
+    run("look", "uninstall")
+    same("~/.claude under another name is the same folder: uninstalling without the variable gives back what you had", (place / ".claude/settings.json").read_text(), mine[".claude/settings.json"])
     place, run = home("empty", {})
     run("look")
     run("look", "uninstall")

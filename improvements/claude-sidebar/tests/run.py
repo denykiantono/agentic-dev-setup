@@ -3582,6 +3582,40 @@ def install(w):
         done = run()
         w.record(done.returncode == 1 and "No Python 3.9 or newer was found" in done.stdout and not program.exists(), "with no good Python at all it says so and changes nothing", done.stdout + done.stderr)
 
+    # The folder of Claude Code's settings that CLAUDE_CONFIG_DIR names
+    folder, run = home("claude-elsewhere", SETUP_SYSTEM="Linux", CLAUDE_CONFIG_DIR=str(w.home / "homes/claude-elsewhere/claude work"))
+    ours = lambda files: sorted(name for name, text in files.items() if name.endswith("settings.json") and "claude-sidebar" in text)
+    w.same("the hooks go into the folder that CLAUDE_CONFIG_DIR names, and ~/.claude is not made", (run().returncode, run("check").returncode, ours(contents(folder)), (folder / ".claude").exists()), (0, 0, ["claude work/settings.json"], False))
+    run("uninstall")
+    w.same("and uninstalling takes them out there", contents(folder), {})
+    folder, run = home("claude-moved", dict(mine, **{"claude work/settings.json": '{\n  "model": "haiku"\n}\n'}), SETUP_SYSTEM="Linux")
+    run()
+    before = ours(contents(folder))
+    run = with_(CLAUDE_CONFIG_DIR=str(folder / "claude work"))
+    w.same("installed without the variable and uninstalled with it, no hook of ours is left in either folder, and your own lines are in both",
+           (before, run("uninstall").returncode, contents(folder)), ([".claude/settings.json"], 0, dict(mine, **{"claude work/settings.json": '{\n  "model": "haiku"\n}\n'})))
+    run()
+    with_()()
+    both = ours(contents(folder))
+    run("uninstall")
+    w.same("also when it was installed both ways", (both, ours(contents(folder))), ([".claude/settings.json", "claude work/settings.json"], []))
+    real = w.home / "real-claude"
+    real.mkdir()
+    (real / "settings.json").write_text('{"model": "opus"}\n')
+    folder, run = home("claude-outside", SETUP_SYSTEM="Linux", CLAUDE_CONFIG_DIR=str(real))
+    run()
+    there = ours(contents(folder))
+    run("uninstall")
+    w.same("in a trial with another home folder, one outside it that an inherited variable names stays as it is", (there, contents(real)), ([".claude/settings.json"], {"settings.json": '{"model": "opus"}\n'}))
+    start = ("import importlib.machinery, importlib.util, os, sys, tempfile\nsys.dont_write_bytecode = True\nloader = importlib.machinery.SourceFileLoader('suite', sys.argv[1])\n"
+             "suite = importlib.util.module_from_spec(importlib.util.spec_from_loader('suite', loader))\nloader.exec_module(suite)\nleft = 'CLAUDE_CONFIG_DIR' in os.environ\n"
+             "with tempfile.TemporaryDirectory(dir=sys.argv[2]) as folder:\n    suite.installer(os.path.realpath(folder))\nsys.exit(left or not suite.RESULTS or not all(suite.RESULTS))\n")
+    for name in ("look", "claude-menu", "claude-comeback", "terminal-fixes"):
+        yours = w.home / ("claude-of-" + name)
+        yours.mkdir()
+        done = subprocess.run([sys.executable, "-c", start, str(TOOL.parent / name / "tests/run.py"), str(w.home)], env=dict(os.environ, HOME=str(w.home), CLAUDE_CONFIG_DIR=str(yours)), capture_output=True, text=True)
+        w.record(not done.returncode and not list(yours.iterdir()), f"the checks of {name} leave out the folder that the variable names, and nothing of theirs is written there", (done.stdout + done.stderr)[-1500:])
+
     # GNOME and Ghostty's snap, in made-up folders
     snap = "[Desktop Entry]\nX-SnapInstanceName=ghostty\nVersion=1.0\nName=Ghostty\nType=Application\nExec=/snap/bin/ghostty --one\nIcon=/snap/ghostty/ghostty.png\nStartupWMClass=com.mitchellh.ghostty\nTerminal=false\nActions=new-window;\n\n[Desktop Action new-window]\nName=New Window\nExec=/snap/bin/ghostty --another\n"
     snaps, elsewhere = w.home / "snaps", w.home / "elsewhere"

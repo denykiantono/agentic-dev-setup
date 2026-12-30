@@ -18,6 +18,7 @@ TMUX = shutil.which("tmux") or shutil.which("tmux", path="/opt/homebrew/bin:/usr
 PLUGIN = next((p for p in (Path.home() / ".tmux/plugins/tmux-resurrect", Path.home() / ".config/tmux/plugins/tmux-resurrect") if (p / "scripts/save.sh").exists()), None)
 NO_PROC = not os.path.isdir("/proc/self") or bool(os.environ.get("CLAUDE_COMEBACK_PS"))         # the program decides in the same way. What it cannot do then is in the README
 RESULTS = []
+os.environ.pop("CLAUDE_CONFIG_DIR", None)        # the folder of your own Claude Code: nothing here is about that one
 CUT_OFF = "Cut off by the restart. Say: continue"
 
 STUB = r'''#!/usr/bin/python3 -IS
@@ -771,7 +772,7 @@ def installer(folder):
             (place / path).parent.mkdir(parents=True, exist_ok=True)
             (place / path).write_text(text)
         env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": ""}
-        return place, lambda which, *args: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env=env, capture_output=True, text=True)
+        return place, lambda which, *args, **more: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env={**env, **more}, capture_output=True, text=True)
 
     def contents(place):
         return {str(f.relative_to(place)): f.read_text(errors="replace") for f in place.rglob("*") if f.is_file() and "backups" not in f.parts and "Caches" not in f.parts}
@@ -806,6 +807,15 @@ def installer(folder):
     place, run = home("own-hook", dict(mine, **{".tmux.conf": "set -g @resurrect-hook-post-save-all 'echo saved'\n" + mine[".tmux.conf"]}))
     said = run("claude-comeback", "--dry-run").stdout
     record("tmux keeps only one such line" in said, "a restore or save hook of your own is pointed out", said)
+    two = {**mine, "claude work/settings.json": '{\n  "model": "haiku"\n}\n'}
+    place, run = home("elsewhere", two)
+    there = {"CLAUDE_CONFIG_DIR": str(place / "claude work")}
+    run("claude-comeback", **there)
+    now = contents(place)
+    same("with CLAUDE_CONFIG_DIR the hooks go into the folder that it names, and ~/.claude stays as it is", (now["claude work/settings.json"].count("claude-comeback"), now[".claude/settings.json"]), (6, mine[".claude/settings.json"]))
+    run("claude-comeback")
+    run("claude-comeback", "uninstall", **there)
+    same("and after installing both ways, uninstalling with the variable takes them out of both", contents(place), two)
     place, run = home("empty", {})
     run("claude-comeback")
     run("claude-comeback", "uninstall")

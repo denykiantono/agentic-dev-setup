@@ -13,6 +13,7 @@ MENU = HERE.parent
 ALL = MENU.parent
 TMUX = shutil.which("tmux") or shutil.which("tmux", path="/opt/homebrew/bin:/usr/local/bin:/opt/local/bin")
 RESULTS = []
+os.environ.pop("CLAUDE_CONFIG_DIR", None)        # the folder of your own Claude Code: nothing here is about that one
 LINK = f"{'Cmd' if sys.platform == 'darwin' else 'Ctrl'} + Shift + click"        # opens a link; the keys page names the key of the system it runs on
 
 STUB = r'''#!/usr/bin/python3 -IS

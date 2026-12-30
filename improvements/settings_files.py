@@ -1,15 +1,32 @@
 """What the installers in this folder share: finding your settings files, adding or removing
 only our own lines, and backing up what changes. Works on Linux and macOS with Python 3.9."""
-import difflib, json, os, platform, re, shutil, subprocess, sys, time
+import difflib, json, os, platform, pwd, re, shutil, subprocess, sys, time
 from pathlib import Path
 
 HOME = Path.home()
 MAC = (os.environ.get("SETUP_SYSTEM") or platform.system()) == "Darwin"       # SETUP_SYSTEM is for the tests
-SETTINGS = HOME / ".claude/settings.json"
 BIN = HOME / ".local/bin"
 SHARE = HOME / ".local/share/agentic-dev-setup"
 BACKUPS = SHARE / "backups"
 PLUGINS = r"^\s*run(-shell)?\s.*\btpm\b"          # the line that starts tmux plugins has to stay last
+
+
+def claude_folder():
+    """Where Claude Code has its settings: the folder that CLAUDE_CONFIG_DIR names, or else ~/.claude. In a trial with another home folder that
+    variable still points to your real settings, so then it counts only when it names a folder in that home."""
+    named = os.environ.get("CLAUDE_CONFIG_DIR") or ""
+    if not os.path.isabs(named) or os.path.realpath(named) == os.path.realpath(HOME / ".claude"):         # also ~/.claude under another name
+        return HOME / ".claude"
+    named = Path(os.path.normpath(named))
+    try:
+        trial = HOME != Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except KeyError:                                # an account without a name has no home folder of its own to compare with
+        trial = False
+    return HOME / ".claude" if trial and HOME not in named.parents else named
+
+
+CLAUDE = claude_folder()
+SETTINGS = CLAUDE / "settings.json"
 
 
 class Problem(Exception):
@@ -105,14 +122,38 @@ def short(path):
     return str(path).replace(str(HOME), "~", 1)
 
 
-def settings():
+def claude_folders(install):
+    """The folders with settings of Claude Code to change: to install the one it uses now, and to uninstall also ~/.claude, because you may have
+    installed without CLAUDE_CONFIG_DIR."""
+    return [CLAUDE] if install or CLAUDE == HOME / ".claude" else [CLAUDE, HOME / ".claude"]
+
+
+def settings(path=SETTINGS):
     """Claude Code's settings, as (text, contents)."""
     try:
-        found = json.loads(read(SETTINGS) or "{}")
+        found = json.loads(read(path) or "{}")
         found.items()
     except (ValueError, AttributeError) as error:
-        raise Problem(f"{SETTINGS} could not be understood ({error}). Repair it first.")
-    return read(SETTINGS), found
+        raise Problem(f"{path} could not be understood ({error}). Repair it first.")
+    return read(path), found
+
+
+def remembered(file, folder):
+    """What an improvement noted in this file of its own when it replaced settings of yours in this folder of Claude Code. The notes about
+    another folder than ~/.claude are apart, below its name."""
+    found = json.loads(read(file) or "{}")
+    return found.get("elsewhere", {}).get(str(folder), {}) if folder != HOME / ".claude" else {key: value for key, value in found.items() if key != "elsewhere"}
+
+
+def remember(file, folder, notes):
+    """The text of that file with these notes about this folder, and those about any other as they are."""
+    found = json.loads(read(file) or "{}")
+    elsewhere = found.get("elsewhere", {})
+    if folder == HOME / ".claude":
+        found = {**notes, **({"elsewhere": elsewhere} if elsewhere else {})}
+    else:
+        found["elsewhere"] = {**elsewhere, str(folder): notes}
+    return json.dumps(found, indent=2, ensure_ascii=False) + "\n"
 
 
 def settings_text(before, after):
