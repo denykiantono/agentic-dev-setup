@@ -47,4 +47,6 @@ longer than the sidebar is wide), the line for typing (also while the keyboard i
 tmux, the whole window at 100, 120, 141 and 142 columns, in a window of 30 rows and in the light look, the Overview at 60 and 80 columns, work to check
 whose Claude works again, the look without colour (also a limit and everyone asleep), scrolling, a long question
 and command, many steps, a status that is not known (of one, of one alone and of all), the only Claude put away,
-the kind of work `think`.
+the kind of work `think`, a Claude that needs you in the short form of a row, where the lower edge cuts its card
+(`own-short-needs`, also in light, in plain and at 24 columns): the design draws no pane that is too low for its cards. On the plan's
+list of differences of 29 and 30 Dec 2026, not yet seen by the person.

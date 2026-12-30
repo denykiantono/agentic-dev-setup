@@ -335,6 +335,7 @@ class Screen:
         self.spans, self.spots = [], []                  # rows and what they are about: (first, after, id); places to click: (row, first, after, what)
         self.columns = {}                                # which columns a thing has, where that is not the whole width: (first, after)
         self.heads = []                                  # the rows of the headings
+        self.short = set()                               # who needs you and is drawn without its figure, because its card is not in view whole
         self.at_right = {}                               # in the row of view names: the columns where date and clock begin, as far as they are there
         self.order = []                                  # every thing of the list from top to bottom, also what is out of sight
         self.follow = None                               # the thing that has to be in sight although the keyboard is not on it
@@ -1322,15 +1323,9 @@ def rich_row(c, y, a, f, t=0, bg=None, asked=1, event=False):
     return row - y
 
 
-def compact_row(c, y, a, f, apart=True):
-    """One Claude without a figure, for when there are many. Line 1: the status word where the figure stood, the name in bold, "here"
-    and the time. A name that does not fit beside those two but fits without them stands whole on the next row, where the pane has a
-    row for it (apart). Where the two leave it fewer than 6 columns it always has that row. That row starts at the column of the
-    names, and at that of the lines below in a pane under BARE columns, which is too narrow for a column of names, and where only that
-    makes the name whole: wherever no time stands beside it, and else for a name that a pane of 34 columns has whole in its column. A
-    name too long for its row is cut beside the time, as the design draws it. The lines under it are set in by two columns: what it does now (or what it left), a warning,
-    and the request on one line. Idle and Your turn: name line and request. Returns the rows used, and whether the name would be
-    whole with a row for it."""
+def word_and_name(c, y, a, apart=True, quiet="QUIET_TEXT"):
+    """The first line of a Claude without a figure, as compact_row() describes it: the status word, the name, "here" and the time, and
+    the row that a long name gets for itself. Returns the rows used, and whether the name would be whole with a row for it."""
     cols, state = c.cols, a["state"]
     if state in WORDS:
         c.put(1, y, WORDS[state], fg="w_" + state)
@@ -1341,11 +1336,41 @@ def compact_row(c, y, a, f, apart=True):
     tight = bool(tail) and beside - tail < min(width(name), 6)
     wants = not tight and beside - tail < width(name) <= cols - 1 - at
     if tight or (wants and apart):
-        time_and_here(c, cols - 1, y, a, "QUIET_TEXT")
+        time_and_here(c, cols - 1, y, a, quiet)
         c.put(at, y + 1, cut(name, cols - 1 - at), fg="NAME", bold=True)
-        used = 2
+        return 2, wants
+    return name_and_time(c, TX, y, a, beside, quiet, most=1)[0], wants
+
+
+def short_card(c, y, a, most=2):
+    """A Claude that needs you without its figure, for the place where its card is not in view whole: the first line of a row without
+    a figure, and under it, set in by two columns, its question on at most `most` lines, the last one cut. One that asks for a
+    permission has that word there: what it wants to do is on its card. The rows have the ground of the tray, or its thin bar in a look
+    without tinted areas. Returns the rows used."""
+    used = word_and_name(c, y, a, quiet="ON_WARM")[0]
+    lines = [a["word"]] if a["word"] == "permission" else wrap(a["why"], c.cols - 4, most)
+    for line in lines:
+        c.put(3, y + used, line, fg="ON_WARM" if a["word"] == "permission" else "NAME")
+        used += 1
+    if c.tinted:
+        c.tint(y, y + used, "WARM")
     else:
-        used = name_and_time(c, TX, y, a, beside, "QUIET_TEXT", most=1)[0]
+        for yy in range(y, y + used):
+            c.put(0, yy, "▎", fg="c_needs")
+    return used
+
+
+def compact_row(c, y, a, f, apart=True):
+    """One Claude without a figure, for when there are many. Line 1: the status word where the figure stood, the name in bold, "here"
+    and the time. A name that does not fit beside those two but fits without them stands whole on the next row, where the pane has a
+    row for it (apart). Where the two leave it fewer than 6 columns it always has that row. That row starts at the column of the
+    names, and at that of the lines below in a pane under BARE columns, which is too narrow for a column of names, and where only that
+    makes the name whole: wherever no time stands beside it, and else for a name that a pane of 34 columns has whole in its column. A
+    name too long for its row is cut beside the time, as the design draws it. The lines under it are set in by two columns: what it does now (or what it left), a warning,
+    and the request on one line. Idle and Your turn: name line and request. Returns the rows used, and whether the name would be
+    whole with a row for it."""
+    cols, state = c.cols, a["state"]
+    used, wants = word_and_name(c, y, a, apart)
     row, x, room = y + used, 3, cols - 4
     if put_parts(c, x, row, caption_parts(a), room, sep="  " if state == "done" else " · "):
         row += 1
@@ -1615,7 +1640,16 @@ def overview(c, f, t=0, cursor=None, top=0):
         else:
             second = 0                                       # it scrolls: a row more for a whole name costs nothing then
     c.level = lv
-    end = scrolled(c, f, lambda page: compose(page, f, lv, second, t, cursor, names), 1, limit, cursor, top, whole=False)
+
+    def short(page, id, y, room):
+        """A Claude that needs you whose card the lower edge cuts, and those after it: the short form, where it fits in the rows that
+        are left. First with two lines for its question, then with one. After the last of them (no id) the lower half row of the tray,
+        where a row is left for it."""
+        if id is None:
+            return page.put(0, y, "▀" * page.cols, fg="WARM", bg="PANEL") if page.tinted and room > 0 else 0
+        a = next((a for a in f.shown if a["id"] == id and a["state"] == "needs"), None)
+        return next((short_card(page, y, a, most) for most in (2, 1) if a and short_card(dry, 0, a, most) <= room), 0)
+    end = scrolled(c, f, lambda page: compose(page, f, lv, second, t, cursor, names), 1, limit, cursor, top, whole=False, short=short)
     if f.usage and (reserve or low - end >= 12) and end + 1 + usage_rows(f) <= low:
         end += 1 + usage_block(c, 1, end + 1, c.cols - 2, f)
     c.end = end
@@ -1623,14 +1657,16 @@ def overview(c, f, t=0, cursor=None, top=0):
         foot(c, f, *overview_keys(f, cursor))
 
 
-def scrolled(c, f, draw, first, limit, cursor=None, top=0, whole=True):
+def scrolled(c, f, draw, first, limit, cursor=None, top=0, whole=True, short=None):
     """Draw rows that may be more than fit between the rows `first` and `limit`. Then only a part is shown, and its first or last row
     says how much is out of sight on that side: who needs you there, else who finished, and how many more ("1 finished, 3 more below";
     in a narrow pane without the last word, which the arrow says too), or how many Claudes, or how many where other things are among
     them. whole=False: only Claudes are counted, because the other things in the list are counted elsewhere in it. The part ends at the
     edge of a thing: one that is not in view whole is left out and counted, so that no line stands there without the name it belongs
     to. Only a thing that is taller than the room, and whatever the keyboard is on, is shown in part; the rows of what the keyboard is
-    on stay in view. Where nothing at all would be in view, the thing that starts there is shown as far as it goes, or the end of the
+    on stay in view. short(page, thing, row, rows that are free) may draw a thing that the lower edge cuts in a shorter form into the
+    rows that it would have had, and returns the rows used: then it is in view, whole, and not counted. The things after it are
+    offered the rows that are left, one after the other, and at the end short() is called without a thing, for what closes them. Where nothing at all would be in view, the thing that starts there is shown as far as it goes, or the end of the
     last one, so that the pane is not empty.
     A thing that the upper edge cuts leaves no hole there: the part starts with what comes after it, and so shows more at its end. A
     band that loses a neighbour keeps its half row on that side, and a heading with nothing left under it goes with what it named.
@@ -1678,8 +1714,18 @@ def scrolled(c, f, draw, first, limit, cursor=None, top=0, whole=True):
         one = partly.pop() if partly[-1][0] >= high else partly.pop(0)      # goes, and at the end of the list the end of the last one
         c.spans.append(one)
     for y0, y1, what in partly:
-        (above if y0 < high else below).append(what)
         c.cells[max(y0, high):min(y1, low)] = [c.blank() for _ in range(max(y0, high), min(y1, low))]
+        above.append(what) if y0 < high else below.insert(0, what)           # the lower edge cuts one thing at most, and that one comes before all below
+        y = y0
+        while short and y0 >= high and below:                # in a shorter form it is whole, and so are those after it while rows are left
+            used = short(c, below[0], y, low - y)
+            if not used:
+                break
+            c.spans.append((y, y + used, below[0]))
+            c.short.add(below.pop(0))
+            y += used
+        if y > y0:
+            short(c, None, y, low - y)
     kept, heads = {y for y0, y1, _ in c.spans for y in range(y0, y1)}, {y - at for y in c.heads}
     for y, step, signs, half in ((high, 1, " ▀▎", "▄"),) * (at > 0) + ((low - 1, -1, " ▄▎", "▀"),) * (at < most):
         gap = None                                           # what is left of a band that went: its edge, a gap. At the end of the part also

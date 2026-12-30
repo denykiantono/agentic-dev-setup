@@ -3768,13 +3768,15 @@ FOOT = re.compile(r"[ndxvft] (next who needs you|needs you|changes|done with it|
                   r"|\d+ put away|\S+ (a|Space)|keys to this list|menu|.*…")
 
 
-def lost(v, data, view, text, spans, spots, cols, rows):
+def lost(v, data, view, text, spans, spots, cols, rows, short=()):
     """Which of the rules about words this picture breaks. Nothing found is an empty list.
       header    every part of the first row is whole or not there: nothing is written over something else, nothing is cut; the three
                 views are all named, in full, by four letters or by one, and below 7 columns only the open one
       foot      the same for the rows of keys, where a cut ends in "…"
       status    every Claude that is in view whole has its whole status word
-      question  one that needs you and is in view shows the start of its question; on a desk all of it, or a sign that it goes on
+      question  one that needs you and is in view shows the start of its question; on a desk all of it, or a sign that it goes on;
+                in the short form (short: who is drawn so) the word permission is enough for one that asks for a permission
+      figure    one in the short form has no figure, and its rows are 2 to 4
       unsaid    one that needs you and is not in view is told of by a row that says what is out of sight
       spill     nothing of a desk stands in its margin or beside it
       empty     with a Claude to show and 11 rows or more, the rows between the first row and the foot are not all blank
@@ -3809,7 +3811,10 @@ def lost(v, data, view, text, spans, spots, cols, rows):
         words, whole = " ".join(" ".join(lines).split()), desks or (span[0] >= 1 and span[1] <= rows - 3 and not any(re.match(r" *[↑↓]", line) for line in lines))
         if whole and not (v.WORDS[state] in words if state in v.WORDS else "not known" in words):
             out.append("status")
-        if state == "needs" and a["why"] and (whole or (rows >= 8 and not said)):
+        if a["target"] in short:
+            out += ["figure"] * (not 2 <= span[1] - span[0] <= 4 or any(sign in words for sign in "█▛▜▌▐"))
+            out += ["question"] * (("permission" if a["kind"] == "permission" else a["why"].split()[0]) not in words)
+        elif state == "needs" and a["why"] and (whole or (rows >= 8 and not said)):
             asked = (a["why"] + " " + a["command"]).split()
             if asked[0] not in words or (desks and not all(word in words for word in asked) and not any(line.endswith("…") for line in lines)):
                 out.append("question")
@@ -3836,7 +3841,7 @@ def past_the_edge(v):
 def sweep(v, part):
     """Draw very many pictures and say which break a rule: [(what was drawn, the rules)] and how many were drawn. part: "columns" for the
     three views in a column of 20 to 89 cells, "wide" for the whole window of 90 to 240."""
-    found, drawn = [], 0
+    found, drawn, short = [], 0, 0
     cut_, done = past_the_edge(v) if hasattr(v, "Screen") else ([], lambda: None)
     for n in (0, 1, 5, 12, 20):
         data = crowd(n)
@@ -3854,13 +3859,14 @@ def sweep(v, part):
             del cut_[:]
             try:
                 c = v.picture(data, cols, rows, view, theme, "lively", cols % 8, cursor)
-                broken = faults(v, theme, [cells(line) for line in c.lines()], cols, rows, c.spans, cursor) + lost(v, data, view, c.text(), c.spans, c.spots, cols, rows) + ["past: " + text for text in cut_[:1]]
+                broken = faults(v, theme, [cells(line) for line in c.lines()], cols, rows, c.spans, cursor) + lost(v, data, view, c.text(), c.spans, c.spots, cols, rows, c.short) + ["past: " + text for text in cut_[:1]]
+                short += bool(c.short)
             except Exception as error:
                 broken = ["error: %s: %s" % (type(error).__name__, error)]
             if broken:
                 found.append(("%d Claudes, %s, %dx%d, %s, on %s" % (n, view, cols, rows, theme, cursor), broken))
     done()
-    return found, drawn
+    return found, drawn, short
 
 
 def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
@@ -4071,9 +4077,42 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
                      f"a scrolled picture says how many need you out of sight, and the numbers in its edge rows are together all Claudes and other tabs that are not in view: {view}, {rows} rows, on {cursor}", f"{len(seen)} of {len(everyone)}\n" + "\n".join(text))
             cut_ = [text[y] for y0, y1, what in c.spans if what.startswith("%") and what not in seen for y in range(max(y0, 1), min(y1, rows - 2)) if text[y].strip() and not re.match(" [↑↓]", text[y])]
             w.same(f"and nothing of a Claude that is not in view whole is drawn: {view}, {rows} rows, on {cursor}", cut_, [])
+    # one that needs you whose card the lower edge cuts
+    c = v.picture(kept("busy"), 24, 27, "overview", "dark", "still")
+    text, span = c.text(), next(((y0, y1) for y0, y1, what in c.spans if what == "%10"), (0, 0))
+    w.same("a Claude that needs you whose card does not fit whole is drawn in the short form: status word, time, name, and the word permission, without a figure",
+           (c.short, [" ".join(line.split()) for line in text[span[0]:span[1]]]), ({"%10"}, ["Needs you 1m", "changelog-script", "permission"]))
+    w.same("the row that says who is out of sight does not count it", [line.strip() for line in text if re.match(" [↑↓]", line)], ["↓ 3 finished, 5 more"])
+    w.same("a click on it is about that Claude", {c.under(x, y)[1] for y in range(*span) for x in (0, 5, 23)}, {"%10"})
+    c = v.picture(with_("busy", "%10", kind="question", why="Which of the two tags is the last release, v2.3.0 or v2.4.0-rc1, and should the notes name both?", command=""), 34, 18, "overview", "dark", "still")
+    span = next(((y0, y1) for y0, y1, what in c.spans if what == "%10"), (0, 0))
+    w.same("one that asks a question has it there, on two lines at most, the second one cut", [" ".join(line.split()) for line in c.text()[span[0]:span[1]]],
+           ["Needs you changelog-script 1m", "Which of the two tags is the", "last release, v2.3.0 or v2.4.…"])
+    wrong, short_, full = [], 0, 0
+    for name, data in (("busy", kept("busy")), ("12", crowd(12)), ("20", crowd(20))):
+        everyone = data.get("agents") or [a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"]]
+        needs, shown = [a["target"] for a in everyone if a["status"] == "needs" and not a["away"]], v.Facts(data).shown
+        for cols in (20, 23, 24, 28, 34, 41, 60):
+            for rows in range(8, 48):
+                for theme, top in (("dark", 0), ("plain", 0), ("dark", 7)):
+                    c = v.picture(dict(data, top=top), cols, rows, "overview", theme, "still")
+                    text, seen = c.text(), {what: (y0, y1) for y0, y1, what in c.spans}
+                    edges = [line for line in text if re.match(" [↑↓]", line)]
+                    told = sum(int(n) for line in edges for n in re.findall(r"(\d+) needs? you", line))
+                    blank = next((n for n in range(rows) if text[rows - 4 - n].strip()), 0) if any(re.match(" ↓", line) for line in text[rows - 3:rows - 2]) else 0
+                    least = min((v.short_card(v.Dry(c), 0, a, 1) for a in shown if a["id"] in needs and a["id"] not in seen), default=99)
+                    short_, full = short_ + bool(c.short), full + bool(set(needs) & set(seen) - c.short)
+                    bad = [("counted and drawn", told != len([one for one in needs if one not in seen]) and rows >= 8 and bool(edges)), ("not one that needs you", not c.short <= set(needs)), ("without scrolling", bool(c.short) and not c.most),
+                           ("rows were free", bool(re.search(r"↓ \d+ needs? you", " ".join(edges))) and blank >= least),
+                           ("a figure", any(sign in " ".join(text[seen[one][0]:seen[one][1]]) for one in c.short for sign in "█▛▜")),
+                           ("not tinted", theme == "dark" and any(cell[2] != "WARM" for one in c.short for y in range(*seen[one]) for cell in c.cells[y])),
+                           ("no bar", theme == "plain" and any(c.cells[y][0][0] != "▎" for one in c.short for y in range(*seen[one])))]
+                    wrong += [(name, cols, rows, theme, top, [what for what, is_ in bad if is_])] * any(is_ for _, is_ in bad)
+    w.record(not wrong and short_ > 100 and full > 500, f"in {short_} pictures of 20 to 60 columns a Claude that needs you is in the short form: only where its card is cut, never while its card fits, never counted as out of sight as well, "
+             "on the ground of the others that need you, and none is left out while the rows for its short form are free", f"{short_} short, {full} with a full card\n" + "\n".join(map(str, wrong[:8])))
     w.same("an edge row that names a status says how many more Claudes are on its side, without the last word where the pane is too narrow for it, and only the first number in a narrower one still",
-           {cols: [line.strip() for line in here(kept("busy"), "--size", f"{cols}x20", "--text") if re.match(" [↑↓]", line)] for cols in (34, 28, 20)},
-           {34: ["↓ 3 finished, 5 more below"], 28: ["↓ 1 needs you, 8 more"], 20: ["↓ 1 needs you"]})
+           {cols: [line.strip() for line in here(kept("busy"), "--size", f"{cols}x20", "--text") if re.match(" [↑↓]", line)] for cols in (34, 26, 20)},
+           {34: ["↓ 3 finished, 5 more below"], 26: ["↓ 3 finished, 5 more"], 20: ["↓ 3 finished"]})
     below = {}
     for away in (False, True):
         data = with_("busy", "%11", status="needs", stored="needs", kind="", why="stopped: server error", command="", away=away)
@@ -4834,6 +4873,10 @@ def pictures(w):
                ("a status word in the colour of another status", faults(v, "dark", paint("Working", "#a6e3a1"), 34, 47, good.spans, "%6"), ["word"]),
                ("the row that the keyboard is on out of sight", faults(v, "dark", grid, 34, 47, [(y0 + 40, y1 + 40, what) for y0, y1, what in good.spans], "%6"), ["selected"]),
                ("and the same in the terminal's own colours", faults(v, "plain", grid_of(v.picture(kept("ordinary"), 34, 47, "overview", "plain").lines()[:8]) + [[("x", "blue", "", "")] * 34] * 39, 34, 47), ["blue"])]
+    short_ = v.picture(kept("busy"), 34, 17, "overview", "dark", "still")
+    held = lambda text, short: lost(v, kept("busy"), "overview", text, short_.spans, short_.spots, 34, 17, short)
+    spoiled += [("a short form without the word for what it asks", held([line.replace("permission", "          ") for line in short_.text()], short_.short), ["question"]),
+                ("a figure where the short form is meant", held(short_.text(), {"%6", "%10"}), ["figure"]), ("(and the short form itself breaks none)", held(short_.text(), short_.short), [])]
     for label, got, want in spoiled:
         w.same(f"the rules notice a spoiled picture: {label}", got, want)
     w.same("and a picture that cannot be drawn at all", [broken[0][:5] for _, broken in sweep(Broken, "wide")[0][:1]], ["error"])
@@ -4843,10 +4886,12 @@ def pictures(w):
         for part, run in zip(("20 to 89 columns, 6 to 60 rows, three views", "the whole window, 90 to 240 columns and 6 to 60 rows"), runs):
             try:
                 out, err = run.communicate(timeout=120)
-                found, drawn = json.loads(out) if not run.returncode else ([["the sweep stopped", err[-2000:]]], 0)
+                found, drawn, short = json.loads(out) if not run.returncode else ([["the sweep stopped", err[-2000:]]], 0, 0)
             except subprocess.TimeoutExpired:
-                found, drawn = [["the sweep took more than two minutes", ""]], 0
+                found, drawn, short = [["the sweep took more than two minutes", ""]], 0, 0
             w.record(not found and drawn > 700, f"{drawn} pictures of 0, 1, 5, 12 and 20 Claudes break none of them, nor a rule about their words: {part}", "\n      ".join(f"{what}: {broken}" for what, broken in found[:12]))
+            if part.startswith("20 to 89"):
+                w.record(short >= 20, f"{short} of them have a Claude that needs you in the short form, so the rules are held to that form too")
     finally:
         for run in runs:                # also when this group stops early: nothing of it may go on drawing
             if run.poll() is None:

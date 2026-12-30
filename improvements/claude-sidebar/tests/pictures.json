@@ -76,7 +76,11 @@
   "own-closing-long-name": {"moment": "ordinary", "options": ["--frame", "4", "--cursor", "%4"],
                             "set": {"asking": {"name": "a-name-that-is-much-longer-than-the-sidebar-is-wide-today", "detail": "Its work is not checked yet."}}},
   "own-none-limit": {"moment": "limit", "options": ["--theme", "none"]},
-  "own-none-quiet": {"moment": "quiet", "options": ["--theme", "none"]}
+  "own-none-quiet": {"moment": "quiet", "options": ["--theme", "none"]},
+  "own-short-needs": {"moment": "busy", "options": ["--size", "34x17", "--frame", "4"]},
+  "own-short-needs-light": {"moment": "busy", "options": ["--size", "34x17", "--frame", "4", "--theme", "light"]},
+  "own-short-needs-plain": {"moment": "busy", "options": ["--size", "34x17", "--frame", "4", "--theme", "plain"]},
+  "own-short-needs-narrow": {"moment": "busy", "options": ["--size", "24x27", "--frame", "4"]}
  },
  "frames": {
   "side-overview-ordinary-anim": {"moment": "ordinary", "frames": 8},
