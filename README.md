@@ -24,7 +24,7 @@ The installer adds its own lines to your settings files, and copies each file to
 1. Open Ghostty. The list of your Claudes is on the left and your tabs are as you left them. After a restart of the computer, each conversation comes back in its own tab. Tabs without a Claude come back only with tmux-resurrect and tmux-continuum, which [terminal-tools](improvements/terminal-tools/README.md) sets up.
 2. Press your tmux prefix and then Space. A short menu shows what you can do, and most lines name the key that does it directly. It is the one key to remember; the prefix and ? show the keys worth knowing on one page.
 3. Start a Claude from the menu. You choose how hard it thinks and you name its tab.
-4. Work on something else. Each Claude that works or waits has a card in the list with its tab, its status and its last words: Needs you, Finished, Your turn or Working. An idle one is a single grey line. In another app, a notification and GNOME's top bar tell you who needs you or finished.
+4. Work on something else. The list says for each Claude what it is doing and since when, with whoever needs you at the top: Needs you, Finished, Working, Paused, Your turn or Idle. Finished work stays Finished until you check it with x. In another app, a notification and GNOME's top bar tell you who needs you or finished.
 5. The prefix and u take you to who is up next. Alt and a number go to the tab with that number (not on a Mac), and Ctrl+Shift+T opens a new tab.
 6. Close the window when you are done. Nothing stops: open Ghostty again and everything is as it was.
 
@@ -32,7 +32,7 @@ The installer adds its own lines to your settings files, and copies each file to
 
 | Improvement | What it solves | Since | Set up by |
 | --- | --- | --- | --- |
-| [claude-sidebar](improvements/claude-sidebar/README.md) | Losing track of many Claude sessions: an always-visible list of what each one is doing, with notifications | 2026-12-19 | `./install` |
+| [claude-sidebar](improvements/claude-sidebar/README.md) | Losing track of many Claude sessions: an always-visible list of who needs you, who finished and what the others are doing. It keeps unchecked work and your own notes after a tab is closed, gives every Claude a desk on the whole window, and sends notifications | 2026-12-19 | `./install` |
 | [claude-topbar](improvements/claude-topbar/README.md) | Not seeing your Claudes while you are in another app: a dancer for each one in GNOME's top bar, and a list to jump to them. Linux with GNOME only | 2026-12-23 | `./install` |
 | [claude-comeback](improvements/claude-comeback/README.md) | A restart ending every Claude: each conversation is resumed in its own tab when tmux starts again, and the sidebar shows the status it had | 2026-12-23 | `./install` |
 | [claude-menu](improvements/claude-menu/README.md) | Keys nobody remembers: one key opens a short menu of what you can do with your Claudes, and most lines name the key that does it directly. A new Claude with the thinking level you choose, in a named tab | 2026-12-23 | `./install` |

@@ -65,7 +65,7 @@ It takes about ten seconds and touches nothing of yours: tmux servers of its own
 
 | Tested on | Result |
 | --- | --- |
-| Ubuntu 24.04, tmux 3.4, the checks above | 50 pass |
-| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `../claude-sidebar/tests/mac-like.Dockerfile` | 50 pass |
-| macOS | GitHub runs these checks on a Mac as a trial (a step added on 27 Dec 2026): a failure there does not turn the run red; it shows as a warning on the run's page under Actions. By hand, nobody had tried them on a Mac when this was written. |
+| Ubuntu 24.04, tmux 3.4, the checks above | 52 pass (30 Dec 2026) |
+| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `../claude-sidebar/tests/mac-like.Dockerfile` | 52 pass (30 Dec 2026) |
+| macOS | GitHub runs these checks on a Mac as a trial (a step added on 27 Dec 2026): a failure there does not turn the run red; it shows as a warning on the run's page under Actions. The 50 checks of an earlier version passed there on 30 Dec 2026. By hand, nobody has tried it on a Mac yet. |
 | In a real Ghostty window: Esc feels instant, the recap after a break | Not yet tried |

@@ -33,7 +33,7 @@ Arrows and Enter choose, or the letter. The same letter works without the menu: 
 | Continue an old conversation | Opens Claude's own list of old conversations in a new tab. |
 | Bring back N conversations | Only there after a restart, when some are not back yet. Needs Claude comeback. The key by itself asks first. |
 | Tabs and splits ... | tmux's own actions in plain words, each with its real key. Closing asks first, and warns when a Claude in there is busy (it learns that from the sidebar). |
-| Keys and tips | One page with the keys worth knowing. Any key closes it. With the sidebar's browser keys (`Ctrl+Shift+T` and so on) it lists those too. |
+| Keys and tips | One page with the keys worth knowing. Any key closes it. With the sidebar installed it also has the keys of the list, and the browser keys (`Ctrl+Shift+T` and so on). |
 
 ### The choices for a new Claude
 
@@ -75,7 +75,7 @@ Naming and closing ask in a box like these, in the middle of the window:
 | --- | --- | --- |
 | Name a tab | Tabs and splits, Name this tab | `Ctrl-a` then `,` (terminal-fixes), or `r` in the sidebar |
 | Name a session | | `Ctrl-a` then `$` (terminal-fixes), or `r` in the sidebar |
-| Start a Claude, make a session | New Claude, New session | `Ctrl-a` then `N` for a Claude, `n` in the sidebar for a session |
+| Start a Claude, make a session | New Claude, New session | `Ctrl-a` then `N` for a Claude, `s` in the sidebar for a session |
 | Close a split or a tab | Tabs and splits | `Ctrl-a` then `x` or `&` (terminal-fixes) |
 | Bring back conversations | | `Ctrl-a` then `b` |
 
@@ -116,13 +116,13 @@ tmux 3.4 or newer and Python 3.9. The sidebar and Claude comeback add their line
 python3 improvements/claude-menu/tests/run.py
 ```
 
-It takes about a minute and a half and touches nothing of yours: temporary home folders, two tmux servers of its own (one plays the terminal, so the menu has a screen to be drawn on) and a stand-in for Claude Code.
+It takes about a minute and three quarters and touches nothing of yours: temporary home folders, two tmux servers of its own (one plays the terminal, so the menu has a screen to be drawn on) and a stand-in for Claude Code.
 
 | Tested on | Result |
 | --- | --- |
-| Ubuntu 24.04, tmux 3.4, the checks above | 144 pass |
-| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `../claude-sidebar/tests/mac-like.Dockerfile` | 144 pass. tmux 3.8a keeps a dot and a colon in the name of a session, where 3.4 writes them as _; a name is found again either way |
+| Ubuntu 24.04, tmux 3.4, the checks above | 146 pass (30 Dec 2026) |
+| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `../claude-sidebar/tests/mac-like.Dockerfile` | 146 pass (30 Dec 2026). tmux 3.8a keeps a dot and a colon in the name of a session, where 3.4 writes them as _; a name is found again either way |
 | From the key to the menu on the screen, with six tabs with a stand-in Claude | About 90 thousandths of a second |
 | `/diff` typed into a real Claude Code 2.1.357 | Opens the list of changed files; tried by hand |
 | Grey suggestion text of a real Claude Code told apart from your own words | Not yet tried |
-| macOS | GitHub runs these checks on a Mac as a trial (a step added on 27 Dec 2026): a failure there does not turn the run red; it shows as a warning on the run's page under Actions. By hand, nobody had tried them on a Mac when this was written. |
+| macOS | GitHub runs these checks on a Mac as a trial (a step added on 27 Dec 2026): a failure there does not turn the run red; it shows as a warning on the run's page under Actions. The 145 checks of an earlier version passed there on 30 Dec 2026. By hand, nobody has tried it on a Mac yet. |

@@ -133,4 +133,5 @@ if __name__ == "__main__":
           "\nThe space at the edges comes with the next Ghostty window you open."
           "\nClaude Code picks up the theme and the status line by itself, and your usage limits appear in the bar at the bottom"
           "\nafter the next answer. Spinner words appear in new conversations.",
-          "Removed. In Ghostty press Ctrl+Shift+, (on a Mac Cmd+Shift+,). tmux keeps the bar and its colours until you restart it.")
+          "Removed. In Ghostty press Ctrl+Shift+, (on a Mac Cmd+Shift+,). tmux keeps the bar and its colours until you restart it."
+          "\nWhat was noted on open panes about how full each context is stays there until they close. The sidebar no longer shows it.")

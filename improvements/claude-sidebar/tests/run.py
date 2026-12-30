@@ -3582,6 +3582,11 @@ def install(w):
         done = run()
         w.record(done.returncode == 1 and "No Python 3.9 or newer was found" in done.stdout and not program.exists(), "with no good Python at all it says so and changes nothing", done.stdout + done.stderr)
 
+    without = ("import sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, sys.argv.pop(1))\nimport install\ninstall.find_ghostty = lambda: None\n"
+               "print(*(message for must, message in install.needs() if not must), sep='\\n')")
+    said = subprocess.run([sys.executable, "-c", without, str(TOOL)], env=dict(ENV, HOME=str(folder)), capture_output=True, text=True).stdout
+    w.record("Ghostty was not found." in said and "no notifications yet" in said, "without Ghostty it says that the sidebar does not open by itself, and that no notification comes in another terminal", said)
+
     # The folder of Claude Code's settings that CLAUDE_CONFIG_DIR names
     folder, run = home("claude-elsewhere", SETUP_SYSTEM="Linux", CLAUDE_CONFIG_DIR=str(w.home / "homes/claude-elsewhere/claude work"))
     ours = lambda files: sorted(name for name, text in files.items() if name.endswith("settings.json") and "claude-sidebar" in text)

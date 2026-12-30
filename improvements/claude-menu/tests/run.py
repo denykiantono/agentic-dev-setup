@@ -352,7 +352,7 @@ def extras(folder):
         record(w.sees("Welcome back. 3 conversations are open again."), "and brings them back when you say y", w.screen())
         until(lambda: "Welcome back" not in w.screen(), 6)
         w.press("C-a", "Space", "Up", "Enter")
-        record(w.sees("go to who is up next", "keyboard to the sidebar", "bring back after a restart", "Click a card in the sidebar"), "with them installed, the keys page lists their keys too", w.screen())
+        record(w.sees("go to who is up next", "keyboard to the sidebar", "bring back after a restart", "Click a sidebar card to go there."), "with them installed, the keys page lists their keys too", w.screen())
         w.press("q")
     finally:
         w.close()
@@ -786,13 +786,18 @@ def box(folder):
 def page(folder):
     """The keys page with everything on it, in a window as on a laptop and in a low one."""
     everything = ("After Ctrl-a", "Space  the menu", "in it, New session ... makes a new group of tabs", "u  go to who is up next", "?  this page", "Tabs, as in a browser", "Ctrl+Shift+T  new tab", "Ctrl+Tab  next tab",
-                  "Alt+1 to 9    tab by number", "Inside a Claude", "With the mouse", LINK + " opens a link.")
+                  "Alt+1 to 9    tab by number", "In the sidebar, after a", "s new session", "Inside a Claude", "With the mouse", LINK + " opens a link.")
     for rows, framed in ((47, True), (30, False)):
         w = World(Path(folder, str(rows)), extras=True, rows=rows, cols=150, conf=BROWSER_KEYS)
         try:
             w.press("C-a", "?")
             record(w.sees(*everything), f"at {rows} lines the whole page fits, with the browser keys when the sidebar has bound them", w.screen())
             same(f"{'with' if framed else 'and without'} its frame", "(any key closes)" in w.screen(), framed)
+            if framed:
+                list_keys = subprocess.run([sys.executable, str(ALL / "claude-sidebar/claude-sidebar"), "--help"], capture_output=True, text=True).stdout
+                known = set(re.findall(r"^  ([A-Za-z]) {8,}", list_keys.split("In the sidebar:")[1], re.M)) - {"u"}         # that one stands above, after the prefix
+                page_ = w.screen().split("In the sidebar, after a")[-1].split("Tabs, as in a browser")[0]
+                same("the sidebar's keys on it are the letters that the sidebar itself lists", set(re.findall(r"(?:^\W*|  )([A-Za-z]) \w", page_, re.M)), known)
             w.press("q")
         finally:
             w.close()

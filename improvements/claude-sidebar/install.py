@@ -81,7 +81,7 @@ def needs():
         yield True, "Claude Code is older than 2.1.353, the version these hooks were tested with. Run: claude update"
     ghostty = find_ghostty()
     if not ghostty:
-        yield False, "Ghostty was not found. Without it the sidebar does not open by itself; run claude-sidebar in any terminal."
+        yield False, "Ghostty was not found. Without it the sidebar does not open by itself: run claude-sidebar in any terminal. In other terminals there are no notifications yet."
     elif (version(ghostty, "+version") or (0,)) < (1, 3):
         yield True, "Ghostty must be 1.3 or newer, because older ones read a different settings file."
     if read(APP) is None and app_file(True)[1]:
