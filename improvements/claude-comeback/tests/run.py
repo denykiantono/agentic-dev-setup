@@ -580,24 +580,48 @@ def places(folder):
 
     w = World(Path(folder, "work"))                         # a conversation of a Claude that was started with a folder of its own, as an alias does it
     w.start()
-    own, usual = w.tab("two", "own", "shop"), w.tab("two", "usual", "guide")
-    n, kept = len(w.starts()), w.home / "claude work"
-    w.tmux("send-keys", "-t", own, "-l", f"CLAUDE_CONFIG_DIR={shlex.quote(str(kept))} claude")
-    w.tmux("send-keys", "-t", own, "Enter")
-    until(lambda: len(w.starts()) > n and "stub claude ready" in (w.tmux("capture-pane", "-p", "-t", own) or ""))
-    ids = {"own": w.starts()[-1]["id"], "usual": w.claude(usual)["id"]}
-    for pane in (own, usual):
+    own, usual, odd = w.tab("two", "own", "shop"), w.tab("two", "usual", "guide"), w.tab("two", "odd", "lab")
+    kept, ids = w.home / "claude work", {}
+    for name, pane, there in (("own", own, kept), ("odd", odd, w.home / "claude\u00a0odd")):       # a no-break space, which the program types nowhere
+        n = len(w.starts())
+        w.tmux("send-keys", "-t", pane, "-l", f"CLAUDE_CONFIG_DIR={shlex.quote(str(there))} claude")
+        w.tmux("send-keys", "-t", pane, "Enter")
+        until(lambda: len(w.starts()) > n and "stub claude ready" in (w.tmux("capture-pane", "-p", "-t", pane) or ""))
+        ids[name] = w.starts()[-1]["id"]
+    ids["usual"] = w.claude(usual)["id"]
+    for pane in (own, usual, odd):
         w.do(pane, event="UserPromptSubmit", prompt="work in a folder of its own")
     w.comeback("saved")
     w.kill()
     w.start()
-    own, usual = w.tab("two", "own", "shop"), w.tab("two", "usual", "guide")
+    own, usual, odd = w.tab("two", "own", "shop"), w.tab("two", "usual", "guide"), w.tab("two", "odd", "lab")
     n = len(w.starts())
-    w.comeback("back")
+    said = w.comeback("back").stdout
     until(lambda: len(w.resumed(n)) == 2)
     typed = {name: " ".join((w.tmux("capture-pane", "-p", "-J", "-t", pane) or "").split()) for name, pane in (("own", own), ("usual", usual))}
     record({s["id"]: s["pane"] for s in w.resumed(n)} == {ids["own"]: own, ids["usual"]: usual} and f"CLAUDE_CONFIG_DIR='{kept}' claude --resume {ids['own']}" in typed["own"] and "CLAUDE_CONFIG_DIR" not in typed["usual"],
            "a conversation that is in another folder of Claude Code comes back too: that folder is typed in front of the command, and only there", (w.resumed(n), typed))
+    record("not reopened, the name of its folder of Claude Code cannot be typed: two, tab 3 (odd)" in said and "claude\\xa0odd" in said and "--resume" not in (w.tmux("capture-pane", "-p", "-t", odd) or "") and ids["odd"] in w.state()["before"],
+           "where the name of that folder cannot be typed nothing is typed: it says so, and the conversation stays remembered", (said, w.tmux("capture-pane", "-p", "-t", odd)))
+    w.kill()
+
+    w = World(Path(folder, "older"))                        # notes of a version before this one, which did not keep the answer without its lines "For you:"
+    w.start()
+    old = w.tab("two", "old", "shop")
+    w.claude(old)
+    w.do(old, event="UserPromptSubmit", prompt="make the search faster")
+    w.do(old, event="Stop", last_assistant_message="It is twice as fast.")
+    w.kill()
+    path = w.home / ".local/state/claude-comeback/cb.json"
+    notes = w.state()
+    for one in [*notes["records"].values(), *notes["before"].values()]:
+        for key in ("said_bare", "planned", "planned_turn"):
+            one.pop(key, None)
+    path.write_text(json.dumps(notes))
+    w.start()
+    old = w.tab("two", "old", "shop")
+    w.comeback("back")
+    record(until(lambda: w.option(old, "@claude_said") == "It is twice as fast."), "after an update the answers that the version before it noted come back too", (w.option(old, "@claude_said"), w.option(old, "@claude_state"), w.state()))
     w.kill()
 
     for place, session in (("named", "v2.0: next"), ("slashed", "x\\y")):
