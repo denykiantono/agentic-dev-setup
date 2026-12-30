@@ -127,4 +127,4 @@ It takes about a minute and three quarters and touches nothing of yours: tempora
 | From the key to the menu on the screen, with six tabs with a stand-in Claude | About 90 thousandths of a second |
 | `/diff` typed into a real Claude Code 2.1.357 | Opens the list of changed files; tried by hand |
 | Grey suggestion text of a real Claude Code told apart from your own words | Not yet tried |
-| macOS | GitHub runs these checks on a Mac as a trial (a step added on 27 Dec 2026): a failure there does not turn the run red; it shows as a warning on the run's page under Actions. At commit 70257a0, all 149 checks passed there on 31 Dec 2026. By hand, nobody has tried it on a Mac yet. |
+| macOS | GitHub runs these checks on a Mac as a trial (a step added on 27 Dec 2026): a failure there does not turn the run red; it shows as a warning on the run's page under Actions. At commit a124f0d, all 149 checks passed there on 31 Dec 2026. By hand, nobody has tried it on a Mac yet. |

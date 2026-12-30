@@ -418,9 +418,9 @@ It makes a home folder of its own below `/tmp` and starts a tmux of its own ther
 | --- | --- | --- |
 | A laptop with Ubuntu 24.04, tmux 3.4, Python 3.12 | 1683 pass | 31 Dec 2026 |
 | The container `tests/mac-like.Dockerfile`: tmux 3.8a, Python 3.9 | 1678 pass. The others cannot be done there, because something that they need is missing or in another place. | 31 Dec 2026 |
-| GitHub's Ubuntu 24.04, tmux 3.4, Python 3.12 | 1676 pass (commit 70257a0) | 31 Dec 2026 |
-| GitHub's container with the newer tmux | 1672 pass (commit 70257a0) | 31 Dec 2026 |
-| GitHub's Mac: macOS 26 on Apple's own chip, tmux 3.8a, Python 3.9.6 | 1670 pass, **3 fail** (commit 70257a0), all of the group `demo`: `those keys end it from the whole window too`, `and after Ctrl-b, a the key f shows the whole window there` and `nor when its list ends later than its tmux, and only then writes when it was last used: the demo waits for it`. See the next section. | 31 Dec 2026 |
+| GitHub's Ubuntu 24.04, tmux 3.4, Python 3.12 | 1682 pass (commit a124f0d) | 31 Dec 2026 |
+| GitHub's container with the newer tmux | 1678 pass (commit a124f0d) | 31 Dec 2026 |
+| GitHub's Mac: macOS 26 on Apple's own chip, tmux 3.8a, Python 3.9.6 | 1676 pass, **3 fail** (commit a124f0d), all of the group `demo`: `those keys end it from the whole window too`, `and after Ctrl-b, a the key f shows the whole window there` and `nor when its list ends later than its tmux, and only then writes when it was last used: the demo waits for it`. See the next section. | 31 Dec 2026 |
 
 GitHub's computers have no real terminal window and no real Claude Code. So these runs say nothing about how a real window looks, or how a real Claude Code behaves there. The numbers on GitHub are lower because those runs are older than the last checks, and because a few checks are left out where something that they need is missing.
 
@@ -435,9 +435,9 @@ This part is for the Claude that mends this on a real Mac, with the person besid
 3. `and after Ctrl-b, a the key f shows the whole window there`
 4. `nor when its list ends later than its tmux, and only then writes when it was last used: the demo waits for it`
 
-The first and the third failed in the last four runs, the second only at 683c9ba, and the fourth only in the last one: step 4 below is about it. The first three run `tests/demo.py` in a terminal that the check makes itself, a pseudo-terminal without a window. They press `Ctrl-b` and then `a`, and wait until the demo's own tmux says that the list has the keyboard. On GitHub's Mac it never said so. The third check shares its demo with the second. Once that demo left its folder `/tmp/sidebar-demo-…` behind, and this is what the second one failed on. That happened on Linux too, and is mended since: step 4 below says how. Everything else passes there. Nobody has run the kit on a real Mac yet, so it is not known whether a person there would meet this.
+The first and the third failed in the last five runs, the second only at 683c9ba, and the fourth in the last two: step 4 below is about it. The first three run `tests/demo.py` in a terminal that the check makes itself, a pseudo-terminal without a window. They press `Ctrl-b` and then `a`, and wait until the demo's own tmux says that the list has the keyboard. On GitHub's Mac it never said so. The third check shares its demo with the second. Once that demo left its folder `/tmp/sidebar-demo-…` behind, and this is what the second one failed on. That happened on Linux too, and is mended since: step 4 below says how. Everything else passes there. Nobody has run the kit on a real Mac yet, so it is not known whether a person there would meet this.
 
-**What each run on GitHub's Mac showed** (the last on 31 Dec 2026, the others on 30 Dec):
+**What each run on GitHub's Mac showed** (the last two on 31 Dec 2026, the others on 30 Dec):
 
 | Run | What happened |
 | --- | --- |
@@ -447,6 +447,7 @@ The first and the third failed in the last four runs, the second only at 683c9ba
 | bb972d9, 18:56 | The checks printed a report. It says why the keyboard does not arrive: see below. No folder was left this time. |
 | 1fc9af2, 23:44 | The same hang and the same report, but the command of the key now ends with status 0. |
 | 70257a0, 02:54 | The same two checks failed, and the fourth one, which that commit had made stricter. |
+| a124f0d, 04:38 | The same three checks failed. The fourth now said how far it came: the frame's tmux stopped answering there too. Step 4 below has its words. |
 
 The report is in the log of the run at 1fc9af2: number 52782730941 of the workflow `check` (`.github/workflows/check.yml`), in the Mac's job, step `Sidebar`. The workflow can also be started by hand, under Actions on GitHub.
 
@@ -502,7 +503,7 @@ bind -N "Claude sidebar: keyboard to the list, and back" a run-shell -b "$HOME/.
    sample SERVER_ID 5
    ```
 
-4. The folder that stayed behind is a fault of its own. A list that was used writes the time of its last use when it ends (`keep_used()`). When its tmux answers late, that came after the demo had removed its folder, and made the folder again, with only `for-you.json` in it. The demo now waits for its programs to end before it removes the folder, for 15 seconds at most. A check, the fourth in the list above, slows a tmux down to show this. It passed on GitHub's Mac at 1fc9af2. 70257a0 made it stricter, and in that form it passes on Linux and failed there: it did not come to its last step within 90 seconds, so the demo ended by itself, and nothing was left behind. At every step it asks the frame's tmux, so the same hang would explain it, but nobody has seen that. Since then the check says how far it came when it fails: which of its three steps was the last, how often it asked the frame's tmux and how often that answered, and how often the list had looked. If a folder still stays behind, `ls -R /tmp/sidebar-demo-*` shows what was written.
+4. The folder that stayed behind is a fault of its own. A list that was used writes the time of its last use when it ends (`keep_used()`). When its tmux answers late, that came after the demo had removed its folder, and made the folder again, with only `for-you.json` in it. The demo now waits for its programs to end before it removes the folder, for 15 seconds at most. A check, the fourth in the list above, slows a tmux down to show this. It passed on GitHub's Mac at 1fc9af2. 70257a0 made it stricter, and in that form it passes on Linux and failed there: it did not come to its last step within 90 seconds, so the demo ended by itself, and nothing was left behind. At every step it asks the frame's tmux. Since a124f0d the check says how far it came when it fails: which of its three steps was the last, how often it asked the frame's tmux and how often that answered, and how often the list had looked. On GitHub's Mac it said: `step 2 of 3 was the last ([…, 11]): its tmux was asked 14 times with the page on screen and answered 3 of them; the list had looked 11 times by then`. On Linux the same check asks some 280 times in that time and gets an answer each time. A question without an answer waits 5 seconds, which fits 11 of them in a demo of 90 seconds. So the frame's tmux stops answering in this check too, and here nobody presses `Ctrl-b a`: a space is typed in the page, nothing else. The hang does not need that key. If a folder still stays behind, `ls -R /tmp/sidebar-demo-*` shows what was written.
 
 The checks stay in the suite, and they stay red on GitHub's Mac until this is mended.
 

@@ -67,5 +67,5 @@ It takes about fifteen seconds and touches nothing of yours: tmux servers of its
 | --- | --- |
 | Ubuntu 24.04, tmux 3.4, the checks above | 96 pass (31 Dec 2026) |
 | Linux set up like a Mac, with tmux 3.8a and Python 3.9: `../claude-sidebar/tests/mac-like.Dockerfile` | 96 pass (31 Dec 2026) |
-| macOS | GitHub runs these checks on a Mac as a trial (a step added on 27 Dec 2026): a failure there does not turn the run red; it shows as a warning on the run's page under Actions. At commit 70257a0, 88 checks passed there on 31 Dec 2026. By hand, nobody has tried it on a Mac yet. |
+| macOS | GitHub runs these checks on a Mac as a trial (a step added on 27 Dec 2026): a failure there does not turn the run red; it shows as a warning on the run's page under Actions. At commit a124f0d, 96 checks passed there on 31 Dec 2026. By hand, nobody has tried it on a Mac yet. |
 | In a real Ghostty window: Esc feels instant, the recap after a break | Not yet tried |
