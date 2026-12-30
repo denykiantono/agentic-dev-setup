@@ -7637,9 +7637,11 @@ def demo(w):
         """What has to have happened before each step, not a time to wait: too early, and this check passes without having tried anything."""
         frame = servers()[1] if "Usage" in text and "Esc, then Ctrl-b and q ends it" in text else None
         used = ask(frame, "list-clients", "-F", "#{client_activity}") if frame else ""
+        far[0] += bool(frame)
         if not used.isdigit():
             return None
-        looks = (slow / "asked").read_text().count("look")
+        far[1] += 1
+        looks = far[2] = (slow / "asked").read_text().count("look")
         if not late and time.time() - int(used) > 1.5:      # later than at its start: only then is there a new time to write
             late.append(int(used))
             os.write(master, b" ")              # typed in the page, because Ctrl-b a is what fails on GitHub's Mac
@@ -7649,7 +7651,7 @@ def demo(w):
             late.append("told")
             os.kill(current[0], signal.SIGTERM)
             return "told"
-    late = []
+    late, far = [], [0, 0, 0]
     env["PATH"] = str(slow) + os.pathsep + quickly
     parts, made, left, running, done = shown("one", "--seconds", "90", act=used_and_ended)
     env["PATH"] = quickly
@@ -7657,7 +7659,10 @@ def demo(w):
     left = [str(one.relative_to(folder)) for folder in made for one in sorted(folder.rglob("*"))]
     for folder in made:
         shutil.rmtree(folder, ignore_errors=True)
-    w.same("nor when its list ends later than its tmux, and only then writes when it was last used: the demo waits for it", (late[2:], len(made), left, running, still(), done), (["told"], 1, [], [], [], 1))
+    # Where it does not come to its last step, it says how far it came: which of the three steps is missing, and whether the demo's tmux answered.
+    came = "told" if late[2:] == ["told"] else (f"step {len(late)} of 3 was the last ({late}): its tmux was asked {far[0]} times with the page on screen and answered {far[1]} of them; "
+                                                 f"the list had looked {far[2]} times by then")
+    w.same("nor when its list ends later than its tmux, and only then writes when it was last used: the demo waits for it", (came, len(made), left, running, still(), done), ("told", 1, [], [], [], 1))
     typed = []
 
     def interrupt(master, text):
