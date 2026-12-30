@@ -748,6 +748,18 @@ def manage(w):
     w.inner("send-keys", "-t", "fresh:shell", "clear; " + w.program, "Enter")
     w.check("typing it again just points to the sidebar", lambda: "already open on the left" in w.screen() and len(w.frame("list-sessions").split("\n")) == 1)
 
+    # The tmux around the sidebar does not answer, as it was seen on a Mac in the demo: the key ends without an error, which tmux would
+    # lay over your page, and says so in one line of your own tmux.
+    server, yours = int(w.frame("display", "-p", "#{pid}")), w.inner("display", "-p", "#{socket_path},#{pid},#{session_id}").replace("$", "")
+    tty = (w.inner("list-clients", "-F", "#{client_tty}") or "").split("\n")[0]
+    os.kill(server, signal.SIGSTOP)
+    try:
+        done = subprocess.run([w.program, "focus", tty], env=dict(w.env, TMUX=yours), capture_output=True, text=True, timeout=40)
+    finally:
+        os.kill(server, signal.SIGCONT)
+    w.same("when the tmux around the sidebar does not answer, the key ends without an error and says so in one line of your tmux",
+           (bool(tty), done.returncode, done.stdout, done.stderr, "The sidebar did not answer" in (w.inner("show-messages") or "")), (True, 0, "", "", True))
+
 
 def cards(w):
     """What the rows say, where you are, and reading an answer."""

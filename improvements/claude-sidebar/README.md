@@ -412,8 +412,8 @@ It makes a home folder of its own below `/tmp` and starts a tmux of its own ther
 
 | Where | The sidebar's checks | When |
 | --- | --- | --- |
-| A laptop with Ubuntu 24.04, tmux 3.4, Python 3.12 | 1645 pass | 30 Dec 2026 |
-| The container `tests/mac-like.Dockerfile`: tmux 3.8a, Python 3.9 | 1640 pass. The others cannot be done there, because something that they need is missing or in another place. | 30 Dec 2026 |
+| A laptop with Ubuntu 24.04, tmux 3.4, Python 3.12 | 1646 pass | 30 Dec 2026 |
+| The container `tests/mac-like.Dockerfile`: tmux 3.8a, Python 3.9 | 1641 pass. The others cannot be done there, because something that they need is missing or in another place. | 30 Dec 2026 |
 | GitHub's Ubuntu 24.04, tmux 3.4, Python 3.12 | All pass (commit bb972d9). Earlier that day, at 059b352, there were 1593. | 30 Dec 2026 |
 | GitHub's container with the newer tmux | All pass (commit bb972d9). At 059b352 there were 1590. | 30 Dec 2026 |
 | GitHub's Mac: macOS 26 on Apple's own chip, tmux 3.8a, Python 3.9.6 | 1589 pass, **2 fail** (commit bb972d9), both of the group `demo`: `those keys end it from the whole window too` and `and after Ctrl-b, a the key f shows the whole window there`. In the run before it, `--set gives the list a setting before it starts: the light look, and round label ends` failed as well. See the next section. | 30 Dec 2026 |
@@ -447,7 +447,7 @@ The report is in the log of the last run: number 52730864506 of the workflow `ch
 
 - The frame's server answered just after `Ctrl-b a`, and then stopped. Every command to it (`list-panes`, `list-clients`) timed out after 5 seconds. In the first demo it answered once more, about 50 seconds later: the page still had the keyboard. Then it stopped answering again. At the end of the demo it did obey `kill-server`.
 - The page's server kept answering. It had one client, with the prefix `C-b` and the key bound as it should be.
-- The command of the key, run by the check itself ten seconds later, ended with a Python traceback: `subprocess.TimeoutExpired`, because the frame's server did not answer `list-panes`. So `focus` did not catch a tmux that does not answer. That is a small fault of its own, and not the reason why the server hangs.
+- The command of the key, run by the check itself ten seconds later, ended with a Python traceback: `subprocess.TimeoutExpired`, because the frame's server did not answer `list-panes`. That small fault is mended since: when that server does not answer, the key now ends after five seconds and shows `The sidebar did not answer. Press the keys again.` in your tmux. It was not the reason why the server hangs.
 
 So the key is delivered. The keyboard does not arrive because the frame's tmux does not answer the command that would move it. **Why that server stops answering is not known.**
 

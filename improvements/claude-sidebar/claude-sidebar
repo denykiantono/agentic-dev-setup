@@ -3073,7 +3073,13 @@ if __name__ == "__main__":
     elif sys.argv[1:] == ["list"]:
         Sidebar().run()
     elif sys.argv[1:2] == ["focus"]:
-        if not focus(sys.argv[2] if len(sys.argv) > 2 else (tmux("display", "-p", "#{client_tty}") or "").strip()):
-            tmux("display-message", "The sidebar is not open here. Run: claude-sidebar")
+        try:
+            if not focus(sys.argv[2] if len(sys.argv) > 2 else (tmux("display", "-p", "#{client_tty}") or "").strip()):
+                tmux("display-message", "The sidebar is not open here. Run: claude-sidebar")
+        except (subprocess.TimeoutExpired, OSError, ValueError):        # the tmux around the sidebar does not answer: tmux would lay
+            try:                                                        # an error of ours over your page
+                tmux("display-message", "The sidebar did not answer. Press the keys again.")
+            except (subprocess.TimeoutExpired, OSError, ValueError):
+                pass
     else:
         print(__doc__)
