@@ -4038,7 +4038,7 @@ WORDS_PLAIN = {"needs": "Needs you", "done": "Finished", "paused": "Paused", "wo
 HEADER = re.compile(r" ?(Overview +List +For you( \d+)?|Over List For( \d+)?|O L F( \d+)?|[OLF])? *((\d+ needs? you|Nothing needs you|\d+ with status not known)( {3}\d+ working)?( {3}\d+ paused)?( {3}\d+ to check)?)? *"
                     r"((Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d+ [A-Z][a-z][a-z])? *(\d\d:\d\d)?")
 FOOT = re.compile(r"[ndxvft] (next who needs you|needs you|changes|done with it|done|checked|bring it back|back|next view|view|whole window|window|note|back to the sidebar)"
-                  r"|\d+ put away|\S+ (a|Space)|keys to this list|menu|.*…")
+                  r"|\d+ put away|\S+ (a|Space)|keys to this list|keys to the list|keys here|menu|.*…")
 
 
 def lost(v, data, view, text, spans, spots, cols, rows, short=()):
@@ -5308,14 +5308,18 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
                     roomy = not texts[rows][rows - 4].strip()
                     up, down = (any(line.startswith(" " + arrow) for line in texts[rows - 1]) for arrow in "↑↓")
                     spared = roomy or (b.way == c.way and seen_(b) == seen_(c) and said_(b) == said_(c) and all(y0 >= (1 if view == "overview" else 2) + up and y1 <= rows - 4 - down for y0, y1, _ in c.spans)
-                                       and sum(bool(re.match(" [↑↓]", line)) for line in texts[rows]) == up + down)
+                                       and sum(bool(re.match(" [↑↓]", line)) for line in texts[rows]) == up + down
+                                       and (texts[rows][rows - 4 - down][:1] != "▀" or texts[rows - 1][rows - 5 - down][:1] == "▀"))
                     like = texts[rows][1:rows - 3] if roomy or not spared else texts[rows - 1][1:rows - 4] + [""]
                     free, tight = free + spared, tight + (not spared)
                     bad = [what for what, is_ in (("the row of the prefix", not text[rows - 3].startswith(" Ctrl-b ")), ("a free row", bool(text[rows - 4].strip()) == spared),
                                                   ("the list", [line.rstrip() for line in text[1:rows - 3]] != [line.rstrip() for line in like])) if is_]
                     wrong += [(name, view, cols, rows, bad)] * bool(bad)
     w.record(not wrong and free > 800 and tight > 100, f"so it is in every view, at 34 and 48 columns and 12 to 60 rows: in {free} pictures the three last rows have a free row above them, over the list as a pane with one row less shows it, "
-             f"and in {tight} they have none, because the list would then give way further, show less, say less of what a Claude asks, or show a thing in part", "\n".join(map(str, wrong[:8])))
+             f"and in {tight} they have none, because the list would then give way further, show less, say less of what a Claude asks, show a thing in part, or leave its last band open", "\n".join(map(str, wrong[:8])))
+    lists = {cols: v.picture(elsewhere("ordinary"), cols, 30, "list", "dark", "still").text() for cols in (24, 28, 34)}
+    w.same("so the last card of a List that scrolls is closed above the row that says what is below", [line.rstrip() for line in lists[34][25:28]], ["▀" * 34, " ↓ 2 Claudes below", " Ctrl-b a  keys to this list"])
+    w.same("and the row that names the key to the list has fewer words in a narrower pane, before one is cut", [lists[cols][27].strip() for cols in (28, 24)], ["Ctrl-b a  keys to the list", "Ctrl-b a  keys here"])
 
 
 def pictures(w):
@@ -5735,6 +5739,21 @@ def pictures(w):
             rows = next((range(y0, y1) for y0, y1, desk in c.spans if "desk-" + desk == what), ())
             spilled += [(cols, what, row) for row in rows if text[row][x1:x1 + 2].strip()]
     w.same("nothing of a desk is written beside it, also where desks are only 30 columns wide", spilled, [])
+    w.same("a path of which only the question mark does not fit on its line is broken after its last slash, and as before where that costs a line",
+           [v.wrap(text, room, whole=True) for text, room in (("Allow the edit to config/retry.yml?", 16), ("Allow the edit to config/retry.yml?", 17), ("a/abcdefghijklmnop?", 16), ("abcdefghijklmnopq", 16), ("src/webhooks/retry_policy", 16))],
+           [["Allow the edit", "to", "config/", "retry.yml?"], ["Allow the edit to", "config/retry.yml?"], ["a/abcdefghijklmn", "op?"], ["abcdefghijklmnop", "q"], ["src/webhooks/ret", "ry_policy"]])
+    spilled, drawn = [], 0                              # and a name on two rows, whose second one starts after the number of the tab too
+    for n in ("2", "12", "104"):
+        for name in ("customer-notification-preferences-migration-and-cleanup", "integration-tests-in-the-checkout", "x" * 60):
+            data = kept("ordinary")
+            for tab in (tab for x in data["sessions"] for tab in x["windows"].values() if tab["agents"]):
+                tab["index"], tab["agents"][0]["name"] = n, name
+            for cols, rows in ((34, 90), (100, 40), (120, 48), (142, 48), (163, 48), (163, 30)):
+                c = v.picture(data, cols, rows, "list", "dark", "still", 0)
+                spots = [(x0, x1, y0, y1) for _, x0, x1, what in c.spots for y0, y1, desk in c.spans if "desk-" + desk == what] or [(0, cols, 1, rows - 3)]
+                drawn += len(spots)
+                spilled += [(n, name, cols, rows, line[x0:x1 + 2]) for x0, x1, y0, y1 in spots for line in c.text()[y0 + 1:y1 - 1] if line.strip("▀▄ ") and line.ljust(cols + 2)[x1 - (2 if cols > 89 else 1):x1 + 2].strip()]
+    w.same("nor does the second row of a long name leave the text of its desk, or the List, whatever the number of its tab", (spilled[:6], drawn > 150), ([], True))
     c = v.picture(with_("busy", "%6", why="Should the form block a wrong address, or " * 12 + "only warn?"), 163, 47, "overview", "dark", "lively", 4)
     y0, y1 = next((y0, y1) for y0, y1, what in c.spans if what == "%6")
     x0, x1 = next((x0, x1) for _, x0, x1, what in c.spots if what == "desk-%6")

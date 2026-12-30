@@ -207,6 +207,8 @@ def wrapped(text, room, most, whole, first):
                 line, used, word = word, size, ""
             else:                                            # longer than a line: as much as fits, and on with the rest
                 at = max(fitting(word, limit), 1)
+                slash = word.rfind("/", 0, at) + 1           # a lone "?" would stand on the next line: the end of the path goes with it
+                at = slash if slash and not any(map(str.isalnum, word[at:])) and width(word[slash:]) <= room else at
                 lines.append(word[:at])
                 word = word[at:]
     if line:
@@ -983,8 +985,9 @@ def foot(c, f, first, second=(), right=""):
     them names the key to this list."""
     last, end = c.rows - 1, c.cols - 1
     if not f.keyboard and f.prefix:
-        words = ("Space", "menu") if f.menu else ("a", "keys to this list")
-        c.put(1, last - 2, cut("%s %s  %s" % (f.prefix, words[0], words[1]), c.cols - 2), fg="QUIET_TEXT")
+        key, words = ("Space", ("menu",)) if f.menu else ("a", ("keys to this list", "keys to the list", "keys here"))         # fewer words before one is cut
+        forms = ["%s %s  %s" % (f.prefix, key, one) for one in words]
+        c.put(1, last - 2, next((one for one in forms if width(one) <= c.cols - 2), cut(forms[-1], c.cols - 2)), fg="QUIET_TEXT")
         c.spots.append((last - 2, 0, c.cols, "keyboard"))
     if right and len(right) + 2 <= c.cols:
         c.right(c.cols - 1, last, right, fg="QUIET_TEXT")
@@ -1127,8 +1130,10 @@ def name_and_time(c, x, y, a, room, fg, bg=None, later=None, number=False, most=
       a row of their own, above the name, where they do not fit a row higher and leave the name fewer than 6 columns; and with
                         own=True, where the name is broken in a word or cut beside them and is whole without them. Only where
                         that row and the name fit in `rows` rows.
-    Returns the rows used, and the columns that the two take on the row above."""
+    later: the room of the second line, counted from x as well: the number of the tab stands before both. Returns the rows used, and
+    the columns that the two take on the row above."""
     tail, lead, name = tail_of(a), a["n"] + " " if number and a["n"] else "", a["name"]
+    later = later - len(lead) if later else None
     alone, where = room - len(lead), "beside"
     lines, stands = name_lines(name, alone - tail, later, most)
     if tail:
@@ -1873,7 +1878,7 @@ def list_entry(c, y, a, f, roomy, picked=False, asked=1):
     one quiet line of status."""
     cols, state = c.cols, a["state"]
     y0, room = y, cols - 4
-    y += name_and_time(c, 1, y, a, cols - 2, "QUIET_TEXT", later=cols - 4, number=True, bold=not a["away"])[0]
+    y += name_and_time(c, 1, y, a, cols - 2, "QUIET_TEXT", later=cols - 2, number=True, bold=not a["away"])[0]
     if a["away"]:
         end = word_of(c, 3, y, a, room=cols - 4)
         c.put(end, y, " · put away" if end + 11 <= cols - 1 else "", fg="QUIET_TEXT")          # its dimmed name says it too
@@ -2179,7 +2184,7 @@ def tile(c, x, y, w, h, a, f, t=0, big=False):
         name_y = y + 3
         word = a["word"] if needs and end + 1 + len(a["word"]) <= right else ""          # "permission" or "question", where the whole word fits on
         c.put(end + 1, y + 2, word, fg=quiet, bg=bg)                                       # the desk: the time does not take its place
-        used, taken = name_and_time(c, tx, name_y, a, span, quiet, bg, later=span - 2, number=True, most=1 if low else 2, free=right - end - (len(word) + 1 if word else 0),
+        used, taken = name_and_time(c, tx, name_y, a, span, quiet, bg, later=span, number=True, most=1 if low else 2, free=right - end - (len(word) + 1 if word else 0),
                                     rows=y + h - 2 - name_y, own=True)           # a desk has a fixed height: one row stays for what stands under the name
         row = name_y + used
         if needs:                                            # on a desk too narrow for the word beside the label, it stands under the name
@@ -2373,12 +2378,13 @@ def picture(moment, cols, rows, view="overview", theme="dark", motion="lively", 
             # The keyboard is elsewhere: the foot has a third row, which stands where the free row above the keys was, and the list
             # reaches down to it. A free row above the three is wanted, but it is the first thing to go when rows are short: the
             # list gets one row less only where it then gives way no further, gives every long name the row it had, shows the same
-            # things, each whole and none in a shorter form than before, and still says what is out of sight.
+            # things, each whole and none in a shorter form than before, closes the last band, and still says what is out of sight.
             freer = Screen(c.cols, c.rows, c.look, c.motion, c.round)
             freer.follow, freer.hold = c.follow, c.hold
             draw(freer, 1)
             in_view = lambda page: {(what, y1 - y0 if what in page.short else 0) for y0, y1, what in page.spans}       # a short form says as much as before
-            if (freer.way, freer.edges, freer.part) == (c.way, c.edges, 0) and in_view(freer) == in_view(c):
+            closed = lambda page: page.cells[page.low - 1 - (page.shown < page.most)][0][0] == "▀"         # the last band has its lower half row
+            if (freer.way, freer.edges, freer.part) == (c.way, c.edges, 0) and in_view(freer) == in_view(c) and closed(freer) >= closed(c):
                 c = freer
     c.window(c.rows)
     top_bar(c, None if stopped(moment) else f, view)
