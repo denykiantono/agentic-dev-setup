@@ -26,7 +26,7 @@ Arrows and Enter choose, or the letter. The same letter works without the menu: 
 
 | Line | What it does |
 | --- | --- |
-| Go to ... | Names who is up next and its status, and takes you there: first who needs you, then who finished, then whose turn is yours. When nobody waits it says so, in grey. Needs the sidebar. |
+| Go to ... | Names who is up next and its status, and takes you there: first who needs you, then who finished, then finished work that you looked at but did not check and Claudes that you stopped. The menu calls these last two Your turn; for work that you looked at, the sidebar says Finished until you press `x` there. Work that you checked is not named. When nobody waits it says so, in grey. Needs the sidebar. |
 | New Claude ... | Asks how hard it should think, then for a name. Opens a tab in the folder you are in, named the same, and starts Claude there. |
 | New session ... | Asks for a name and makes a session, which is a group of tabs, in the folder you are in. You go there, and choose a Claude for its first tab. Esc at that choice leaves you with an empty tab. A name that exists takes you to that session. |
 | See what this Claude changed | Types `/diff` for you when Claude's prompt is empty. With words of yours at the prompt it types nothing and tells you to type `/diff`. With the sidebar installed, the same holds while Claude works. |
@@ -120,8 +120,8 @@ It takes about a minute and three quarters and touches nothing of yours: tempora
 
 | Tested on | Result |
 | --- | --- |
-| Ubuntu 24.04, tmux 3.4, the checks above | 148 pass (30 Dec 2026) |
-| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `../claude-sidebar/tests/mac-like.Dockerfile` | 148 pass (30 Dec 2026). tmux 3.8a keeps a dot and a colon in the name of a session, where 3.4 writes them as _; a name is found again either way |
+| Ubuntu 24.04, tmux 3.4, the checks above | 149 pass (30 Dec 2026) |
+| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `../claude-sidebar/tests/mac-like.Dockerfile` | 149 pass (30 Dec 2026). tmux 3.8a keeps a dot and a colon in the name of a session, where 3.4 writes them as _; a name is found again either way |
 | From the key to the menu on the screen, with six tabs with a stand-in Claude | About 90 thousandths of a second |
 | `/diff` typed into a real Claude Code 2.1.357 | Opens the list of changed files; tried by hand |
 | Grey suggestion text of a real Claude Code told apart from your own words | Not yet tried |

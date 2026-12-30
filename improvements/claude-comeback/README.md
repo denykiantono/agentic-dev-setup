@@ -10,7 +10,7 @@ After a restart you open Ghostty. tmux-resurrect rebuilds the tabs. A line at th
 
 | Before the restart | After it |
 | --- | --- |
-| Claude had finished | **Finished** again, with what Claude said. **Your turn** if you had already read it. |
+| Claude had finished | **Finished** again, with what Claude said. **Your turn** if you had checked its work or stopped it, and **Idle** when that was finished more than 12 hours ago. |
 | Claude was in the middle of an answer, or waited for a permission | **Needs you**: "Cut off by the restart. Say: continue" |
 | You had left the conversation yourself (`/exit`, Ctrl-D) | Stays closed |
 | You had closed its tab | Stays closed, with two exceptions. The last tab of tmux comes back, because closing it ends tmux, and that looks the same as a crash. And on macOS, or on a Linux without systemd (the program that starts and stops most Linux systems), a tab that you closed can come back when little or nothing was noted between closing it and the restart: see "A shutdown is told apart" below |

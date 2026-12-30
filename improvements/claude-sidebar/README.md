@@ -16,7 +16,7 @@ To install it, or to update it:
 ./install claude-sidebar
 ```
 
-After installing, quit Ghostty completely and open it again: the sidebar opens by itself. In any other terminal, type `claude-sidebar` each time you want it.
+After installing, quit Ghostty completely and open it again: the sidebar opens by itself in its first window. In another Ghostty window, and in any other terminal, type `claude-sidebar` when you want it.
 
 A few words that this page uses:
 
@@ -85,14 +85,14 @@ From the top down: who needs you, then what is in For you, then what is finished
 | **Finished** | green | It is done and you have not checked its work. It stays Finished until you say so with `x`. Looking at the answer is not enough. |
 | **Working** | purple | It is busy. The list says what it is doing, such as `running tests`. |
 | **Paused** | yellow | It reached a usage limit and goes on by itself. The list says when, or `end not known`. |
-| **Your turn** | teal | You checked its work, or you stopped it yourself. After 12 hours it becomes Idle. |
+| **Your turn** | teal | You checked its work, or you stopped it yourself. 12 hours after it finished or was stopped it becomes Idle. |
 | **Idle** | grey | Nothing is asked of it. |
 
 `status not known` stands with a Claude that was already open when you installed the sidebar. It gets a status with its next message.
 
 **Blue only ever means "you are here"**, and that is also the word `here`: the tab that is in front of you.
 
-Yellow words are a warning: `quiet for 12m` when a busy Claude has shown no sign of life for ten minutes or more, and `same folder as …` when two busy Claudes change files in one folder.
+Yellow words are a warning: `quiet for 12m` when a busy Claude has shown no sign of life for ten minutes or more, and `same folder as …` when two Claudes are in the same Git checkout, or in the same folder outside Git. That counts Claudes that work, are paused or need you, whether or not they change files there.
 
 **List** has every session with its tabs, always in the same order, also the tabs without a Claude. Each Claude has its tab number, its name, its status and since when. Up to six Claudes get a card with more about them.
 
@@ -163,7 +163,7 @@ These keys work anywhere in your tmux:
 | Key | What it does |
 | --- | --- |
 | `Ctrl-b a` | Brings the keyboard to the list: to the Claude that has needed you longest, else to the one that finished first, else to where you are. In the list, `a` or `Esc` brings it back. |
-| `Ctrl-b u` | Goes to who is **up next**, also while the list is hidden: first who needs you, then who finished, then whose turn is yours, and the longest wait first. Press it again for the next one. |
+| `Ctrl-b u` | Goes to who is **up next**, also while the list is hidden: first who needs you, then finished work whose answer you have not seen, and then finished work that you saw but did not check, together with Claudes that you stopped. In each, the longest wait comes first. Work that you checked and Claudes that you put away are passed over. Press it again for the next one. |
 
 In Ghostty you also get these:
 
@@ -185,10 +185,10 @@ These work while the keyboard is in the list. Then one row is marked and opened,
 | `Enter` | Opens the tab of this row. For something from a tab that is gone it says so. | Nothing; click a desk |
 | `n` | Goes to the next Claude that needs you, the longest wait first | The same |
 | `u` | Goes to who is up next, as `Ctrl-b u` does | The same |
-| `d` | Shows what is different in the files since your request, in a box over your page. `q` usually closes it: the box is the program with which your Git shows long texts. | Nothing |
+| `d` | Shows what is different in the files, counted from the same moment as [the size in the row](#what-it-knows-and-what-it-cannot-know), in a box over your page. `q` usually closes it: the box is the program with which your Git shows long texts. | Nothing |
 | `x` | Done with it. See below. | Nothing |
-| `X` | Closes the tab, or the pane when the tab is split. It asks first, and only `y` closes. | Nothing |
-| `c` | Starts a Claude in a new tab, in the folder of that session | The same, for the session you are in |
+| `X` | Closes that Claude: its tab, or only its pane when the tab is split. On a tab without a Claude it closes the whole tab, also when that is split. It asks first, and only `y` closes. The last tab of your only session is not closed. | Nothing |
+| `c` | Starts a Claude in a new tab of that session, in the folder of the tab that is open there | The same, for the session you are in |
 | `s` | Makes a new session, in the folder you are in, and asks for its name | The same |
 | `r` | Renames the tab | Nothing |
 | `t` | Starts a note of your own. `Enter` keeps it, `Esc` drops it. | The same |
@@ -198,15 +198,15 @@ These work while the keyboard is in the list. Then one row is marked and opened,
 
 What `x` does depends on the row:
 
-- **Finished work** is now checked, and its Claude becomes Your turn.
+- **Finished work** is now checked, and its Claude becomes Your turn, or Idle when it finished more than 12 hours ago.
 - **Something a Claude left for you, or a note of yours,** is closed.
-- **Any other Claude** is put away: it leaves the Overview and comes back by itself when it needs you. One that needs you now cannot be put away. `2 put away` in the last row counts them; click it to open the List, where they keep their place. `x` on one there brings it back.
+- **Any other Claude** is put away: it leaves the Overview and comes back by itself when it needs you. One that waits for a permission or an answer cannot be put away. One that stopped on an error can. While no Claude is marked, so for example after `Esc`, `2 put away` in the last row of the Overview counts them. Click it to open the List, where they keep their place. `x` on one there brings it back.
 
 While you type a note, `Backspace` works as usual, `Alt+Backspace` removes a word and `Ctrl+U` clears the line. A note has room for 200 letters.
 
 **With the mouse:** a click on a Claude, a tab or a desk opens it, and the keyboard goes to your page. A right-click closes, and asks first. The wheel scrolls. You can also click the names of the views, the keys in the last rows, and `y close it` or `n keep it` under a question.
 
-**In a terminal of its own**, `claude-sidebar list` shows only the list. There `q` or `Ctrl+C` ends it, and `f` only tells you that the width decides: from 90 columns on you get the desks.
+**In a terminal of its own**, `claude-sidebar list` shows only the list. It sends no notifications; only the sidebar does. There `q` or `Ctrl+C` ends it, and `f` only tells you that the width decides: from 90 columns on you get the desks.
 
 ## For you
 
@@ -270,7 +270,7 @@ The row that the keyboard is on is opened, so that you can go on without reading
  x checked  f whole window
 ```
 
-`You asked` is your last request, `It did` is the start of its answer, and `Open` is what it left for you.
+`You asked` is your last request, `It did` is the start of its answer, and `Open` is what it asked you to do (its lines with `ask`, not those with `note`) and the step of its own task list that it is at.
 
 ## Notifications and the window title
 
@@ -278,7 +278,7 @@ You get a notification when a Claude needs you or finishes **while you are in an
 
 **Notifications arrive in Ghostty.** The sidebar sends them with a code that Ghostty turns into a notification, so do not count on them in another terminal. On a Mac, allow Ghostty to notify you in System Settings. On Ubuntu with Ghostty from the snap, the installer adds one small file, because GNOME otherwise drops them: it looks up Ghostty under a name that the snap does not use.
 
-The title of the window tells it too: `Needs you: …`, `3 Claudes need you`, `Finished: …`, or else the name of your session.
+The title of the window tells it too: `Needs you: …`, `3 Claudes need you`, `Finished: …`, `2 Claudes finished`, or else the name of your session. There Finished goes away once you have looked at the answer. In the list it stays until `x`.
 
 ## Settings
 
@@ -311,9 +311,9 @@ They are in `~/.config/claude-sidebar/settings`, one `name = value` on a line, w
 
 Everything in the list comes from Claude Code, tmux or Git. No model writes a summary, so some things are less than you may expect:
 
-- **`It did` and `Open` are not summaries.** They are the start of the answer, and the lines that a Claude left for you. While it works, `It did` has its finished steps, or something like `edited 3 files, ran 2 commands`.
+- **`It did` and `Open` are not summaries.** They are the start of the answer, and the lines with `ask` that a Claude left for you or the step of its task list that it is at. While it works, `It did` has its finished steps, or something like `edited 3 files, ran 2 commands`.
 - **Steps such as `2 of 5`** are there only when that Claude keeps a task list. Many conversations have none.
-- **The size, such as `4 files +120 −31`, is the change of the whole folder since your request,** or since you last checked. Your own edits count too, and so do those of another Claude in the same folder. Then the row says `same folder as` and names it. There is no size outside Git, after a change of branch, with more than 200 files that Git does not know, or when Git takes longer than ten seconds.
+- **The size, such as `4 files +120 −31`, is the change of the whole folder.** It counts from your first request after you last checked its work. When you send more requests without pressing `x`, it covers them all. Your own edits count too, and so do those of another Claude in the same folder. Then the row says `same folder as` and names it. There is no size outside Git, after a change of branch, with more than 200 files that Git does not know, or when Git takes longer than ten seconds.
 - **Paused** is shown only while Claude Code itself says at the bottom of its screen that it waits for the limit and goes on. Any other stop at a limit is Needs you, so that nobody waits unseen.
 - **The request in quotes is sometimes not yours.** A message from another session, or a report of a helper, can stand there, because Claude Code does not say who wrote it. A turn that a Claude planned for itself is kept apart, so that it does not look like something you asked.
 - **A plan that Claude Code shows in its own sidebar** is not seen as Needs you.
@@ -328,7 +328,7 @@ Everything in the list comes from Claude Code, tmux or Git. No model writes a su
 - **The frame:** the sidebar is a second tmux around yours, with your page at the right. Closing the window only closes the view. Between the list and your page one column is left: tmux needs it for the line between two panes.
 - **The changes:** at your request the program notes what the files are like, through a copy of Git's index. What you had staged stays as it is. The noted files are kept in the repository's own store, which Git cleans by itself.
 - **The browser keys** have two halves: Ghostty sends a code for the key, and tmux acts on it. So that `Ctrl+Shift+T` and `Ctrl+Shift+Tab` also arrive with a newer tmux, the installer switches on `extended-keys`, a tmux setting, where it is off.
-- **What the installer changes:** it adds lines to your settings of tmux and Ghostty, and hooks to the settings of Claude Code: in `~/.claude`, or in the folder that the variable `CLAUDE_CONFIG_DIR` of your shell names. It says so when that variable names a folder that it cannot use, or when the settings of Claude Code name another one. Uninstalling takes the hooks out of every folder that it put them in. Every file is copied to the backups first.
+- **What the installer changes:** it adds lines to your settings of tmux and Ghostty, and hooks to the settings of Claude Code: in `~/.claude`, or in the folder that the variable `CLAUDE_CONFIG_DIR` of your shell names. It says so when that variable names a folder that it cannot use, or when the settings of Claude Code name another one. Uninstalling takes the hooks out of every folder that it put them in. Every file is copied to the backups first. Two of the lines for Ghostty change something outside the sidebar too: Ghostty no longer asks before it closes a window (`confirm-close-surface = false`), and on a Mac it quits when its last window is closed (`quit-after-last-window-closed = true`).
 - **After an update:** `claude-sidebar reload` starts the open lists again, and `tmux source-file ~/.tmux.conf` loads the keys. Then close the window (on a Mac, quit Ghostty) and open it again.
 
 For scripts, and for the other parts of this kit:
@@ -337,7 +337,7 @@ For scripts, and for the other parts of this kit:
 | --- | --- |
 | `claude-sidebar watch` | Prints the list as a line of JSON whenever it changes. The [top bar](../claude-topbar/README.md) uses it. |
 | `claude-sidebar go ID` | Shows the Claude with this id from that list |
-| `claude-sidebar next --say [CLIENT]` | Prints who is up next, and opens nothing: status (`needs`, `done` or `turn`), session, tab number, tab name and title, with a tab character between them |
+| `claude-sidebar next --say [CLIENT]` | Prints who is up next, and opens nothing: status, session, tab number, tab name and title, with a tab character between them. The status is `needs`, `done` (finished, and you have not looked at the answer) or `turn` (you looked but did not check, or you stopped it) |
 | `claude-sidebar tab N [CLIENT]` | Opens tab N of the session you are in |
 | `claude-sidebar draw` | Draws the list once from a moment, which is JSON on stdin. It reads nothing else and changes nothing. |
 
@@ -374,7 +374,7 @@ python3 improvements/claude-sidebar/tests/demo.py --set theme=light --set motion
 
 This shows the real list at work, in the terminal you are in, with small stand-ins in place of Claudes. No Claude is started. The moments are `ordinary`, `busy`, `one`, `quiet`, `limit` and `back`; `demo.py list` prints them. `--seconds N` says how long it stays, and 0 means until you end it. `--set NAME=VALUE` gives it a setting from the table above.
 
-It makes a home folder of its own below `/tmp` and starts a tmux of its own there, so nothing of yours is touched. In it, `Ctrl-b a` brings the keyboard to the list. To end it, press `Esc`, then `Ctrl-b` and `q`. At the end it removes everything it made and says so. On a slow computer a folder `/tmp/sidebar-demo-…` was once left behind; you can delete it. It needs Python 3.9, tmux and Git.
+It makes a home folder of its own below `/tmp` and starts a tmux of its own there, so nothing of yours is touched. In it, `Ctrl-b a` brings the keyboard to the list. To end it, press `Esc`, then `Ctrl-b` and `q`. At the end it removes everything it made and says so. Should a folder `/tmp/sidebar-demo-…` stay behind, for example because the demo was ended by force, you can delete it. It needs Python 3.9, tmux and Git.
 
 ## Known limits
 
@@ -399,8 +399,8 @@ It makes a home folder of its own below `/tmp` and starts a tmux of its own ther
 
 | Where | The sidebar's checks | When |
 | --- | --- | --- |
-| A laptop with Ubuntu 24.04, tmux 3.4, Python 3.12 | 1640 pass | 30 Dec 2026 |
-| The container `tests/mac-like.Dockerfile`: tmux 3.8a, Python 3.9 | 1635 pass. The others cannot be done there, because something that they need is missing or in another place. | 30 Dec 2026 |
+| A laptop with Ubuntu 24.04, tmux 3.4, Python 3.12 | 1641 pass | 30 Dec 2026 |
+| The container `tests/mac-like.Dockerfile`: tmux 3.8a, Python 3.9 | 1636 pass. The others cannot be done there, because something that they need is missing or in another place. | 30 Dec 2026 |
 | GitHub's Ubuntu 24.04, tmux 3.4, Python 3.12 | All pass (commit bb972d9). Earlier that day, at 059b352, there were 1593. | 30 Dec 2026 |
 | GitHub's container with the newer tmux | All pass (commit bb972d9). At 059b352 there were 1590. | 30 Dec 2026 |
 | GitHub's Mac: macOS 26 on Apple's own chip, tmux 3.8a, Python 3.9.6 | 1589 pass, **2 fail** (commit bb972d9), both of the group `demo`: `those keys end it from the whole window too` and `and after Ctrl-b, a the key f shows the whole window there`. In the run before it, `--set gives the list a setting before it starts: the light look, and round label ends` failed as well. See the next section. | 30 Dec 2026 |
@@ -417,7 +417,7 @@ This part is for the Claude that mends this on a real Mac, with the person besid
 2. `--set gives the list a setting before it starts: the light look, and round label ends`
 3. `and after Ctrl-b, a the key f shows the whole window there`
 
-The first and the third failed in the last two runs, the second only in the one before the last. All three run `tests/demo.py` in a terminal that the check makes itself, a pseudo-terminal without a window. They press `Ctrl-b` and then `a`, and wait until the demo's own tmux says that the list has the keyboard. On GitHub's Mac it never said so. The third check shares its demo with the second. Once that demo left its folder `/tmp/sidebar-demo-…` behind, and this is what the second one failed on. Everything else passes there. Nobody has run the kit on a real Mac yet, so it is not known whether a person there would meet this.
+The first and the third failed in the last two runs, the second only in the one before the last. All three run `tests/demo.py` in a terminal that the check makes itself, a pseudo-terminal without a window. They press `Ctrl-b` and then `a`, and wait until the demo's own tmux says that the list has the keyboard. On GitHub's Mac it never said so. The third check shares its demo with the second. Once that demo left its folder `/tmp/sidebar-demo-…` behind, and this is what the second one failed on. That happened on Linux too, and is mended since: step 4 below says how. Everything else passes there. Nobody has run the kit on a real Mac yet, so it is not known whether a person there would meet this.
 
 **What each run on GitHub's Mac showed** (all on 30 Dec 2026):
 
@@ -484,7 +484,7 @@ bind a run-shell -b "$HOME/.local/bin/claude-sidebar focus #{client_tty}"
    sample SERVER_ID 5
    ```
 
-4. For the folder that stays behind, run `ls -R /tmp/sidebar-demo-*` after such a demo. It shows what was written after the demo removed its folder. A list that was used writes the time of its last use when it ends (`keep_used()`), and on a slow computer that can come after the removal.
+4. The folder that stayed behind is a fault of its own. A list that was used writes the time of its last use when it ends (`keep_used()`). When its tmux answers late, that came after the demo had removed its folder, and made the folder again, with only `for-you.json` in it. The demo now waits for its programs to end before it removes the folder, for 15 seconds at most. A check slows a tmux down to show this on Linux; GitHub's Mac has not run it yet. If a folder still stays behind, `ls -R /tmp/sidebar-demo-*` shows what was written.
 
 The checks stay in the suite, and they stay red on GitHub's Mac until this is mended.
 

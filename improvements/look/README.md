@@ -6,7 +6,7 @@
 
 - **One palette:** Ghostty, tmux, the sidebar and Claude Code all use [Catppuccin Mocha](https://catppuccin.com/palette). Blue only means "you are here", orange "needs you", green "finished", teal "your turn", purple "working".
 - **A line under each Claude about that Claude:** how full its context is, the folder and its Git branch, whether the work is committed and pushed, and the model. Colour only appears when something fills up: yellow from 70%, red from 90%.
-- **A bar at the bottom about all of them:** the session, its tabs, your usage limits once, and your own date and time. Another tab whose Claude waits says "Needs you" or "Finished" after its name.
+- **A bar at the bottom about all of them:** the session, its tabs, your usage limits once, and your own date and time. Another tab whose Claude waits says "Needs you" or "Finished" after its name. Here "Finished" goes away once you have looked at the answer; in the sidebar it stays until you check the work with `x`.
 - **A window that belongs to it:** the top row of the Ghostty window has the sidebar's colour, and text no longer touches the edge of the screen.
 - **Forty spinner words** of our own, such as "Asking the rubber duck".
 

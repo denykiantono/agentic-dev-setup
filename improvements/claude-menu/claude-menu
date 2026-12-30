@@ -68,7 +68,7 @@ def keys_lines(tight=False):
     """The keys page. Lines about the sidebar and Claude comeback are shown only where those are installed."""
     sidebar, comeback = (os.path.exists(os.path.join(BIN, name)) for name in ("claude-sidebar", "claude-comeback"))
     two = lambda left, right="": f"   {left:<37}{right}".rstrip()
-    browser = ["", " Tabs, as in a browser", two("Ctrl+Shift+T  new tab", "Ctrl+Tab  next tab"), "   Alt+1 to 9    tab by number"] if tmux("list-keys", "-T", "root", "M-1") else []
+    browser = ["", " Tabs, as in a browser", two("Ctrl+Shift+T  new tab", "Ctrl+Tab  next tab"), *([] if MAC else ["   Alt+1 to 9    tab by number"])] if tmux("list-keys", "-T", "root", "M-1") else []
     lines = [f" After {prefix()}",
              two("Space  the menu", "u  go to who is up next" if sidebar else ""),
              "          in it, New session ... makes a new group of tabs",

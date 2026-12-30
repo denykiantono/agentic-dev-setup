@@ -25,12 +25,13 @@ In the sidebar:
   Tab, Shift+Tab  to the next project, or the one before, in the List
   Enter           open the selected one
   n               go to the next Claude that needs you, the longest wait first
-  u               go to whoever is up next: Needs you, then Finished, then Your turn
+  u               go to whoever is up next: Needs you, then Finished, and last what you have looked at
+                  but not checked, or stopped
   d               the changes in its files since your request
   x               done with it: finished work is checked, and any other Claude is put away
                   until it needs you. On one that you put away, in the List, x brings it back
   X               close it. This always asks first, and only y closes
-  c               start a new Claude in the same folder
+  c               start a new Claude in that session, in the folder of the tab that is open there
   s               make a new session in the folder you are in
   r               rename its tab
   t               type a note for yourself. Enter keeps it, Esc drops it

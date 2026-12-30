@@ -567,6 +567,12 @@ def questions(folder):
     record(all(f'"{menu.NAMES[kind][0]}", "{kind}"' in side for kind in ("tab", "session", "new-session")) and f'"-w", "{menu.WIDE}", "-h", "{menu.NAME_HIGH}"' in side
            and f"cols < {menu.WIDE} or rows < {menu.ASK_HIGH + 1}" in side and f"#[fg={menu.TEXT},bold]" in side, "and so does the sidebar for a name")
 
+    asked, menu.tmux, there = menu.tmux, lambda *args: "bound", []
+    for menu.MAC in (True, False):
+        there.append(sorted({key for line in menu.keys_lines() for key in ("Ctrl+Tab", "Alt+1 to 9") if key in line}))
+    menu.tmux = asked
+    same("the keys page leaves out Alt and a number on a Mac, where Ghostty does not send them", there, [["Ctrl+Tab"], ["Alt+1 to 9", "Ctrl+Tab"]])
+
     # A box is drawn again when its size changes, from the place where that signal arrives. A drawing that fails there must not come up
     # wherever the menu is at that moment: while it waits for tmux that could leave it waiting for ever.
     resized = ("import importlib.machinery, importlib.util, os, signal, sys, threading, time\nsys.dont_write_bytecode = True\n"
@@ -786,7 +792,7 @@ def box(folder):
 def page(folder):
     """The keys page with everything on it, in a window as on a laptop and in a low one."""
     everything = ("After Ctrl-a", "Space  the menu", "in it, New session ... makes a new group of tabs", "u  go to who is up next", "?  this page", "Tabs, as in a browser", "Ctrl+Shift+T  new tab", "Ctrl+Tab  next tab",
-                  "Alt+1 to 9    tab by number", "In the sidebar, after a", "s new session", "Inside a Claude", "With the mouse", LINK + " opens a link.")
+                  *([] if sys.platform == "darwin" else ["Alt+1 to 9    tab by number"]), "In the sidebar, after a", "s new session", "Inside a Claude", "With the mouse", LINK + " opens a link.")
     for rows, framed in ((47, True), (30, False)):
         w = World(Path(folder, str(rows)), extras=True, rows=rows, cols=150, conf=BROWSER_KEYS)
         try:
