@@ -7278,6 +7278,11 @@ def documents(w):
     drawn = [subprocess.run([sys.executable, str(TOOL / "claude-sidebar"), *options.split()], stdin=(TOOL / moment).open(), capture_output=True, text=True, env=ENV).stdout for options, moment in commands]
     w.record(len(drawn) == 3 and all(picture.strip() and f"```\n{picture.rstrip()}\n```" in text for picture in drawn), "its pictures are what the program draws with the commands that it names", drawn)
     w.same("its table of words has every status, as the list writes it", {row.split("**")[1] for row in table("| Word | Colour |")}, {"Paused", *(word for _, word, _ in m.GROUPS)})
+    pages = [TOOL.parent.parent / name for name in ("README.md", "CLAUDE.md")] + sorted(TOOL.parent.glob("*/README.md")) + [TOOL.parent / "claude-menu/claude-menu"]
+    pages += [TOOL / name for name in ("claude-sidebar", "claude-sidebar-views.py", "install.py", "tmux.conf", "ghostty.conf", "ghostty.mac.conf")]
+    w.same("no word of the old list is left in a document, on the keys page or in the program",
+           [(page.parent.name, page.name, word) for page in pages for word in re.findall(r"Urgent|\bMap\b|[Dd]ismiss\w*|round_labels", page.read_text(encoding="utf-8"))], [])
+    w.same("and no home folder of a person is named in one", [(page.parent.name, found) for page in pages for found in re.findall(r"/(?:home|Users)/\w+", page.read_text(encoding="utf-8"))], [])
     moments = re.search(r"The moments are (.*?); `demo.py list`", text)[1]
     w.same("and it names the moments that the demo has", re.findall(r"`(\w+)`", moments), re.findall(r'"(\w+)"', re.search(r"^MOMENTS = \((.*)\)", (HERE / "demo.py").read_text(), re.M)[1]))
 

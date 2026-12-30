@@ -330,9 +330,9 @@ class Screen:
     written to, so a list that is longer than the window can be drawn whole and then shown in part. Writing beside the grid is dropped."""
     dry, MOST = False, 3000
 
-    def __init__(self, cols, rows, look="dark", motion="lively", round_labels=True, bg="PANEL"):
+    def __init__(self, cols, rows, look="dark", motion="lively", round_ends=True, bg="PANEL"):
         self.cols, self.rows, self.bg, self.look, self.motion = max(cols, 1), max(rows, 1), bg, look, motion
-        self.round = round_labels and look in ("dark", "light")
+        self.round = round_ends and look in ("dark", "light")
         self.tinted = look in ("dark", "light")          # areas have a colour of their own. Without it a thin bar marks them
         self.cells = [self.blank() for _ in range(self.rows)]
         self.spans, self.spots = [], []                  # rows and what they are about: (first, after, id); places to click: (row, first, after, what)
@@ -2343,13 +2343,13 @@ def stopped(moment):
     return moment is None or isinstance(moment, dict) and moment.get("tmux") is False
 
 
-def picture(moment, cols, rows, view="overview", theme="dark", motion="lively", frame=0, cursor=None, header=True, round_labels=True, top=0, follow=None, hold=True):
+def picture(moment, cols, rows, view="overview", theme="dark", motion="lively", frame=0, cursor=None, header=True, round_ends=True, top=0, follow=None, hold=True):
     """One whole screen as a Screen: its lines() are the text for the terminal. moment: what the program knows, or None when tmux is
     not running ("tmux": False in it says the same, for a list in which you type a note). follow: what has to be in sight although the
     keyboard is not on it. hold=False: what the keyboard is on need not be in sight. header=False: the row of view names stands in a bar above, so the first row here is the one after it. From 90
     columns on, the desks of the whole window are drawn, whatever the view is; a window too low for a desk shows the rows of the view."""
     theme = theme if theme in LOOKS else "dark"
-    c = Screen(cols, rows + (0 if header else 1), theme, motion if motion in ("lively", "calm", "still") else "lively", round_labels)
+    c = Screen(cols, rows + (0 if header else 1), theme, motion if motion in ("lively", "calm", "still") else "lively", round_ends)
     c.follow, c.hold, f = follow, hold, Facts(moment, c.motion == "still")
     whole = c.cols >= WIDE and c.rows >= LOW
     view = "overview" if whole or view not in dict(NAMES) else view
@@ -2384,9 +2384,9 @@ def picture(moment, cols, rows, view="overview", theme="dark", motion="lively", 
     return c
 
 
-def bar(moment, cols, view="overview", theme="dark", round_labels=True):
+def bar(moment, cols, view="overview", theme="dark", round_ends=True):
     """The bar across the top of the window, as one row of cells: the same row that the list draws when no bar is above it."""
-    c = Screen(cols, 1, theme if theme in LOOKS else "dark", round_labels=round_labels)
+    c = Screen(cols, 1, theme if theme in LOOKS else "dark", round_ends=round_ends)
     top_bar(c, None if stopped(moment) else Facts(moment), view)
     return c
 
@@ -2407,14 +2407,14 @@ def border_style(theme="dark"):
     return "fg=%s,bg=%s" % (LOOKS[look]["PANEL"], LOOKS[look]["PANEL"])
 
 
-def bar_tmux(moment, cols, view="overview", theme="dark", round_labels=True):
+def bar_tmux(moment, cols, view="overview", theme="dark", round_ends=True):
     """The same row as text for a tmux status line of this many columns. Each view name is a place to click. It holds only fixed words and
     numbers, never a text from a Claude. The clock is there as the signs that tmux replaces itself (%H:%M), at its right end, so this
     text changes only once a day with the time. tmux has to be asked to replace them: #{T:@option}.
 
     The rest of the line is tmux's own, so `status-style` has to be set to bar_style(theme) with it: in the looks plain and none that
     is "default", and with another style there the row would stand on a colour that the look does not have."""
-    c = bar(moment, cols, view, theme, round_labels)
+    c = bar(moment, cols, view, theme, round_ends)
     row, tail = c.cells[0], min(c.at_right.values(), default=cols)
     used = max((x + 1 for x, cell in enumerate(row[:tail]) if cell[0].strip()), default=0)
     used = max([used] + [x1 for _, _, x1, _ in c.spots])

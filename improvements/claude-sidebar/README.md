@@ -383,11 +383,11 @@ It makes a home folder of its own below `/tmp` and starts a tmux of its own ther
 
 | Where | The sidebar's checks | When |
 | --- | --- | --- |
-| A laptop with Ubuntu 24.04, tmux 3.4, Python 3.12 | 1618 pass | 30 Dec 2026 |
-| The container `tests/mac-like.Dockerfile`: tmux 3.8a, Python 3.9 | 1613 pass. The others cannot be done there, because something that they need is missing or in another place. | 30 Dec 2026 |
-| GitHub's Ubuntu 24.04, tmux 3.4, Python 3.12 | All pass (commit 683c9ba). An hour earlier that day, at 059b352, there were 1593. | 30 Dec 2026 |
-| GitHub's container with the newer tmux | All pass (commit 683c9ba). At 059b352 there were 1590. | 30 Dec 2026 |
-| GitHub's Mac: macOS 26 on Apple's own chip, tmux 3.8a, Python 3.9.6 | 1588 pass, **3 fail** (commit 683c9ba): three of the group `demo`: `those keys end it from the whole window too`, `--set gives the list a setting before it starts: the light look, and round label ends` and `and after Ctrl-b, a the key f shows the whole window there`. See the next section. | 30 Dec 2026 |
+| A laptop with Ubuntu 24.04, tmux 3.4, Python 3.12 | 1620 pass | 30 Dec 2026 |
+| The container `tests/mac-like.Dockerfile`: tmux 3.8a, Python 3.9 | 1615 pass. The others cannot be done there, because something that they need is missing or in another place. | 30 Dec 2026 |
+| GitHub's Ubuntu 24.04, tmux 3.4, Python 3.12 | All pass (commit bb972d9). Earlier that day, at 059b352, there were 1593. | 30 Dec 2026 |
+| GitHub's container with the newer tmux | All pass (commit bb972d9). At 059b352 there were 1590. | 30 Dec 2026 |
+| GitHub's Mac: macOS 26 on Apple's own chip, tmux 3.8a, Python 3.9.6 | 1589 pass, **2 fail** (commit bb972d9), both of the group `demo`: `those keys end it from the whole window too` and `and after Ctrl-b, a the key f shows the whole window there`. In the run before it, `--set gives the list a setting before it starts: the light look, and round label ends` failed as well. See the next section. | 30 Dec 2026 |
 
 GitHub's computers have no real terminal window and no real Claude Code. So these runs say nothing about how a real window looks, or how a real Claude Code behaves there. The numbers on GitHub are lower because the runs are older than the last checks.
 
@@ -395,13 +395,13 @@ GitHub's computers have no real terminal window and no real Claude Code. So thes
 
 This part is for the Claude that mends this on a real Mac, with the person beside it.
 
-**What fails.** Three checks of the sidebar's suite, all in the group `demo` of `tests/run.py`, on GitHub's Mac:
+**What fails.** Checks of the sidebar's suite, all in the group `demo` of `tests/run.py`, on GitHub's Mac:
 
 1. `those keys end it from the whole window too`
 2. `--set gives the list a setting before it starts: the light look, and round label ends`
 3. `and after Ctrl-b, a the key f shows the whole window there`
 
-All three run `tests/demo.py` in a terminal that the check makes itself, a pseudo-terminal without a window. They press `Ctrl-b` and then `a`, and wait until the demo's own tmux says that the list has the keyboard. On GitHub's Mac it never said so. The third check shares its demo with the second. That demo then left its folder `/tmp/sidebar-demo-…` behind, and this is what the second one failed on. Everything else passes there. These three pass on Linux, also with the same version of tmux. Nobody has run the kit on a real Mac yet, so it is not known whether a person there would meet this.
+The first and the third failed in the last two runs, the second only in the one before the last. All three run `tests/demo.py` in a terminal that the check makes itself, a pseudo-terminal without a window. They press `Ctrl-b` and then `a`, and wait until the demo's own tmux says that the list has the keyboard. On GitHub's Mac it never said so. The third check shares its demo with the second. Once that demo left its folder `/tmp/sidebar-demo-…` behind, and this is what the second one failed on. Everything else passes there. Nobody has run the kit on a real Mac yet, so it is not known whether a person there would meet this.
 
 **What each run on GitHub's Mac showed** (all on 30 Dec 2026):
 
@@ -410,18 +410,26 @@ All three run `tests/demo.py` in a terminal that the check makes itself, a pseud
 | e8612ef, 09:17 | Two checks pressed `f` a fixed second after `Ctrl-b a`. The whole window never came. |
 | 059b352, 16:15 | The checks waited for the demo's tmux to say that the list had the keyboard. It never did, so `f` was never pressed, and the demo ran to its own end. |
 | 683c9ba, 17:16 | The same. A demo that ended by itself after `Ctrl-b a` left its folder in `/tmp`, although it printed that everything was removed. The last rows of the list still said `Ctrl-b a  keys to this list`, which the list shows while the keyboard is elsewhere. |
+| bb972d9, 18:56 | The checks printed a report. It says why the keyboard does not arrive: see below. No folder was left this time. |
+
+**What the report of the last run says.** The demo has two tmux servers: the one of the page, and the one around the list and the page. This page calls that second one the frame; its socket is called `sidebar-demo-<number>-frame`. In both demos:
+
+- The frame's server answered just after `Ctrl-b a`, and then stopped. Every command to it (`list-panes`, `list-clients`) timed out after 5 seconds. In the first demo it answered once more, about 50 seconds later: the page still had the keyboard. At the end of the demo it did obey `kill-server`.
+- The page's server kept answering. It had one client, with the prefix `C-b` and the key bound as it should be.
+- The command of the key, run by the check itself ten seconds later, ended with a Python traceback: `subprocess.TimeoutExpired`, because the frame's server did not answer `list-panes`. So `focus` did not catch a tmux that does not answer. That is a small fault of its own, and not the reason why the server hangs.
+
+So the key is delivered. The keyboard does not arrive because the frame's tmux does not answer the command that would move it. **Why that server stops answering is not known.**
 
 **What is ruled out:**
 
 - *The prefix.* The check `with --seconds 0 it stays until the key that it names` presses `Ctrl-b` and `q` in the same way, and it passes there.
-- *The key outside the demo.* In the group `manage`, the check `prefix, a moves the keyboard in, on whoever needs you` passes there. That group runs the list in a terminal made of tmux, with the prefix `Ctrl-a`. The demo runs in a bare pseudo-terminal, with the prefix `Ctrl-b`.
-- *The load of one other group.* The group `ending`, which starts hundreds of lists, has run alone since 683c9ba, and the three still fail.
+- *The key itself.* It is bound as it should be. In the group `manage`, the check `prefix, a moves the keyboard in, on whoever needs you` passes on the same Mac. That group runs the list in a terminal made of tmux, with the prefix `Ctrl-a`. The demo runs in a bare pseudo-terminal, with the prefix `Ctrl-b`.
+- *The load of one other group.* The group `ending`, which starts hundreds of lists, has run alone since 683c9ba, and the checks still fail.
 
 **What is not ruled out:**
 
-- The list gets the keyboard and gives it back at once. The checks ask several times a second and would miss that.
-- The command behind the key fails, or does not find the sidebar's window in the demo.
-- It is the pseudo-terminal of the check, and it would not happen in a real window.
+- It is the pseudo-terminal of the check, and it would not happen in a real window. That terminal answers none of the questions that tmux puts to a terminal. A terminal made of tmux does, and so does Ghostty. The hang was seen only in the demo, so a real window may well be fine, but nobody has seen that.
+- What the two panes of the frame showed, and whether the first run of the key's command got as far as moving the keyboard, is not known: those questions timed out too.
 
 **How the key works.** `tmux.conf` in this folder binds it:
 
@@ -435,16 +443,24 @@ bind a run-shell -b "$HOME/.local/bin/claude-sidebar focus #{client_tty}"
 
 1. Run the demo in a real window: `python3 improvements/claude-sidebar/tests/demo.py`. Press `Ctrl-b` and then `a`. When the keyboard is in the list, the row `Ctrl-b a  keys to this list` goes away and one row is marked. `f` then shows the whole window. End the demo with `Esc`, then `Ctrl-b` and `q`. After that, `ls -d /tmp/sidebar-demo-*` should find nothing. If all this works, the fault is in the check's own terminal, and the checks are what to mend.
 2. Run the group alone: `python3 improvements/claude-sidebar/tests/run.py demo`. A check that fails prints a report: what the demo's tmux said about the keyboard over time, the panes and clients of both its tmux servers, the prefix and the key as they are bound, what the list and the page showed, what the command of the key printed when the check ran it itself, and what the demo left in its folder.
-3. If the key does not work in the real window, start the demo with `--seconds 0` and ask its tmux from a second terminal what the key would see. The sockets, the files through which a tmux is reached, are in `/tmp/sidebar-demo-*/tmux-*/`. The one whose name ends in `-frame` is the tmux around the sidebar; the other is the page's. The terminal in the first answer has to be the `pane_tty` of the pane that is not the list:
+3. If the key does not work in the real window, find out whether the frame's server answers. Start the demo with `--seconds 0` and use a second terminal. The sockets, the files through which a tmux is reached, are in `/tmp/sidebar-demo-*/tmux-*/`. The one whose name ends in `-frame` is the tmux around the sidebar; the other is the page's:
 
    ```sh
    tmux -S PAGE_SOCKET list-clients -F '#{client_tty}'
    tmux -S FRAME_SOCKET list-panes -a -F '#{pane_tty} #{pane_active} #{pane_start_command}'
    ```
 
+   When both answer, the terminal in the first answer has to be the `pane_tty` of the pane that is not the list. When the second one does not answer, these say whether that server spins or waits, and where it is stuck:
+
+   ```sh
+   pgrep -f 'sidebar-demo-.*-frame'              # its process id, for PID below
+   ps -o pid,stat,%cpu,command -p PID
+   sample PID 5                                  # comes with macOS
+   ```
+
 4. For the folder that stays behind, run `ls -R /tmp/sidebar-demo-*` after such a demo. It shows what was written after the demo removed its folder. A list that was used writes the time of its last use when it ends (`keep_used()`), and on a slow computer that can come after the removal.
 
-The three checks stay in the suite, and they stay red on GitHub's Mac until this is mended.
+The checks stay in the suite, and they stay red on GitHub's Mac until this is mended.
 
 ### The first real window on a Mac
 

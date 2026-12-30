@@ -2357,7 +2357,7 @@ class Sidebar:
             if self.wheeled != (self.cursor, cols, rows, self.view):
                 self.wheeled = None
             return self.drawing.picture(moment, cols, rows, view, self.chosen["theme"], self.chosen["motion"], frame, self.cursor,
-                                        header=not self.frame.bar, round_labels=round_, top=self.top, follow=here if went else None, hold=self.wheeled is None)
+                                        header=not self.frame.bar, round_ends=round_, top=self.top, follow=here if went else None, hold=self.wheeled is None)
         screen = picture()
         targets = [one for one in screen.order if self.view != "overview" or one in self.shown_as_now()]
         if self.meant is not None and self.keyboard:
