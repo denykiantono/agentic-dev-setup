@@ -89,4 +89,4 @@ if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
     except Problem as problem:
-        sys.exit(f"{problem}\nNothing was changed.")
+        sys.exit(str(problem))

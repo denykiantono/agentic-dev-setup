@@ -9,16 +9,15 @@
 Only its own lines are added to or removed from your files. Every file it changes
 is first copied to ~/.local/share/agentic-dev-setup/backups.
 """
-import os, re, sys
+import re, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from settings_files import BIN, MAC, PLUGINS, Block, claude_folders, find, folders_noted, python_version, read, settings, settings_text, short, start, tmux_conf, version, HOME
+from settings_files import BIN, HOME, MAC, Block, claude_folders, claude_text, configs_noted, find, folders_noted, python_version, read, settings, short, start, tmux_conf, version, with_hooks
 
 PROGRAM = BIN / "claude-comeback"
-OURS = re.compile(r"claude-comeback")
 BLOCK = Block("claude-comeback")
 # The Claude Code events that say which conversation is in which tab, and whether Claude was in the middle of an answer
 EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "Interrupt", "SessionEnd"]
@@ -44,37 +43,19 @@ def needs():
         yield False, "tmux-resurrect was not found. It works without: each conversation then comes back in a new tab instead of its rebuilt one."
 
 
-def hooks(found, install):
-    """Your settings with our hooks added or removed; other hooks keep their place."""
-    kept = {}
-    for event, groups in (found.get("hooks") or {}).items():
-        left = []
-        for group in groups:
-            mine = [h for h in group.get("hooks", []) if OURS.search(h.get("command", ""))]
-            others = [h for h in group.get("hooks", []) if h not in mine]
-            if others or not mine:
-                left.append(dict(group, hooks=others) if mine else group)
-        if left:
-            kept[event] = left
-    if install:
-        wanted = {event: {"hooks": [{"type": "command", "command": str(PROGRAM), "args": ["hook"], "timeout": 5}]} for event in EVENTS}
-        ours = [g for groups in (found.get("hooks") or {}).values() for g in groups if any(OURS.search(h.get("command", "")) for h in g.get("hooks", []))]
-        if len(ours) == len(wanted) and all(group in (found.get("hooks") or {}).get(event, []) for event, group in wanted.items()):
-            return found                # already there: keep its place, or two improvements would move each other's hooks forever
-        for event, group in wanted.items():
-            kept.setdefault(event, []).append(group)
-    result = {k: v for k, v in found.items() if k != "hooks" or kept}
-    if kept:
-        result["hooks"] = kept
-    return result
+def hooks(path, found, install):
+    """Your settings in this file with our hooks added or removed."""
+    call = {"type": "command", "command": str(PROGRAM), "args": ["hook"], "timeout": 5}
+    return with_hooks(path, found, "claude-comeback", {event: {"hooks": [call]} for event in EVENTS} if install else {})
 
 
 def plan(install):
     """Every file of ours, as (path, text after)."""
     claude = [(folder / "settings.json", settings(folder / "settings.json")) for folder in claude_folders("claude-comeback", install)]
     return [(PROGRAM, read(HERE / "claude-comeback") if install else None),
-            BLOCK.change(tmux_conf(), read(HERE / "tmux.conf").splitlines(), install, PLUGINS),
-            *((path, settings_text(now, hooks(now[1], install))) for path, now in claude),
+            *BLOCK.in_tmux(read(HERE / "tmux.conf").splitlines(), install),
+            configs_noted("claude-comeback", install),
+            *((path, claude_text(path, now, hooks(path, now[1], install))) for path, now in claude),
             folders_noted("claude-comeback", install)]
 
 

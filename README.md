@@ -17,7 +17,7 @@ Claude follows [CLAUDE.md](CLAUDE.md). To do it yourself, you need Claude Code, 
 | `./install check` | Says what is missing or out of date |
 | `./install uninstall` | Takes it out again |
 
-The installer adds its own lines to your settings files, and copies each file to `~/.local/share/agentic-dev-setup/backups` before changing it. Where yours and ours set the same thing, ours normally wins while it is installed. `./install --dry-run` names most such clashes, but not all: your own colours and bar for tmux, for example, get no note. Uninstalling gives yours back (in tmux after you restart it), and the backups have what it cannot.
+The installer adds its own lines to your settings files, and copies each file to `~/.local/share/agentic-dev-setup/backups` before changing it. Your other lines stay as they are. Claude Code's `settings.json` keeps all your settings too, but is laid out anew, with two spaces for each level; the copy has your own layout. Where yours and ours set the same thing, ours normally wins while it is installed. `./install --dry-run` names most such clashes, but not all: your own colours and bar for tmux, for example, get no note. Uninstalling gives yours back (in tmux after you restart it), and the backups have what it cannot.
 
 ## A day with it
 

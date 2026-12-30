@@ -17,17 +17,19 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from settings_files import BIN, HOME, MAC, PLUGINS, Block, claude_folders, find, find_ghostty, folders_noted, ghostty_conf, python_for, read, settings, settings_text, short, start, tmux_conf, version, with_python
+from settings_files import BIN, HOME, MAC, Block, allowed, claude_folders, claude_text, configs_noted, find, find_ghostty, folder_named, folders_noted, ghostty_conf, python_for, read, settings, short, start, tmux_conf, version, with_hooks, with_python
 
 PROGRAM = BIN / "claude-sidebar"
 VIEWS = BIN / "claude-sidebar-views.py"              # everything of the program that draws. It lies beside it, and only the list loads it
 STATE = HOME / ".local/state/claude-sidebar"        # what the sidebar keeps about your Claudes, one folder for each tmux server
 CHOSEN = HOME / ".config/claude-sidebar/settings"   # what you chose with claude-sidebar set. Only uninstalling touches it, so check never complains about a choice
-OURS = re.compile(r"claude[- ]sidebar", re.I)
+# What older notes let you add by hand, as whole lines: the two keys in tmux, and the start in Ghostty. Any other line that names the sidebar is yours
+BY_HAND = re.compile(r"""bind(-key)?\s+(-N\s+"[^"]*"\s+)?(a\s+run(-shell)?\s+(-b\s+)?"[^"]*/claude-sidebar focus|u\s+run(-shell)?\s+(-b\s+)?"[^"]*/claude-sidebar next) \#\{client_tty\}\""""
+                     r"""|initial-command\s*=\s*shell:(/bin/sh -c ')?["']?[^;&|"']*/claude-sidebar["']? open\b.*""")
 
 
 class Lines(Block):
-    """Our block, which also replaces what older notes let you add by hand: lines that name the sidebar, and its Ghostty key.
+    """Our block, which also replaces what older notes let you add by hand, and its Ghostty key.
 
     The other lines are settings that you may have chosen yourself, such as detach-on-destroy, so outside our block they stay.
     """
@@ -36,14 +38,14 @@ class Lines(Block):
         return super().without(text, [line for line in lines if line.startswith("keybind = ctrl+shift+s=")], path)
 
 
-BLOCK = Lines("claude-sidebar", by_hand=OURS)
+BLOCK = Lines("claude-sidebar", by_hand=BY_HAND)
 
 # GNOME shows a notification only from an app whose name it can look up. Ghostty calls itself GHOSTTY,
 # but its snap describes it to GNOME as ghostty_ghostty, so GNOME drops its notifications without a word.
 GHOSTTY = "com.mitchellh.ghostty.desktop"
 SNAP = Path(os.environ.get("SETUP_SNAP_APPS") or "/var/lib/snapd/desktop/applications") / "ghostty_ghostty.desktop"      # SETUP_SNAP_APPS is for the tests
 DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share")
-APP = (DATA if HOME in DATA.parents else HOME / ".local/share") / "applications" / GHOSTTY       # never outside the home folder we install in
+APP = folder_named("XDG_DATA_HOME", HOME / ".local/share") / "applications" / GHOSTTY
 APP_OURS = "# Added by the Claude sidebar (agentic-dev-setup), which also removes it"
 
 # The Claude Code events that tell the sidebar what each Claude is doing. Never name the
@@ -88,31 +90,11 @@ def needs():
         yield False, "~/.local/bin is not on your PATH, so typing claude-sidebar will not work until you add it: put this line at the end of ~/.zshrc (for zsh) or ~/.bashrc (for bash), and open a new terminal: export PATH=\"$HOME/.local/bin:$PATH\""
 
 
-def hooks(found, install):
-    """Your settings with our hooks added or removed; other hooks keep their place."""
-    kept = {}
-    for event, groups in (found.get("hooks") or {}).items():
-        left = []
-        for group in groups:
-            mine = [h for h in group.get("hooks", []) if OURS.search(h.get("command", ""))]
-            others = [h for h in group.get("hooks", []) if h not in mine]
-            if others or not mine:
-                left.append(dict(group, hooks=others) if mine else group)
-        if left:
-            kept[event] = left
-    if install:
-        call = {"type": "command", "command": str(PROGRAM), "args": ["hook"], "timeout": 5}
-        wanted = {event: {**({"matcher": matcher} if matcher else {}), "hooks": [{**call, "async": True} if event in NO_WAITING else call]}
-                  for event, matcher in EVENTS.items()}
-        ours = [g for groups in (found.get("hooks") or {}).values() for g in groups if any(OURS.search(h.get("command", "")) for h in g.get("hooks", []))]
-        if len(ours) == len(wanted) and all(group in (found.get("hooks") or {}).get(event, []) for event, group in wanted.items()):
-            return found                # already there: keep its place, or two improvements would move each other's hooks forever
-        for event, group in wanted.items():
-            kept.setdefault(event, []).append(group)
-    result = {k: v for k, v in found.items() if k != "hooks" or kept}
-    if kept:
-        result["hooks"] = kept
-    return result
+def hooks(path, found, install):
+    """Your settings in this file with our hooks added or removed."""
+    call = {"type": "command", "command": str(PROGRAM), "args": ["hook"], "timeout": 5}
+    return with_hooks(path, found, "claude-sidebar", {event: {**({"matcher": matcher} if matcher else {}), "hooks": [{**call, "async": True} if event in NO_WAITING else call]}
+                                                      for event, matcher in EVENTS.items()} if install else {})
 
 
 def app_file(install):
@@ -146,9 +128,10 @@ def plan(install):
     claude = [(folder / "settings.json", settings(folder / "settings.json")) for folder in claude_folders("claude-sidebar", install)]
     return [(PROGRAM, (with_python(program, python()) if python() else program) if install else None),
             (VIEWS, read(HERE / "claude-sidebar-views.py") if install else None),
-            BLOCK.change(tmux_conf(), read(HERE / "tmux.conf").splitlines(), install, PLUGINS),
-            BLOCK.change(ghostty_conf(), ghostty_lines(), install),
-            *((path, settings_text(now, hooks(now[1], install))) for path, now in claude),
+            *BLOCK.in_tmux(read(HERE / "tmux.conf").splitlines(), install),
+            *BLOCK.in_ghostty(ghostty_lines(), install),
+            configs_noted("claude-sidebar", install),
+            *((path, claude_text(path, now, hooks(path, now[1], install))) for path, now in claude),
             folders_noted("claude-sidebar", install),
             app_file(install)]
 
@@ -170,7 +153,7 @@ def warnings():
         inside = False
         for line in (read(path) or "").splitlines():
             inside = line == BLOCK.start or (inside and line != BLOCK.end)
-            if re.match(name, line) and not inside and not OURS.search(line) and line.strip() not in same:
+            if re.match(name, line) and not inside and not BY_HAND.fullmatch(line.strip()) and line.strip() not in same:
                 yield f"{short(path)} already has '{line.strip()}': {means}."
 
 
@@ -180,6 +163,9 @@ def forget():
 
     Where you made that folder a link, only what the sidebar itself makes goes: other things of yours can be there too, and the name of a
     folder does not tell, because a date such as 20261229 looks like the end of ours."""
+    if not allowed(STATE) or not allowed(CHOSEN):       # a trial, in a home folder with links into another one
+        print("note     what the sidebar kept lies outside this home folder, so it stays")
+        return
     linked = STATE.is_symlink()
     ours = lambda: [folder / name for folder in STATE.glob("*") if re.search(r"-[0-9a-f]{8}$", folder.name)
                     for name in ("panes", "for-you.json", "for-you.json.new") if os.path.lexists(folder / name)]

@@ -15,7 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from settings_files import BIN, MAC, PLUGINS, Block, find, python_version, read, short, start, tmux_conf, version
+from settings_files import BIN, MAC, Block, configs_noted, find, python_version, read, short, start, tmux_conf, version
 
 PROGRAM = BIN / "claude-menu"
 BLOCK = Block("claude-menu")
@@ -40,7 +40,8 @@ def needs():
 def plan(install):
     """Every file of ours, as (path, text after)."""
     return [(PROGRAM, read(HERE / "claude-menu") if install else None),
-            BLOCK.change(tmux_conf(), read(HERE / "tmux.conf").splitlines(), install, PLUGINS)]
+            *BLOCK.in_tmux(read(HERE / "tmux.conf").splitlines(), install),
+            configs_noted("claude-menu", install)]
 
 
 def warnings():

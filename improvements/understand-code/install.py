@@ -18,7 +18,7 @@ HERE, HOME = Path(__file__).resolve().parent / "skill", Path.home()
 BACKUPS = HOME / ".local/share/agentic-dev-setup/backups"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from settings_files import start_skill
+from settings_files import start_skill, trial
 
 
 def backup_name(path):
@@ -42,8 +42,13 @@ def tools():
     for name, why in (("git", "The skill needs it."), ("gh", "Only needed for pull requests on GitHub.")):
         if not shutil.which(name):
             print(f"note     {name} is not installed. {why}")
-    if shutil.which("gh") and subprocess.run(["gh", "auth", "status"], capture_output=True).returncode:
-        print("note     gh is not logged in. For pull requests on GitHub, run: gh auth login")
+    if shutil.which("gh") and not trial():              # in a trial, a variable that was inherited can lead gh to your real login
+        try:
+            out = subprocess.run(["gh", "auth", "status"], capture_output=True, timeout=10).returncode
+        except (OSError, subprocess.TimeoutExpired):    # it asks GitHub itself, which can be out of reach
+            out = 0
+        if out:
+            print("note     gh is not logged in. For pull requests on GitHub, run: gh auth login")
 
 
 def main(args, claude):

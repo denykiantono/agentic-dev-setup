@@ -303,8 +303,216 @@ def installer(folder):
     record(done.returncode and "Nothing was changed" in done.stderr and contents(place)[".tmux.conf"] == mine[".tmux.conf"], "with damaged settings it stops before changing anything", done.stderr)
 
 
+def your_files(folder):
+    """What the installers in this repo share: where they write, what they leave alone, and what they say when they cannot."""
+    account = "import pwd, runpy, sys, types\naccount = types.SimpleNamespace(pw_dir=sys.argv[1])\npwd.getpwuid = lambda _: account\ndel sys.argv[:2]\nrunpy.run_path(sys.argv[0], run_name='__main__')"
+
+    def home(name, files=(), linked=()):
+        place = new_home(Path(folder, name, "home"))
+        for path, text in {**dict(files), **{path: None for path in linked}}.items():
+            (place / path).parent.mkdir(parents=True, exist_ok=True)
+            if text is not None:
+                (place / path).write_bytes(text.encode("utf-8", "surrogatepass"))
+        for path, target in dict(linked).items():
+            (place / path).symlink_to(target)
+        env = {**{k: v for k, v in os.environ.items() if not k.startswith(("XDG_", "GH_"))}, "HOME": str(place), "SETUP_SYSTEM": "Linux", "PATH": stand_ins(folder) + os.pathsep + os.environ["PATH"]}
+
+        def run(which, *args, real=False, **more):
+            """real: as if this home folder were the one of the account, so that it is no trial."""
+            done = subprocess.run([sys.executable, *(["-c", account, str(place)] if real else []), str(ALL / which / "install.py"), *args], env={**env, **more}, capture_output=True, text=True)
+            return done.returncode, done.stdout + done.stderr
+        return place, run
+
+    def files(place):
+        """What is there, byte for byte, without the backups. A link is named with what it leads to."""
+        return {str(f.relative_to(place)): "-> " + os.readlink(f) if f.is_symlink() else f.read_bytes().decode("utf-8", "surrogateescape") for f in sorted(place.rglob("*"))
+                if (f.is_symlink() or f.is_file()) and not {"backups", "Caches", "opt"} & set(f.parts)}
+
+    copies = lambda place: {f.name: f.read_text() for f in place.glob(".local/share/agentic-dev-setup/backups/*/*")}
+    keep = lambda days: json.dumps({"cleanupPeriodDays": days}, indent=2) + "\n"
+    twice = lambda run, which="terminal-fixes", **more: (run(which, **more)[0], run(which, "uninstall", **more)[0])
+
+    # where a trial may write
+    real = {"tmux.conf": "set -g mouse on\n", "claude/settings.json": keep(20), "config/ghostty/config": "font-size = 14\n"}
+    there = Path(folder, "real")
+    for name, text in real.items():
+        (there / name).parent.mkdir(parents=True, exist_ok=True)
+        (there / name).write_text(text)
+    place, run = home("links-out", linked={".tmux.conf": there / "tmux.conf", ".claude": there / "claude", ".config": there / "config"})
+    before = files(place)
+    said = {(which, *what): run(which, *what) for which in ("terminal-fixes", "look", "claude-sidebar", "brief", "understand-code") for what in ((), ("--dry-run",), ("check",))}
+    record(files(there) == real and files(place) == before and all(code and "leads out of this home folder" in text and "Traceback" not in text for code, text in said.values()),
+           "in a trial, a link that leads out of the home folder is not followed: nothing is changed, and it says so", (files(there), said))
+    same("nor when it uninstalls", ([run(which, "uninstall")[0] for which in ("claude-sidebar", "brief")], files(there)), ([0, 0], real))
+    kept = Path(folder, "real-state")
+    (kept / "default-0123abcd").mkdir(parents=True)
+    (kept / "default-0123abcd/for-you.json").write_text("mine")
+    place, run = home("state-out", linked={".local/state/claude-sidebar": kept})
+    run("claude-sidebar")
+    code, said = run("claude-sidebar", "uninstall")
+    same("and what the sidebar kept outside that home folder stays", (code, "so it stays" in said, files(kept)), (0, True, {"default-0123abcd/for-you.json": "mine"}))
+    place, run = home("variables-out")
+    said = run("claude-sidebar", "--dry-run", XDG_CONFIG_HOME=str(there / "config"), XDG_DATA_HOME="data")[1]
+    record(f"XDG_CONFIG_HOME names {there}/config, which is not used here, because it lies outside this home folder. Using ~/.config." in said
+           and "XDG_DATA_HOME names data, which is not used here, because it is not a whole path" in said, "a folder that XDG_CONFIG_HOME or XDG_DATA_HOME names and that is not used is named, with the reason", said)
+    asked = Path(folder, "gh-asked")
+    (Path(stand_ins(folder)) / "gh").write_text(f"#!/bin/sh\necho \"$*\" >> '{asked}'\nexit 1\n")
+    (Path(stand_ins(folder)) / "gh").chmod(0o755)
+    for which in ("understand-code", "metrics-review"):
+        run(which, GH_TOKEN="made-up")
+        run(which, "check", GH_TOKEN="made-up")
+    first = asked.exists()
+    said = run("understand-code", "check", real=True)[1]
+    record(not first and asked.read_text() == "auth status\n" and "gh is not logged in" in said, "in a trial, gh is not asked for your login; else it is", (first, said))
+
+    # copies
+    place, run = home("two-outside")
+    for name in ("one", "two"):
+        Path(folder, name).mkdir()
+        Path(folder, name, "settings.json").write_text(keep(20 if name == "one" else 25))
+    for name in ("one", "two"):
+        run("terminal-fixes", real=True, CLAUDE_CONFIG_DIR=str(Path(folder, name)))
+    shutil.rmtree(place / ".local/share/agentic-dev-setup/backups")
+    run("terminal-fixes", "uninstall", real=True)
+    same("two files with one name outside the home folder both have their copy", ([Path(folder, name, "settings.json").read_text() for name in ("one", "two")], sorted(name for name in copies(place) if name.endswith("settings.json"))),
+         ([keep(20), keep(25)], sorted(f"{folder}/{name}/settings.json".strip("/").replace("/", "__") for name in ("one", "two"))))
+    place, run = home("draft", {".tmux.conf": "set -g mouse on\n", ".tmux.conf.new": "my draft\n"})
+    run("terminal-fixes")
+    same("a file of yours beside it with .new after the name stays", files(place).get(".tmux.conf.new"), "my draft\n")
+
+    # what cannot be written or read
+    if os.geteuid():                        # nothing is forbidden to root
+        for name, path in (("settings-locked", ".claude/settings.json"), ("tmux-locked", ".tmux.conf")):
+            locked = Path(folder, name, "home/store")
+            place, run = home(name, {"store/file": keep(20) if "claude" in path else "set -g mouse on\n"}, linked={path: "../store/file" if "/" in path else "store/file"})
+            before = files(place)
+            locked.chmod(0o500)
+            said = [run(which, *what) for which in ("claude-sidebar", "terminal-fixes") for what in ((), ("--dry-run",), ("check",))]
+            locked.chmod(0o700)
+            record(files(place) == before and all(code == 1 and f"~/{path} cannot be written: you may not change what is in {locked}" in text and "Traceback" not in text for code, text in said),
+                   f"where a file cannot be written, nothing is changed and it names the file, --dry-run and check too ({path})", (files(place), said))
+    place, run = home("not-utf-8")
+    (place / ".tmux.conf").write_bytes(b"set -g status-left 'caf\xe9'\n")
+    code, said = run("terminal-fixes")
+    record(code == 1 and "~/.tmux.conf could not be read (it is not text in UTF-8)" in said and "Nothing was changed." in said and "Traceback" not in said, "a file that is not UTF-8 is named, not a reason for a traceback", said)
+    place, run = home("a-folder", {".claude/settings.json/file": "x"})
+    code, said = run("terminal-fixes")
+    record(code == 1 and "~/.claude/settings.json could not be read" in said and "Traceback" not in said, "so is a settings file that is a folder", said)
+    half = '{\n  "note": "\\ud83d and é",\n  "model": "opus"\n}\n'
+    place, run = home("half-a-sign", {".claude/settings.json": half})
+    code = run("terminal-fixes")[0]
+    during = json.loads(files(place)[".claude/settings.json"]).get("note")
+    run("terminal-fixes", "uninstall")
+    same("half a sign in your settings stays as it is", (code, during, files(place)), (0, "\ud83d and é", {".claude/settings.json": half}))
+    stops = ("import os, sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, sys.argv[1])\nimport settings_files as s\none, two = s.HOME / 'one', s.HOME / 'two'\nreplace = os.replace\n"
+             "def stop(new, to):\n    if to.name == sys.argv[2]:\n        raise OSError(28, 'No space left on device')\n    replace(new, to)\ns.os.replace = stop\n"
+             "try:\n    s.apply([(one, None, '1'), (two, None, '2')])\nexcept s.Problem as problem:\n    print(problem)")
+    told = []
+    for name in ("one", "two"):
+        place, _ = home("stops-" + name)
+        told.append((subprocess.run([sys.executable, "-c", stops, str(ALL), name], env={**os.environ, "HOME": str(place)}, capture_output=True, text=True).stdout, files(place)))
+    same("when writing itself fails, it says truly what was changed, and leaves nothing half done", told,
+         [("~/one could not be written (No space left on device).\nNothing was changed.\n", {}),
+          ("~/two could not be written (No space left on device).\nAlready changed: ~/one. The others are as they were.\n", {"one": "1"})])
+
+    # another file counts now
+    block = lambda place: sorted(name for name, text in files(place).items() if "# >>> " in text)
+    conf, name = "set -g mouse on\n", ".config/tmux/tmux.conf"
+    place, run = home("moved-tmux", {name: conf})
+    run("terminal-fixes")
+    first = block(place)
+    (place / ".tmux.conf").write_text("set -g base-index 1\n")
+    run("terminal-fixes")
+    second, up_to_date = block(place), run("terminal-fixes", "check")[0]
+    same("when another file of tmux counts now, our lines move there, and uninstalling leaves none in either", (first, second, up_to_date, run("terminal-fixes", "uninstall")[0], files(place)),
+         ([name], [".tmux.conf"], 0, 0, {name: conf, ".tmux.conf": "set -g base-index 1\n"}))
+    run("claude-menu")
+    (place / ".tmux.conf").rename(place / name)
+    (place / ".tmux.conf").write_text(conf)
+    first = block(place)
+    run("claude-menu", "uninstall")
+    same("nor where it was moved without installing again", (first, block(place)), ([name], []))
+    for system, first, later in (("Linux", ".config/ghostty/config", ".config/ghostty/config.ghostty"), ("Darwin", ".config/ghostty/config", "Library/Application Support/com.mitchellh.ghostty/config")):
+        place, run = home("moved-ghostty-" + system, {first: "font-size = 14\n"})
+        run("look", SETUP_SYSTEM=system)
+        before = block(place)
+        (place / later).parent.mkdir(parents=True, exist_ok=True)
+        (place / later).write_text("theme = mine\n")
+        run("look", SETUP_SYSTEM=system)
+        same(f"the same with the files of Ghostty ({system})", (before, block(place), run("look", "uninstall", SETUP_SYSTEM=system)[0], files(place)),
+             ([first, ".tmux.conf"], sorted([later, ".tmux.conf"]), 0, {first: "font-size = 14\n", later: "theme = mine\n"}))
+    mine = {"cfg/tmux/tmux.conf": conf, "cfg/ghostty/config": "font-size = 14\n"}
+    place, run = home("config-elsewhere", mine)
+    for which in ("claude-sidebar", "look", "terminal-fixes", "claude-menu", "claude-comeback"):
+        run(which, XDG_CONFIG_HOME=str(place / "cfg"))
+    before = files(place)["cfg/tmux/tmux.conf"].count("# >>> "), files(place)["cfg/ghostty/config"].count("# >>> ")
+    for which in ("claude-sidebar", "look", "terminal-fixes", "claude-menu", "claude-comeback"):
+        run(which, "uninstall")
+    same("installed with XDG_CONFIG_HOME and uninstalled without it, no line of ours is left in the folder that it named", (before, files(place)), ((5, 2), mine))
+
+    # a folder of Claude Code that moved
+    mine = json.dumps({"theme": "dark", "statusLine": {"type": "command", "command": "echo mine"}, "cleanupPeriodDays": 7}, indent=2) + "\n"
+    place, run = home("file-moved", {"work/settings.json": mine})
+    there = {"CLAUDE_CONFIG_DIR": str(place / "work")}
+    for which in ("look", "terminal-fixes"):
+        run(which, **there)
+    (place / "dot").mkdir()
+    (place / "work/settings.json").rename(place / "dot/s.json")
+    (place / "work/settings.json").symlink_to(place / "dot/s.json")
+    for which in ("look", "terminal-fixes"):
+        run(which, "uninstall")
+    same("settings that were moved and linked back get back what they had", files(place), {"work/settings.json": f"-> {place}/dot/s.json", "dot/s.json": mine})
+    for label, again in (("", False), (", installed into again,", True)):
+        place, run = home("folder-renamed" + "-again" * again, {"work/settings.json": mine})
+        for which in ("look", "terminal-fixes", "claude-comeback", "brief"):
+            run(which, CLAUDE_CONFIG_DIR=str(place / "work"))
+        (place / "work").rename(place / "job")
+        there = {"CLAUDE_CONFIG_DIR": str(place / "job")}
+        if again:
+            for which in ("look", "terminal-fixes", "claude-comeback", "brief"):
+                run(which, **there)
+        else:
+            said = [run(which, "uninstall") for which in ("look", "terminal-fixes", "claude-comeback", "brief")]
+            record(all(not code and "~/work is gone" in text and "CLAUDE_CONFIG_DIR=ITS-NEW-PATH ./install uninstall" in text for code, text in said), "a folder that is gone is named when you uninstall, with how to clean it", said)
+        for which in ("look", "terminal-fixes", "claude-comeback", "brief"):
+            run(which, "uninstall", **there)
+        same("a folder with another name" + label + " gets back what it had", files(place)["job/settings.json"], mine)
+        if not again:
+            same("and then nothing of ours is left", list(files(place)), ["job/settings.json"])
+
+    # settings without anything in them, and links
+    empty = {".tmux.conf": "", ".claude/settings.json": "{}\n"}
+    place, run = home("nothing-in-them", empty)
+    same("files that were there before us with nothing in them stay when you uninstall", (twice(run), twice(run, "claude-comeback"), files(place)), ((0, 0), (0, 0), empty))
+    links = {".tmux.conf": "dot/tmux.conf", ".claude/settings.json": "../dot/settings.json"}
+    place, run = home("nothing-in-them-linked", {"dot/tmux.conf": "", "dot/settings.json": "{}\n"}, linked=links)
+    same("so do the files behind links", (twice(run), twice(run, "claude-comeback"), files(place)),
+         ((0, 0), (0, 0), {"dot/tmux.conf": "", "dot/settings.json": "{}\n", **{path: "-> " + target for path, target in links.items()}}))
+    program = (ALL / "claude-menu/claude-menu").read_text()
+    place, run = home("program-linked", {"checkout/claude-menu": program}, linked={".local/bin/claude-menu": "../../checkout/claude-menu"})
+    same("of a program that is a link to a checkout only the link goes", (twice(run, "claude-menu"), files(place)), ((0, 0), {"checkout/claude-menu": program}))
+    for which in ("brief", "understand-code", "metrics-review"):
+        source = ALL / which / ("" if which == "brief" else "skill")
+        place, run = home("linked-" + which, {"checkout/" + str(f.relative_to(source)): f.read_text() for f in source.rglob("*.md") if f.name != "README.md"}, linked={f".claude/skills/{which}": "../../checkout"})
+        before = {name: text for name, text in files(place).items() if name.startswith("checkout/")}
+        code, said = run(which, "uninstall")
+        same(f"and of the folder of a skill that is one ({which})", (code, "which was a link" in said, files(place)), (0, True, before))
+
+    # your own lines, byte for byte
+    order = '{\n  "cleanupPeriodDays": 7,\n  "theme": "dark",\n  "model": "opus"\n}\n'
+    odd = 'set -g status-left "a\u2028b\x85c"\n# a page ends here \x0c and goes on\nset -g mouse on\n'
+    for name, conf in (("odd-signs", odd), ("from-windows", "set -g mouse on\r\n\r\n# mine\r\nset -g base-index 1\r\n")):
+        mine = {".tmux.conf": conf, ".claude/settings.json": order}
+        place, run = home(name, mine)
+        codes = twice(run), run("terminal-fixes")[0]
+        during = files(place)
+        run("terminal-fixes")
+        same(f"your own lines and settings stay as they are, in their order ({name})", (codes, during[".tmux.conf"].startswith(conf), files(place) == during, run("terminal-fixes", "uninstall")[0], files(place)),
+             (((0, 0), 0), True, True, 0, mine))
+
+
 if __name__ == "__main__":
-    for test in (tmux_lines, questions, installer):
+    for test in (tmux_lines, questions, installer, your_files):
         with tempfile.TemporaryDirectory(prefix="fixes-", dir="/tmp") as folder:
             try:
                 test(os.path.realpath(folder))

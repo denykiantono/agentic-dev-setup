@@ -3497,7 +3497,7 @@ def install(w):
     w.same("a file of your own beside the settings stays", contents(folder), {".config/claude-sidebar/mine": "x"})
 
     folder, run = home("notes-elsewhere", SETUP_SYSTEM="Linux")
-    other = w.home / "other-disk"
+    other = folder / "other-disk"
     for path in (other / "default-0123abcd/panes/%0.json", other / "default-0123abcd/panes/%0.lock", other / "default-0123abcd/for-you.json", other / "work-0123abcd/for-you.json.new",
                  other / "shared-0123abcd/panes/%1.json", other / "shared-0123abcd/mine.txt", other / "holiday/plan.txt", other / "photos-20261229/beach.jpg"):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -3519,7 +3519,7 @@ def install(w):
         locked.chmod(0o700)
         w.record("could not remove ~/.local/state/claude-sidebar" in said and "Removed: ~/.local/state" not in said, "what cannot be removed is not called removed", said)
         folder, run = home("notes-elsewhere-stay", SETUP_SYSTEM="Linux")
-        other = w.home / "other-disk-locked"
+        other = folder / "other-disk-locked"
         (other / "default-0123abcd").mkdir(parents=True)
         (other / "default-0123abcd/for-you.json").write_text("text")
         run()
@@ -3549,8 +3549,10 @@ def install(w):
     by_hand = {".tmux.conf": "set -g mouse on\n\n# Claude sidebar: Ctrl-a a moves the keyboard to it\nbind a run-shell -b \"$HOME/.local/bin/claude-sidebar focus #{client_tty}\"\n\n# Plugins\nset -g @plugin 'x'\n",
                ".config/ghostty/config.ghostty": f"font-size = 14\n# Claude sidebar: opens by itself\ninitial-command = shell:{program} open; exec zsh\nkeybind = ctrl+shift+s=text:\\x1b[115;6u\n"}
     folder, run = home("byhand", by_hand, SETUP_SYSTEM="Linux")
-    run()
+    said = run().stdout
     now = contents(folder)
+    w.record(all(f"goes, because it is ours: {line}" in said for line in ("bind a run-shell", "initial-command = shell:", "keybind = ctrl+shift+s=")) and "so does the comment above it: # Claude sidebar: Ctrl-a a moves" in said,
+             "a line once added by hand is named when it goes", said)
     w.same("lines once added by hand are replaced, not doubled", [now[".tmux.conf"].count("claude-sidebar focus"), *(now[".config/ghostty/config.ghostty"].count(x) for x in ("initial-command", "keybind = ctrl+shift+s="))], [1, 1, 1])
     run("uninstall")
     w.same("and the rest of those files is untouched", contents(folder), {".tmux.conf": "set -g mouse on\n\n# Plugins\nset -g @plugin 'x'\n", ".config/ghostty/config.ghostty": "font-size = 14\n"})
@@ -3572,6 +3574,26 @@ def install(w):
     w.same("installing puts them back, once each", contents(folder), now)
     run("uninstall")
     w.same("uninstalling leaves your own lines, also the ones that are the same as ours", contents(folder), own)
+
+    # What of yours only names the sidebar
+    theirs = lambda command, **more: {"hooks": [{"type": "command", "command": command, **more}]}
+    named_too = {".tmux.conf": "# the claude-sidebar goes left\nset -g mouse on\n# Claude sidebar: my own key\nbind S run-shell \"$HOME/.local/bin/claude-sidebar set theme light\"\nbind -n M-g run-shell \"$HOME/.local/bin/claude-sidebar next\"\n",
+                 ".config/ghostty/config.ghostty": "font-size = 14\n# not for the claude sidebar\nkeybind = ctrl+shift+y=text:claude-sidebar\n",
+                 ".claude/settings.json": json.dumps({"model": "opus", "hooks": {"Stop": [theirs("~/bin/log-claude-sidebar.sh"), theirs("~/bin/log.sh --after claude-sidebar", timeout=3)], "PostToolUse": [dict(theirs("echo after claude-sidebar"), matcher="Bash")],
+                                                                              "SessionEnd": [theirs("~/bin/claude-sidebar-hook hook"), theirs("claude-sidebar watch")]}}, indent=2) + "\n"}
+    folder, run = home("named-too", named_too, SETUP_SYSTEM="Linux")
+    run()
+    first, checked = contents(folder), run("check")
+    w.record(all(first[name].startswith(named_too[name]) for name in (".tmux.conf", ".config/ghostty/config.ghostty")) and first[".claude/settings.json"].count("sidebar") == 5 + 11 and not checked.returncode,
+             "a line, a comment or a hook of your own that names the sidebar stays when you install, and check has nothing to say about it", first[".tmux.conf"][:600] + checked.stdout)
+    said = run("uninstall").stdout
+    w.same("also when you uninstall, byte for byte", contents(folder), named_too)
+    w.record(all("note     " + text in said for text in ("~/.tmux.conf keeps your own line that names claude-sidebar: bind S run-shell", "~/.config/ghostty/config.ghostty keeps your own line that names claude-sidebar: keybind = ctrl+shift+y",
+             "~/.claude/settings.json keeps your own hook for PostToolUse that names claude-sidebar: echo after claude-sidebar")), "which names them, because they may call what is gone", said)
+    with_hand = {".claude/settings.json": json.dumps({"hooks": {"Stop": [theirs("$HOME/.local/bin/claude-sidebar hook"), theirs("say done")]}}, indent=2) + "\n"}
+    folder, run = home("hook-by-hand", with_hand, SETUP_SYSTEM="Linux")
+    run()
+    w.same("a hook of ours that was added by hand is replaced, not doubled", contents(folder)[".claude/settings.json"].count("claude-sidebar"), 11)
 
     # Which Python starts the program: its first line names one
     folder, _ = home("python")
@@ -3675,8 +3697,8 @@ def install(w):
         (folder / name).mkdir()
     (folder / "work/settings.json").symlink_to(folder / ".claude/settings.json")
     installed, there, done = run(), ours(contents(folder)), run("uninstall")
-    w.same("where two folders share their settings through a link, uninstalling comes to its end, with what the sidebar kept",
-           (installed.returncode, there, done.returncode, done.stderr, contents(folder)), (0, [".claude/settings.json", "work/settings.json"], 0, "", {}))
+    w.same("where two folders share their settings through a link, uninstalling comes to its end, with what the sidebar kept, and the link still leads to settings",
+           (installed.returncode, there, done.returncode, done.stderr, contents(folder)), (0, [".claude/settings.json", "work/settings.json"], 0, "", {name: "{}\n" for name in (".claude/settings.json", "work/settings.json")}))
     for name, value, why in (("quoted", "~/.claude-work", "it is not a whole path"), ("relative", "work", "it is not a whole path"), ("outside", str(w.home / "nowhere-claude"), "it lies outside this home folder")):
         folder, run = home("claude-unused-" + name, SETUP_SYSTEM="Linux", CLAUDE_CONFIG_DIR=value)
         said = [run(*what).stdout for what in ((), ("check",), ("--dry-run",))]

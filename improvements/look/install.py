@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
 import settings_files
-from settings_files import BIN, CLAUDE, MAC, PLUGINS, SETTINGS, SHARE, Block, claude_folders, find, find_ghostty, folders_noted, ghostty_conf, python_version, read, remember, settings, settings_text, short, start, tmux_conf, version
+from settings_files import BIN, CLAUDE, MAC, SETTINGS, SHARE, Block, claude_folders, claude_text, configs_noted, find, find_ghostty, folders_noted, ghostty_conf, python_version, read, remember, settings, short, start, still_remembered, tmux_conf, version
 
 PROGRAM = BIN / "claude-statusline"
 THEME = "themes/catppuccin-mocha.json"          # in the folder of Claude Code
@@ -87,7 +87,7 @@ def in_claude(folder, install):
             put(after, key, value)
         elif ours(key, there, old):                     # what you chose yourself since then stays
             put(after, key, old["yours"].get(key))
-    return [(folder / THEME, read(HERE / "claude-theme.json") if install else None), (folder / "settings.json", settings_text(now, after))], old
+    return [(folder / THEME, read(HERE / "claude-theme.json") if install else None), (folder / "settings.json", claude_text(folder / "settings.json", now, after))], old
 
 
 def plan(install):
@@ -95,9 +95,10 @@ def plan(install):
     lines = lambda name: read(HERE / name).splitlines()
     claude = [in_claude(folder, install) for folder in claude_folders("look", install)]
     return [(PROGRAM, read(HERE / "claude-statusline") if install else None),
-            BLOCK.change(tmux_conf(), lines("tmux.conf"), install, PLUGINS),
-            BLOCK.change(ghostty_conf(), lines("ghostty.conf"), install),
-            (REPLACED, remember(REPLACED, CLAUDE, claude[0][1]) if install else None),
+            *BLOCK.in_tmux(lines("tmux.conf"), install),
+            *BLOCK.in_ghostty(lines("ghostty.conf"), install),
+            configs_noted("look", install),
+            (REPLACED, remember(REPLACED, CLAUDE, claude[0][1]) if install else still_remembered(REPLACED)),
             *(file for files, _ in claude for file in files),
             folders_noted("look", install)]
 

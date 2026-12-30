@@ -864,6 +864,13 @@ def installer(folder):
     place, run = home("own-hook", dict(mine, **{".tmux.conf": "set -g @resurrect-hook-post-save-all 'echo saved'\n" + mine[".tmux.conf"]}))
     said = run("claude-comeback", "--dry-run").stdout
     record("tmux keeps only one such line" in said, "a restore or save hook of your own is pointed out", said)
+    named_too = {".tmux.conf": "bind B run-shell \"$HOME/.local/bin/claude-comeback save\"\n",
+                 ".claude/settings.json": json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "~/bin/log.sh --after claude-comeback"}]}]}}, indent=2) + "\n"}
+    place, run = home("named-too", named_too)
+    run("claude-comeback")
+    now, code = contents(place)[".claude/settings.json"].count("claude-comeback"), run("claude-comeback", "check").returncode
+    said = run("claude-comeback", "uninstall").stdout
+    same("a hook and a key of your own that only name comeback stay, and uninstalling names them", (now, code, contents(place), said.count("keeps your own")), (7, 0, named_too, 2))
     two = {**mine, "claude work/settings.json": '{\n  "model": "haiku"\n}\n'}
     place, run = home("elsewhere", two)
     there_in = lambda place: {"CLAUDE_CONFIG_DIR": str(place / "claude work")}
