@@ -6808,6 +6808,20 @@ def demo(w):
     still = lambda: [line for line in subprocess.run(["ps", "-A", "-ww", "-o", "args="], capture_output=True, text=True).stdout.split("\n") if f"sidebar-demo-{current[0]}" in line]
     until(lambda: not still(), 8)
     w.same("nor when it is told to end while it makes the moment ready: it ends at its next step", (left, still(), done, took < 15), ([], [], 1, True))
+    typed = []
+
+    def interrupt(master, text):
+        if "being made ready" in text and not typed:
+            time.sleep((0.4, 0.8, 1.2)[len(said_)])     # it runs Git, tmux or a hook by now, and Ctrl+C in a terminal goes to that command as well
+            os.write(master, b"\x03")
+            typed.append(True)
+    said_ = []
+    for _ in range(3):
+        del typed[:]
+        parts, made, left, running, done = shown("--seconds", "25", act=interrupt)
+        until(lambda: not still(), 8)
+        said_.append((left, still(), done, "Traceback" in words(parts), "Error" in words(parts)))
+    w.same("Ctrl+C typed while it makes the moment ready, at three moments: it ends without a complaint of Python and leaves nothing", said_, [([], [], 1, False, False)] * 3)
     script = ("import signal, sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, sys.argv[1])\nimport demo\ndemo.stop(), demo.stop()\nleft = signal.alarm(0)\n"
               "try:\n    demo.ended()\nexcept SystemExit as error:\n    print(demo.stopping, 0 < left <= demo.END_BY_FORCE, error.code)\ndemo.stopping.append('last')\nprint(demo.ended())\n")
     w.same("a signal to the demo is only noted: nothing is raised there, the demo ends where it is safe, and not again while it removes what it made",

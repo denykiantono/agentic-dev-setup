@@ -44,7 +44,9 @@ m.edit_store(data["socket"], change, now)
 """
 
 
-END_BY_FORCE = 40                   # seconds after which a demo that was told to end is ended by force: more than removing what it made can take
+# Seconds after which a demo that was told to end is ended by force. They are counted again from the moment at which it begins to remove
+# what it made, and that takes 37 at most by its own limits: twice 15 for a tmux server, 5 for the list, 2 for the folder.
+END_BY_FORCE = 40
 stopping = []               # "asked" once it has to end, and "last" as well once it removes what it made
 
 
@@ -295,8 +297,13 @@ def main():
             if time.monotonic() - beat > 60:
                 stage.keep_going()
                 beat = time.monotonic()
+    except (Exception, SystemExit):
+        if stopping:                                    # Ctrl+C in a terminal goes to the command that was running as well: Git, a hook, the
+            sys.exit(1)                                 # installer. That it failed then is no news, and nothing to print
+        raise
     finally:
         stop()
+        signal.alarm(END_BY_FORCE)                      # a signal that came long ago must not cut short what follows
         stopping.append("last")
         for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
             signal.signal(s, signal.SIG_IGN)            # what follows has to be done whole, and the commands that it starts as well
