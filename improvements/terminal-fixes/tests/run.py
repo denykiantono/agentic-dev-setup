@@ -177,13 +177,24 @@ def questions(folder):
         tmux("kill-server")
 
 
+def stand_ins(folder):
+    """A folder with stand-ins for Claude Code and Ghostty, first on the PATH of the installers: they ask both for their version, and yours are
+    not started for a check."""
+    place = Path(folder, "stand-ins")
+    place.mkdir(exist_ok=True)
+    for name in ("claude", "ghostty"):
+        (place / name).write_text("#!/bin/sh\necho 9.9.9\n")
+        (place / name).chmod(0o755)
+    return str(place)
+
+
 def installer(folder):
     def home(name, files):
         place = new_home(Path(folder, name))
         for path, text in files.items():
             (place / path).parent.mkdir(parents=True, exist_ok=True)
             (place / path).write_text(text)
-        env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": ""}
+        env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": "", "PATH": stand_ins(folder) + os.pathsep + os.environ["PATH"]}
         return place, lambda which, *args, **more: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env={**env, **more}, capture_output=True, text=True)
 
     def contents(place):
@@ -238,7 +249,8 @@ def installer(folder):
 
     two = {**with_days(20), "claude work/settings.json": '{\n  "cleanupPeriodDays": 25\n}\n'}
     place, run = home("elsewhere", two)
-    there = {"CLAUDE_CONFIG_DIR": str(place / "claude work")}
+    there_in = lambda place: {"CLAUDE_CONFIG_DIR": str(place / "claude work")}
+    there = there_in(place)
     run("terminal-fixes", **there)
     same("with CLAUDE_CONFIG_DIR the folder that it names is changed, and ~/.claude is not", (json.loads((place / "claude work/settings.json").read_text())["cleanupPeriodDays"], days(place)), (365, 20))
     run("terminal-fixes")
@@ -258,6 +270,29 @@ def installer(folder):
            and "already has 'bind-key & kill-window' for the key that closes" in said and "already has 'bind x kill-pane'" in said
            and "already has 'bind '$' choose-tree'" in said, "your own lines for the same things are pointed out", said)
 
+    place, run = home("elsewhere-first", two)
+    for name in ("claude work", "claude other"):
+        run("terminal-fixes", CLAUDE_CONFIG_DIR=str(place / name))
+    run("terminal-fixes", "uninstall")
+    same("installed with the variable and uninstalled without it, every folder that it named gets its own time back", contents(place), two)
+    place, run = home("shared", with_days(20))
+    (place / "claude work").mkdir()
+    (place / "claude work/settings.json").symlink_to(place / ".claude/settings.json")
+    for order in (({}, there_in(place)), (there_in(place), {}), (there_in(place), there_in(place))):
+        run("terminal-fixes", **order[0])
+        during = days(place)
+        done = run("terminal-fixes", "uninstall", **order[1])
+        same("where two folders share their settings through a link, uninstalling puts your 20 back" + (" without the variable" if not order[1] else ", installed without it" if not order[0] else ""),
+             (during, done.returncode, days(place), (place / "claude work/settings.json").is_symlink()), (365, 0, 20, True))
+    place, run = home("config-outside", {})
+    real = {"tmux/tmux.conf": "set -g mouse on\n", "ghostty/config.ghostty": "font-size = 14\n"}
+    for name, text in real.items():
+        Path(folder, "real-config", name).parent.mkdir(parents=True)
+        Path(folder, "real-config", name).write_text(text)
+    run("terminal-fixes", XDG_CONFIG_HOME=folder + "/real-config")
+    now = contents(place)
+    run("terminal-fixes", "uninstall", XDG_CONFIG_HOME=folder + "/real-config")
+    same("in a trial with another home folder, the settings outside it that an inherited variable names stay as they are", (contents(Path(folder, "real-config")), ".tmux.conf" in now, contents(place)), (real, True, {}))
     place, run = home("empty", {})
     run("terminal-fixes")
     run("terminal-fixes", "uninstall")

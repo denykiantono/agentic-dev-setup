@@ -765,13 +765,24 @@ def resurrect(folder):
     w.kill()
 
 
+def stand_ins(folder):
+    """A folder with stand-ins for Claude Code and Ghostty, first on the PATH of the installers: they ask both for their version, and yours are
+    not started for a check."""
+    place = Path(folder, "stand-ins")
+    place.mkdir(exist_ok=True)
+    for name in ("claude", "ghostty"):
+        (place / name).write_text("#!/bin/sh\necho 9.9.9\n")
+        (place / name).chmod(0o755)
+    return str(place)
+
+
 def installer(folder):
     def home(name, files):
         place = new_home(Path(folder, name))
         for path, text in files.items():
             (place / path).parent.mkdir(parents=True, exist_ok=True)
             (place / path).write_text(text)
-        env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": ""}
+        env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": "", "PATH": stand_ins(folder) + os.pathsep + os.environ["PATH"]}
         return place, lambda which, *args, **more: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env={**env, **more}, capture_output=True, text=True)
 
     def contents(place):
@@ -809,13 +820,27 @@ def installer(folder):
     record("tmux keeps only one such line" in said, "a restore or save hook of your own is pointed out", said)
     two = {**mine, "claude work/settings.json": '{\n  "model": "haiku"\n}\n'}
     place, run = home("elsewhere", two)
-    there = {"CLAUDE_CONFIG_DIR": str(place / "claude work")}
+    there_in = lambda place: {"CLAUDE_CONFIG_DIR": str(place / "claude work")}
+    there = there_in(place)
     run("claude-comeback", **there)
     now = contents(place)
     same("with CLAUDE_CONFIG_DIR the hooks go into the folder that it names, and ~/.claude stays as it is", (now["claude work/settings.json"].count("claude-comeback"), now[".claude/settings.json"]), (6, mine[".claude/settings.json"]))
     run("claude-comeback")
     run("claude-comeback", "uninstall", **there)
     same("and after installing both ways, uninstalling with the variable takes them out of both", contents(place), two)
+    place, run = home("elsewhere-first", two)
+    run("claude-comeback", **there_in(place))
+    said = run("claude-comeback", "uninstall").stdout
+    same("installed with the variable and uninstalled without it, they are taken out of the folder that it named", (contents(place), "~/claude work/settings.json" in said), (two, True))
+    place, run = home("config-outside", {})
+    real = {"tmux/tmux.conf": "set -g mouse on\n", "ghostty/config.ghostty": "font-size = 14\n"}
+    for name, text in real.items():
+        Path(folder, "real-config", name).parent.mkdir(parents=True)
+        Path(folder, "real-config", name).write_text(text)
+    run("claude-comeback", XDG_CONFIG_HOME=folder + "/real-config")
+    now = contents(place)
+    run("claude-comeback", "uninstall", XDG_CONFIG_HOME=folder + "/real-config")
+    same("in a trial with another home folder, the settings outside it that an inherited variable names stay as they are", (contents(Path(folder, "real-config")), ".tmux.conf" in now, contents(place)), (real, True, {}))
     place, run = home("empty", {})
     run("claude-comeback")
     run("claude-comeback", "uninstall")

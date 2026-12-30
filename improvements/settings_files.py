@@ -11,21 +11,35 @@ BACKUPS = SHARE / "backups"
 PLUGINS = r"^\s*run(-shell)?\s.*\btpm\b"          # the line that starts tmux plugins has to stay last
 
 
-def claude_folder():
-    """Where Claude Code has its settings: the folder that CLAUDE_CONFIG_DIR names, or else ~/.claude. In a trial with another home folder that
-    variable still points to your real settings, so then it counts only when it names a folder in that home."""
-    named = os.environ.get("CLAUDE_CONFIG_DIR") or ""
-    if not os.path.isabs(named) or os.path.realpath(named) == os.path.realpath(HOME / ".claude"):         # also ~/.claude under another name
-        return HOME / ".claude"
-    named = Path(os.path.normpath(named))
+def allowed(folder):
+    """Whether files in this folder may be changed. In a trial, with another home folder than the one of your account, a variable that was
+    inherited still points to your real settings, so then only what lies in that other home counts."""
     try:
-        trial = HOME != Path(pwd.getpwuid(os.getuid()).pw_dir)
+        trial = os.path.realpath(HOME) != os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
     except KeyError:                                # an account without a name has no home folder of its own to compare with
         trial = False
-    return HOME / ".claude" if trial and HOME not in named.parents else named
+    return not trial or HOME in Path(os.path.normpath(folder)).parents or Path(os.path.realpath(HOME)) in Path(os.path.realpath(folder)).parents
+
+
+def folder_named(variable, usual):
+    """The folder that this variable names, or else the usual one."""
+    named = os.environ.get(variable) or ""
+    return Path(os.path.normpath(named)) if os.path.isabs(named) and allowed(named) else usual
+
+
+def config_folder():
+    """Where tmux, Ghostty and others have their settings."""
+    return folder_named("XDG_CONFIG_HOME", HOME / ".config")
+
+
+def claude_folder():
+    """Where Claude Code has its settings: the folder that CLAUDE_CONFIG_DIR names, or else ~/.claude."""
+    named = folder_named("CLAUDE_CONFIG_DIR", HOME / ".claude")
+    return HOME / ".claude" if os.path.realpath(named) == os.path.realpath(HOME / ".claude") else named       # also ~/.claude under another name
 
 
 CLAUDE = claude_folder()
+FOLDERS = SHARE / "claude-folders.json"         # which improvement went into which folder of Claude Code other than ~/.claude
 SETTINGS = CLAUDE / "settings.json"
 
 
@@ -52,11 +66,23 @@ def find(name, *places):
 PYTHON = os.environ.get("SETUP_PYTHON") or "/usr/bin/python3"       # the one of the system. SETUP_PYTHON is for the tests
 
 
+def python_version(path):
+    """The version of this Python, such as (3, 9), or None when it does not start. What it prints then can have a number in it too, such as the
+    name of a file that is gone, so only a good end counts, and nothing that it writes as an error."""
+    try:
+        done = subprocess.run([path, "-IS", "-c", "import sys; print(*sys.version_info[:2])"], capture_output=True, text=True, timeout=20)
+        return tuple(map(int, done.stdout.split())) if not done.returncode else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 def of_an_environment(path):
-    """Whether this program lies in a virtual environment, or is a link to one that does: it goes away when you delete that."""
+    """Whether this program lies in an environment, or is a link to one that does: it goes away when you delete that. The base of conda, which
+    has a folder condabin, stays."""
+    there = lambda place, name: os.path.exists(os.path.join(place, name))
     for _ in range(40):                             # links that go round in a circle
         folder = os.path.dirname(path)
-        if any(os.path.exists(os.path.join(place, "pyvenv.cfg")) for place in (folder, os.path.dirname(folder))):
+        if any(there(place, "pyvenv.cfg") or (there(place, "conda-meta") and not there(place, "condabin")) for place in (folder, os.path.dirname(folder))):
             return True
         if not os.path.islink(path):
             return False
@@ -67,7 +93,7 @@ def of_an_environment(path):
 def good_python(path):
     """Whether the first line of a program of ours can name this Python: a whole path without a space, because that line ends at one, to a
     Python of 3.9 or newer that stays."""
-    return bool(re.fullmatch(r"/\S+", path)) and not of_an_environment(path) and (version(path, "-IS", "-c", "import sys; print(sys.version)") or (0,)) >= (3, 9)
+    return bool(re.fullmatch(r"/\S+", path)) and not of_an_environment(path) and (python_version(path) or (0,)) >= (3, 9)
 
 
 def python_for(program):
@@ -80,7 +106,8 @@ def python_for(program):
         try:
             with open(path, "rb") as f:
                 script = f.read(2) == b"#!"
-            if script:                              # a stand-in that starts another one, as pyenv has them. A Mac takes no script in that line
+            # A stand-in that starts another one: pyenv has scripts, which a Mac does not take in that line, and mise has links to itself
+            if script or not os.path.basename(os.path.realpath(path)).startswith("python"):
                 path = subprocess.run([path, "-IS", "-c", "import sys; print(sys.executable)"], capture_output=True, text=True, timeout=20).stdout.strip()
         except (OSError, ValueError, subprocess.SubprocessError):
             continue
@@ -101,13 +128,13 @@ def find_ghostty():
 # ---- your files
 
 def tmux_conf():
-    xdg = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "tmux/tmux.conf"
+    xdg = config_folder() / "tmux/tmux.conf"
     return xdg if xdg.exists() and not (HOME / ".tmux.conf").exists() else HOME / ".tmux.conf"
 
 
 def ghostty_conf():
     """The file Ghostty itself would pick. On a Mac the one in Application Support is read last, so it wins."""
-    folders = [Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "ghostty"]
+    folders = [config_folder() / "ghostty"]
     if MAC:
         folders.insert(0, HOME / "Library/Application Support/com.mitchellh.ghostty")
     files = [folder / name for folder in folders for name in ("config.ghostty", "config")]
@@ -122,10 +149,36 @@ def short(path):
     return str(path).replace(str(HOME), "~", 1)
 
 
-def claude_folders(install):
-    """The folders with settings of Claude Code to change: to install the one it uses now, and to uninstall also ~/.claude, because you may have
-    installed without CLAUDE_CONFIG_DIR."""
-    return [CLAUDE] if install or CLAUDE == HOME / ".claude" else [CLAUDE, HOME / ".claude"]
+def claude_folders(name, install):
+    """The folders with settings of Claude Code in which this improvement changes something. To install, the one that is used now. To uninstall,
+    every one that it was installed into, also when CLAUDE_CONFIG_DIR named another then: what stays there would call a program that is gone."""
+    if install:
+        return [CLAUDE]
+    return list(dict.fromkeys([CLAUDE, *(Path(folder) for folder in settings(FOLDERS)[1].get(name, []) if allowed(folder)), HOME / ".claude"]))
+
+
+def folders_noted(name, install):
+    """The change to the notes on which improvement is in which folder, as (path, text after)."""
+    now = settings(FOLDERS)
+    after = {other: folders for other, folders in now[1].items() if other != name or install}
+    if install and CLAUDE != HOME / ".claude" and str(CLAUDE) not in after.get(name, []):
+        after[name] = [*after.get(name, []), str(CLAUDE)]
+    return FOLDERS, settings_text(now, after)
+
+
+def claude_notes():
+    """What to know when Claude Code may read its settings in another folder than the one that is changed here."""
+    named = os.environ.get("CLAUDE_CONFIG_DIR") or ""
+    if named and not (os.path.isabs(named) and os.path.realpath(named) == os.path.realpath(CLAUDE)):
+        why = "it lies outside this home folder" if os.path.isabs(named) else "it is not a whole path, which starts with /"
+        yield f"CLAUDE_CONFIG_DIR names {named}, which is not used here, because {why}. Using {short(CLAUDE)}."
+    try:
+        named = settings(HOME / ".claude/settings.json")[1]["env"]["CLAUDE_CONFIG_DIR"]
+        if named and os.path.realpath(named) != os.path.realpath(CLAUDE):
+            yield (f"~/.claude/settings.json names another folder for Claude Code, {named}, in CLAUDE_CONFIG_DIR. This follows only the variable of your shell. "
+                   "If Claude Code uses that folder, set the variable in your shell too and run this again.")
+    except (Problem, KeyError, TypeError):          # there is none, or the file is damaged, which is said where it matters
+        pass
 
 
 def settings(path=SETTINGS):
@@ -138,21 +191,28 @@ def settings(path=SETTINGS):
     return read(path), found
 
 
+def noted_as(folder):
+    """The name for notes about the settings in this folder, or None for those in ~/.claude. It is the file itself, wherever a link leads to it:
+    the folder can have two names, and two folders can share their settings."""
+    file, usual = (os.path.realpath(place / "settings.json") for place in (folder, HOME / ".claude"))
+    return file if file != usual else None
+
+
 def remembered(file, folder):
     """What an improvement noted in this file of its own when it replaced settings of yours in this folder of Claude Code. The notes about
-    another folder than ~/.claude are apart, below its name."""
-    found = json.loads(read(file) or "{}")
-    return found.get("elsewhere", {}).get(str(folder), {}) if folder != HOME / ".claude" else {key: value for key, value in found.items() if key != "elsewhere"}
+    other settings than those in ~/.claude are apart."""
+    found, name = settings(file)[1], noted_as(folder)
+    return found.get("elsewhere", {}).get(name, {}) if name else {key: value for key, value in found.items() if key != "elsewhere"}
 
 
 def remember(file, folder, notes):
     """The text of that file with these notes about this folder, and those about any other as they are."""
-    found = json.loads(read(file) or "{}")
+    found, name = settings(file)[1], noted_as(folder)
     elsewhere = found.get("elsewhere", {})
-    if folder == HOME / ".claude":
-        found = {**notes, **({"elsewhere": elsewhere} if elsewhere else {})}
+    if name:
+        found["elsewhere"] = {**elsewhere, name: notes}
     else:
-        found["elsewhere"] = {**elsewhere, str(folder): notes}
+        found = {**notes, **({"elsewhere": elsewhere} if elsewhere else {})}
     return json.dumps(found, indent=2, ensure_ascii=False) + "\n"
 
 
@@ -211,8 +271,12 @@ class Block:
 # ---- doing it
 
 def different(files, programs=()):
-    """Every file that has to change, as (path, text now, text after)."""
-    found = [(path, read(path), after) for path, after in files]
+    """Every file that has to change, as (path, text now, text after). One that has two names, because two folders of Claude Code share it
+    through a link, changes once."""
+    once = {}
+    for path, after in files:
+        once.setdefault(os.path.realpath(path), (path, read(path), after))
+    found = list(once.values())
     return [(path, now, after) for path, now, after in found
             if now != after or (path in programs and after and not os.access(path, os.X_OK))]
 
@@ -256,10 +320,10 @@ def run(args, doc, name, plan, needs, warnings, programs, afterwards, removed):
     missing = [] if what == "uninstall" else list(needs())
     for must, message in missing:
         print(("MISSING  " if must else "note     ") + message)
-    changes = different(plan(what != "uninstall"), programs)
-    if what != "uninstall":
-        for message in warnings():
-            print("note     " + message)
+    files = plan(what != "uninstall")
+    changes = different(files, programs)
+    for message in [*(claude_notes() if any(path == SETTINGS for path, _ in files) else ()), *(warnings() if what != "uninstall" else ())]:
+        print("note     " + message)
     if what == "check":
         for path, now, _ in changes:
             print("MISSING  " + short(path) + (" is not there yet" if now is None else " misses our lines or has an older version"))

@@ -359,7 +359,7 @@ class Window:
         self.passed, self.failed = self.passed + bool(good), self.failed + (not good)
         self.lines.append(("ok    " if good else "FAIL  ") + label)
         if not good:
-            self.lines.append("      " + (detail or "\n      ".join(line for line in self.screen().splitlines() if line.strip())[:4000]))
+            self.lines.append("      " + (str(detail) if detail else "\n      ".join(line for line in self.screen().splitlines() if line.strip())[:4000]))
 
     def check(self, label, test, wait=10):
         self.record(until(test, wait), label)
@@ -3543,14 +3543,16 @@ def install(w):
     program, pythons = folder / ".local/bin/claude-sidebar", w.home / "pythons"
     with_ = lambda **more: lambda *args: subprocess.run([sys.executable, str(TOOL / "install.py"), *args], env=dict(ENV, HOME=str(folder), SETUP_SYSTEM="Linux", **more), capture_output=True, text=True)
     first_line = lambda: program.read_text().split("\n", 1)[0]
-    for name in ("mine", "other", "env/bin", "with space", "old", "stand-in"):
+    for name in ("mine", "other", "env/bin", "with space", "old", "stand-in", "conda/envs/shop/bin", "conda/bin", "gone", "mise"):
         (pythons / name).mkdir(parents=True)
-    for name in ("mine", "other", "with space", "env/bin"):
+    for name in ("mine", "other", "with space", "env/bin", "conda/envs/shop/bin", "conda/bin"):
         (pythons / name / "python3").symlink_to(os.path.realpath(sys.executable))
+    for name in ("conda/envs/shop/conda-meta", "conda/conda-meta", "conda/condabin"):
+        (pythons / name).mkdir()
     (pythons / "env/pyvenv.cfg").write_text("home = /usr/bin\n")
     (pythons / "linked").mkdir()
     (pythons / "linked/python3").symlink_to(pythons / "env/bin/python3")
-    for name, does in (("old", 'case "$*" in *executable*) echo "$0";; *) echo 3.8.1;; esac'), ("stand-in", f"exec '{pythons}/other/python3' \"$@\"")):
+    for name, does in (("old", 'case "$*" in *executable*) echo "$0";; *) echo 3 8;; esac'), ("gone", "echo 'libpython3.11.so.1.0: cannot open shared object file' >&2\nexit 127"), ("stand-in", f"exec '{pythons}/other/python3' \"$@\"")):
         script = pythons / name / "python3"
         script.write_text(f"#!/bin/sh\n{does}\n")
         script.chmod(0o755)
@@ -3569,18 +3571,33 @@ def install(w):
     program.write_text(program.read_text().replace(first_line(), named("env/bin"), 1))
     w.same("one in a virtual environment does not stay", (run("check").returncode, run().returncode, "/env/" in first_line()), (1, 0, False))
     program.unlink()
-    run = with_(PATH=path("env/bin", "linked", "with space", "old", "other"), SETUP_PYTHON="/nowhere/python3", VIRTUAL_ENV=str(pythons / "env"))
-    w.same("without a good one of the system it takes the first on the PATH that is no part of a virtual environment, also not through a link, has no space in its path and is new enough",
+    run = with_(PATH=path("env/bin", "linked", "conda/envs/shop/bin", "with space", "old", "gone", "other"), SETUP_PYTHON="/nowhere/python3", VIRTUAL_ENV=str(pythons / "env"))
+    w.same("without a good one of the system it takes the first on the PATH that is no part of an environment, also not through a link, has no space in its path, starts, and is new enough",
            (run().returncode, first_line(), run("check").returncode), (0, named("other"), 0))
     w.same("and the program runs with it", subprocess.run([str(program), "set", "theme"], env=dict(ENV, HOME=str(folder)), capture_output=True, text=True).stdout.split(), "theme = dark # dark, light, plain, none".split())
     program.unlink()
     run = with_(PATH=path("stand-in"), SETUP_PYTHON="/nowhere/python3")
     w.same("of a script that starts another Python it names that Python, because a Mac takes no script in that line", (run().returncode, first_line().startswith("#!/") and "stand-in" not in first_line(), run("check").returncode), (0, True, 0))
     program.unlink()
+    asked = ("import sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, sys.argv.pop(1))\nimport settings_files\n"
+             "print([settings_files.good_python(path + '/python3') for path in sys.argv[1:]])")
+    ask = lambda *names: subprocess.run([sys.executable, "-c", asked, str(TOOL.parent), *(str(pythons / name) for name in names)], env=dict(ENV, HOME=str(folder)), capture_output=True, text=True).stdout.strip()
+    w.same("one that cannot start is no good one, also when its message has a number like that of a version, nor is one in an environment of conda; the base of conda stays",
+           ask("gone", "conda/envs/shop/bin", "conda/bin", "other"), "[False, False, True, True]")
+    if shutil.which("cc"):                  # mise puts links to its own program on the PATH, which then starts the Python that you chose
+        source = pythons / "mise/mise.c"
+        source.write_text(f'#include <unistd.h>\nint main(int n, char **words) {{ words[0] = "{pythons}/other/python3"; return execv(words[0], words); }}\n')
+        built = subprocess.run(["cc", "-o", str(pythons / "mise/mise"), str(source)], capture_output=True, text=True)
+        (pythons / "mise/python3").symlink_to("mise")
+        run = with_(PATH=path("mise"), SETUP_PYTHON="/nowhere/python3")
+        w.same("of a link to a program with another name it names the Python that this one starts", (built.returncode, run().returncode, first_line().startswith("#!/") and "/mise/" not in first_line(), run("check").returncode), (0, 0, True, 0))
+        program.unlink()
     if not any(os.path.exists(place + "/python3") for place in PLACES):
+        (pythons / "env/bin/tmux").symlink_to(TMUX)
         run = with_(PATH=os.pathsep.join([str(pythons / "env/bin"), str(folder / ".local/bin")]), SETUP_PYTHON="/nowhere/python3")
         done = run()
-        w.record(done.returncode == 1 and "No Python 3.9 or newer was found" in done.stdout and not program.exists(), "with no good Python at all it says so and changes nothing", done.stdout + done.stderr)
+        w.same("with no good Python at all it says so and changes nothing, although nothing else is missing", (done.returncode, [line[:40] for line in done.stdout.splitlines() if line.startswith("MISSING")], program.exists()),
+               (1, ["MISSING  No Python 3.9 or newer was found"[:40]], False))
 
     without = ("import sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, sys.argv.pop(1))\nimport install\ninstall.find_ghostty = lambda: None\n"
                "print(*(message for must, message in install.needs() if not must), sep='\\n')")
@@ -3604,6 +3621,37 @@ def install(w):
     both = ours(contents(folder))
     run("uninstall")
     w.same("also when it was installed both ways", (both, ours(contents(folder))), ([".claude/settings.json", "claude work/settings.json"], []))
+    folder, run = home("claude-first", {"private/settings.json": '{\n  "model": "haiku"\n}\n'}, SETUP_SYSTEM="Linux")
+    for name in ("claude work", "private", "claude work"):
+        with_(CLAUDE_CONFIG_DIR=str(folder / name))()
+    before = ours(contents(folder))
+    w.same("installed with the variable and uninstalled without it, no hook of ours is left in any folder that it named, and no note about them",
+           (before, run("uninstall").returncode, contents(folder)), (["claude work/settings.json", "private/settings.json"], 0, {"private/settings.json": '{\n  "model": "haiku"\n}\n'}))
+    folder, run = home("claude-shared", {".local/state/claude-sidebar/default-0123abcd/for-you.json": "text"}, SETUP_SYSTEM="Linux", CLAUDE_CONFIG_DIR=str(w.home / "homes/claude-shared/work"))
+    for name in ("work", ".claude"):
+        (folder / name).mkdir()
+    (folder / "work/settings.json").symlink_to(folder / ".claude/settings.json")
+    installed, there, done = run(), ours(contents(folder)), run("uninstall")
+    w.same("where two folders share their settings through a link, uninstalling comes to its end, with what the sidebar kept",
+           (installed.returncode, there, done.returncode, done.stderr, contents(folder)), (0, [".claude/settings.json", "work/settings.json"], 0, "", {}))
+    for name, value, why in (("quoted", "~/.claude-work", "it is not a whole path"), ("relative", "work", "it is not a whole path"), ("outside", str(w.home / "nowhere-claude"), "it lies outside this home folder")):
+        folder, run = home("claude-unused-" + name, SETUP_SYSTEM="Linux", CLAUDE_CONFIG_DIR=value)
+        said = [run(*what).stdout for what in ((), ("check",), ("--dry-run",))]
+        there = ours(contents(folder))
+        said.append(run("uninstall").stdout)
+        w.record(there == [".claude/settings.json"] and all(f"CLAUDE_CONFIG_DIR names {value}, which is not used here, because {why}" in text for text in said) and not contents(folder),
+                 f"a folder that the variable names and that is not used is named each time, with the reason: {name}", str((there, said)))
+    chosen = w.home / "homes/claude-in-settings/work"
+    folder, run = home("claude-in-settings", {".claude/settings.json": json.dumps({"env": {"CLAUDE_CONFIG_DIR": str(chosen)}})}, SETUP_SYSTEM="Linux")
+    said, followed = run("check").stdout, with_(CLAUDE_CONFIG_DIR=str(chosen))("check").stdout
+    w.record(f"names another folder for Claude Code, {chosen}," in said and "names another folder" not in followed, "and so is one that the settings of Claude Code name, until the variable names it too", said + followed)
+    (w.home / "account/.claude-work").mkdir(parents=True)
+    (w.home / "account-link").symlink_to(w.home / "account")
+    who = ("import pwd, sys, types\nsys.dont_write_bytecode = True\npwd.getpwuid = lambda _: types.SimpleNamespace(pw_dir=sys.argv[2])\nsys.path.insert(0, sys.argv[1])\n"
+           "import settings_files\nprint(settings_files.CLAUDE)")
+    of = lambda home_, account: subprocess.run([sys.executable, "-c", who, str(TOOL.parent), str(account)], env=dict(ENV, HOME=str(home_), CLAUDE_CONFIG_DIR=str(w.home / "account/.claude-work")),
+                                               capture_output=True, text=True).stdout.strip()
+    w.same("a home folder that is reached through a link is not taken for a trial", (of(w.home / "account-link", w.home / "account"), of(w.home / "account-link", w.home / "homes")), (str(w.home / "account/.claude-work"),) * 2)
     real = w.home / "real-claude"
     real.mkdir()
     (real / "settings.json").write_text('{"model": "opus"}\n')
@@ -3615,11 +3663,18 @@ def install(w):
     start = ("import importlib.machinery, importlib.util, os, sys, tempfile\nsys.dont_write_bytecode = True\nloader = importlib.machinery.SourceFileLoader('suite', sys.argv[1])\n"
              "suite = importlib.util.module_from_spec(importlib.util.spec_from_loader('suite', loader))\nloader.exec_module(suite)\nleft = 'CLAUDE_CONFIG_DIR' in os.environ\n"
              "with tempfile.TemporaryDirectory(dir=sys.argv[2]) as folder:\n    suite.installer(os.path.realpath(folder))\nsys.exit(left or not suite.RESULTS or not all(suite.RESULTS))\n")
+    told = w.home / "yours"                 # your own Claude Code and Ghostty, which write down that they were started
+    told.mkdir()
+    for name in ("claude", "ghostty"):
+        (told / name).write_text(f"#!/bin/sh\necho {name} >> '{told}/started'\necho 9.9.9\n")
+        (told / name).chmod(0o755)
     for name in ("look", "claude-menu", "claude-comeback", "terminal-fixes"):
         yours = w.home / ("claude-of-" + name)
         yours.mkdir()
-        done = subprocess.run([sys.executable, "-c", start, str(TOOL.parent / name / "tests/run.py"), str(w.home)], env=dict(os.environ, HOME=str(w.home), CLAUDE_CONFIG_DIR=str(yours)), capture_output=True, text=True)
+        done = subprocess.run([sys.executable, "-c", start, str(TOOL.parent / name / "tests/run.py"), str(w.home)],
+                              env=dict(ENV, PATH=str(told) + os.pathsep + ENV["PATH"], CLAUDE_CONFIG_DIR=str(yours)), capture_output=True, text=True)
         w.record(not done.returncode and not list(yours.iterdir()), f"the checks of {name} leave out the folder that the variable names, and nothing of theirs is written there", (done.stdout + done.stderr)[-1500:])
+    w.record(not (told / "started").exists(), "nor do they start your own Claude Code or Ghostty", (told / "started").exists() and (told / "started").read_text())
 
     # GNOME and Ghostty's snap, in made-up folders
     snap = "[Desktop Entry]\nX-SnapInstanceName=ghostty\nVersion=1.0\nName=Ghostty\nType=Application\nExec=/snap/bin/ghostty --one\nIcon=/snap/ghostty/ghostty.png\nStartupWMClass=com.mitchellh.ghostty\nTerminal=false\nActions=new-window;\n\n[Desktop Action new-window]\nName=New Window\nExec=/snap/bin/ghostty --another\n"

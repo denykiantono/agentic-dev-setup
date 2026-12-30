@@ -15,12 +15,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from settings_files import BIN, HOME, MAC, Problem, read, run, version
+from settings_files import BIN, HOME, MAC, Problem, config_folder, folder_named, read, run, version
 
 UUID = json.loads(read(HERE / "extension/metadata.json"))["uuid"]
 TESTED = json.loads(read(HERE / "extension/metadata.json"))["shell-version"]
-FOLDER = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "gnome-shell/extensions" / UUID
-CHOICE = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "claude-topbar/dance"
+FOLDER = folder_named("XDG_DATA_HOME", HOME / ".local/share") / "gnome-shell/extensions" / UUID
+CHOICE = config_folder() / "claude-topbar/dance"
 FILES = ("metadata.json", "extension.js", "dancer.js", "words.js", "stylesheet.css")
 RESTART = "To see it: save your work, then log out and in again."
 

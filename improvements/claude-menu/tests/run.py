@@ -813,14 +813,25 @@ def narrow(folder):
         w.close()
 
 
+def stand_ins(folder):
+    """A folder with stand-ins for Claude Code and Ghostty, first on the PATH of the installers: they ask both for their version, and yours are
+    not started for a check."""
+    place = Path(folder, "stand-ins")
+    place.mkdir(exist_ok=True)
+    for name in ("claude", "ghostty"):
+        (place / name).write_text("#!/bin/sh\necho 9.9.9\n")
+        (place / name).chmod(0o755)
+    return str(place)
+
+
 def installer(folder):
     def home(name, files):
         place = new_home(Path(folder, name))
         for path, text in files.items():
             (place / path).parent.mkdir(parents=True, exist_ok=True)
             (place / path).write_text(text)
-        env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": ""}
-        return place, lambda which, *args: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env=env, capture_output=True, text=True)
+        env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": "", "PATH": stand_ins(folder) + os.pathsep + os.environ["PATH"]}
+        return place, lambda which, *args, **more: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env={**env, **more}, capture_output=True, text=True)
 
     def contents(place):
         return {str(f.relative_to(place)): f.read_text(errors="replace") for f in place.rglob("*") if f.is_file() and "backups" not in f.parts and "Caches" not in f.parts}
@@ -853,6 +864,15 @@ def installer(folder):
     place, run = home("own-help", {".tmux.conf": "bind-key -N 'my list' '?' list-keys\n" + mine[".tmux.conf"]})
     said = run("claude-menu", "--dry-run").stdout
     record("that key is used for the keys page" in said, "also when it is the ? key", said)
+    place, run = home("config-outside", {})
+    real = {"tmux/tmux.conf": "set -g mouse on\n", "ghostty/config.ghostty": "font-size = 14\n"}
+    for name, text in real.items():
+        Path(folder, "real-config", name).parent.mkdir(parents=True)
+        Path(folder, "real-config", name).write_text(text)
+    run("claude-menu", XDG_CONFIG_HOME=folder + "/real-config")
+    now = contents(place)
+    run("claude-menu", "uninstall", XDG_CONFIG_HOME=folder + "/real-config")
+    same("in a trial with another home folder, the settings outside it that an inherited variable names stay as they are", (contents(Path(folder, "real-config")), ".tmux.conf" in now, contents(place)), (real, True, {}))
     place, run = home("empty", {})
     run("claude-menu")
     run("claude-menu", "uninstall")

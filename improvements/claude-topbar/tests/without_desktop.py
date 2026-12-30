@@ -108,6 +108,8 @@ else:
     r.append(("it says to log out and in", "To see it: save your work, then log out and in again." in said and "Alt+F2" not in said, said))
     r.append(("check is happy after that", "up to date" in run("check"), ""))
     r.append(("installing twice changes nothing", "Already up to date" in run(), ""))
+    env.update(XDG_DATA_HOME=str(folder / "real-data"), XDG_CONFIG_HOME=str(folder / "real-config"))
+    r.append(("in a trial with another home folder, folders outside it that inherited variables name are left alone", "up to date" in run("check"), ""))
     run("uninstall")
     r.append(("uninstall takes everything out", not files() and on() == "['other@example']", str(files()) + on()))
     said = run(session="wayland")

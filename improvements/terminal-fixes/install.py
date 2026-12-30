@@ -17,7 +17,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from settings_files import CLAUDE, MAC, PLUGINS, SETTINGS, SHARE, Block, claude_folders, find, read, remember, remembered, settings, settings_text, short, start, tmux_conf, version
+from settings_files import CLAUDE, MAC, PLUGINS, SETTINGS, SHARE, Block, claude_folders, find, folders_noted, read, remember, remembered, settings, settings_text, short, start, tmux_conf, version
 
 BLOCK = Block("terminal-fixes")
 REPLACED = SHARE / "terminal-fixes-replaced.json"
@@ -58,11 +58,12 @@ def in_claude(folder, install):
 
 def plan(install):
     """Every file of ours, as (path, text after)."""
-    claude = [in_claude(folder, install) for folder in claude_folders(install)]
+    claude = [in_claude(folder, install) for folder in claude_folders("terminal-fixes", install)]
     old = claude[0][1]
     return [BLOCK.change(tmux_conf(), read(HERE / "tmux.conf").splitlines(), install, PLUGINS),
             (REPLACED, (remember(REPLACED, CLAUDE, old) if old else read(REPLACED)) if install else None),
-            *(file for file, _ in claude)]
+            *(file for file, _ in claude),
+            folders_noted("terminal-fixes", install)]
 
 
 def warnings():

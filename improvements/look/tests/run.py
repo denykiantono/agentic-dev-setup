@@ -532,6 +532,17 @@ def colours(folder):
     record(40 == len(words) == len(set(words)) and all(8 <= len(word) <= 32 and word == word.strip() for word in words), f"{len(words)} different spinner words of a good length", words)
 
 
+def stand_ins(folder):
+    """A folder with stand-ins for Claude Code and Ghostty, first on the PATH of the installers: they ask both for their version, and yours are
+    not started for a check."""
+    place = Path(folder, "stand-ins")
+    place.mkdir(exist_ok=True)
+    for name in ("claude", "ghostty"):
+        (place / name).write_text("#!/bin/sh\necho 9.9.9\n")
+        (place / name).chmod(0o755)
+    return str(place)
+
+
 def installer(folder):
     def home(name, files):
         place = Path(folder, name)
@@ -542,7 +553,7 @@ def installer(folder):
         for path, text in files.items():
             (place / path).parent.mkdir(parents=True, exist_ok=True)
             (place / path).write_text(text)
-        env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": ""}
+        env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": "", "PATH": stand_ins(folder) + os.pathsep + os.environ["PATH"]}
         return place, lambda which, *args, **more: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env={**env, **more}, capture_output=True, text=True)
 
     def contents(place):
@@ -633,6 +644,36 @@ def installer(folder):
     run("look", CLAUDE_CONFIG_DIR=str(place / "another name"))
     run("look", "uninstall")
     same("~/.claude under another name is the same folder: uninstalling without the variable gives back what you had", (place / ".claude/settings.json").read_text(), mine[".claude/settings.json"])
+    place, run = home("elsewhere-first", {**mine, **other})
+    for name in ("claude work", "claude other"):
+        run("look", CLAUDE_CONFIG_DIR=str(place / name))
+    said = run("look", "uninstall").stdout
+    same("installed with the variable and uninstalled without it, every folder that it named gets back what it had", contents(place), {**mine, **other})
+    record("stays there until they close" in said, "and it says what becomes of the note about the context", said)
+    place, run = home("shared", mine)
+    (place / "claude work").mkdir()
+    (place / "claude work/settings.json").symlink_to(place / ".claude/settings.json")
+    there = {"CLAUDE_CONFIG_DIR": str(place / "claude work")}
+    run("look", **there)
+    themes = lambda: [str(f.relative_to(place)) for f in place.rglob("themes/*")]
+    before, done = themes(), run("look", "uninstall", **there)
+    same("where two folders share their settings through a link, uninstalling puts back what you had, once, and no theme of ours is left",
+         (before, done.returncode, (place / ".claude/settings.json").read_text(), themes(), (place / "claude work/settings.json").is_symlink()),
+         (["claude work/themes/catppuccin-mocha.json"], 0, mine[".claude/settings.json"], [], True))
+    place, run = home("two-names", {"dot/claude/settings.json": other["claude work/settings.json"]})
+    (place / "cc").symlink_to(place / "dot/claude")
+    run("look", CLAUDE_CONFIG_DIR=str(place / "cc"))
+    run("look", "uninstall", CLAUDE_CONFIG_DIR=str(place / "dot/claude"))
+    same("a folder that you name in another way when you uninstall is still the same one", contents(place)["dot/claude/settings.json"], other["claude work/settings.json"])
+    place, run = home("config-outside", {})
+    real = {"tmux/tmux.conf": "set -g mouse on\n", "ghostty/config.ghostty": "font-size = 14\n"}
+    for name, text in real.items():
+        Path(folder, "real-config", name).parent.mkdir(parents=True)
+        Path(folder, "real-config", name).write_text(text)
+    run("look", XDG_CONFIG_HOME=folder + "/real-config")
+    now = contents(place)
+    run("look", "uninstall", XDG_CONFIG_HOME=folder + "/real-config")
+    same("in a trial with another home folder, the settings outside it that an inherited variable names stay as they are", (contents(Path(folder, "real-config")), ".tmux.conf" in now, contents(place)), (real, True, {}))
     place, run = home("empty", {})
     run("look")
     run("look", "uninstall")

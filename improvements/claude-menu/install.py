@@ -15,7 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from settings_files import BIN, MAC, PLUGINS, Block, find, read, short, start, tmux_conf, version
+from settings_files import BIN, MAC, PLUGINS, Block, find, python_version, read, short, start, tmux_conf, version
 
 PROGRAM = BIN / "claude-menu"
 BLOCK = Block("claude-menu")
@@ -25,7 +25,7 @@ KEYS = {"Space": "the menu", "N": "a new Claude", "v": "what a Claude changed", 
 
 def needs():
     """Yield (must, message) for everything missing or too old."""
-    python = version("/usr/bin/python3", "-IS", "-c", "import sys; print(sys.version)")
+    python = python_version("/usr/bin/python3")
     if not python or python < (3, 9):
         yield True, "/usr/bin/python3 must be 3.9 or newer. " + ("Run: xcode-select --install" if MAC else "Update your system's python3 package.")
     tmux = find("tmux")

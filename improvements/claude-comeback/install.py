@@ -15,7 +15,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from settings_files import BIN, MAC, PLUGINS, Block, claude_folders, find, read, settings, settings_text, short, start, tmux_conf, version, HOME
+from settings_files import BIN, MAC, PLUGINS, Block, claude_folders, find, folders_noted, python_version, read, settings, settings_text, short, start, tmux_conf, version, HOME
 
 PROGRAM = BIN / "claude-comeback"
 OURS = re.compile(r"claude-comeback")
@@ -27,7 +27,7 @@ RESURRECT = r"\s*set(-option)?\s.*@resurrect-hook-post-(restore|save)-all\b"
 
 def needs():
     """Yield (must, message) for everything missing or too old."""
-    python = version("/usr/bin/python3", "-IS", "-c", "import sys; print(sys.version)")
+    python = python_version("/usr/bin/python3")
     if not python or python < (3, 9):
         yield True, "/usr/bin/python3 must be 3.9 or newer. " + ("Run: xcode-select --install" if MAC else "Update your system's python3 package.")
     tmux = find("tmux")
@@ -71,10 +71,11 @@ def hooks(found, install):
 
 def plan(install):
     """Every file of ours, as (path, text after)."""
-    claude = [(folder / "settings.json", settings(folder / "settings.json")) for folder in claude_folders(install)]
+    claude = [(folder / "settings.json", settings(folder / "settings.json")) for folder in claude_folders("claude-comeback", install)]
     return [(PROGRAM, read(HERE / "claude-comeback") if install else None),
             BLOCK.change(tmux_conf(), read(HERE / "tmux.conf").splitlines(), install, PLUGINS),
-            *((path, settings_text(now, hooks(now[1], install))) for path, now in claude)]
+            *((path, settings_text(now, hooks(now[1], install))) for path, now in claude),
+            folders_noted("claude-comeback", install)]
 
 
 def warnings():
