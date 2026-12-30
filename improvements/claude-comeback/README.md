@@ -33,7 +33,7 @@ The last line remembers the Claudes that are open right now. Without it, each on
 | `claude-comeback back` | Reopens the ones from before the restart, when that did not happen by itself |
 | `claude-comeback forget` | Forgets the ones from before the restart |
 
-To be told instead of having it done: put `set -g @claude-comeback ask` in `~/.tmux.conf`. It then says how many can come back and "Press Ctrl-a b to bring them back", with your own prefix. Without Claude menu there is no such key, and it names the command. To switch the automatic part off: `off`.
+To be told instead of having it done: put `set -g @claude-comeback ask` in `~/.tmux.conf`. It then says how many can come back and "Press Ctrl-b b to bring them back". `Ctrl-b` is tmux's own prefix, the key that you press before a tmux key; if you chose another, the message names yours. Without Claude menu there is no such key, and it names the command. To switch the automatic part off: `off`.
 
 ## Why it is the way it is
 

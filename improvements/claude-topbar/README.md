@@ -58,15 +58,15 @@ GNOME only reads an extension when you log in. To see it after installing or upd
 Everything that needs no desktop, or only some groups of it (syntax, words, logic, install):
 
 ```sh
-python3 tests/without_desktop.py
-python3 tests/without_desktop.py words install
+python3 improvements/claude-topbar/tests/without_desktop.py
+python3 improvements/claude-topbar/tests/without_desktop.py words install
 ```
 
 These start hidden desktops. The first has the groups words, install, bar and list; the second takes pictures of the bar and the list:
 
 ```sh
-python3 tests/run.py
-python3 tests/shell.py some-folder
+python3 improvements/claude-topbar/tests/run.py
+python3 improvements/claude-topbar/tests/shell.py some-folder
 ```
 
 The stand-ins only know the rules of GNOME that we wrote into them. So after a change, also log out and in once and look at it.

@@ -9,16 +9,16 @@
 | Before | After |
 | --- | --- |
 | Esc waits half a second before it reaches Claude. A key pressed in that time turns into an Alt shortcut: Esc then `p` opens the model list. | Esc arrives at once. |
-| A new tab or split starts in your home folder. | It starts in the folder you are in. The keys are the same: `Ctrl-a` then `c`, `%` or `"`. |
+| A new tab or split starts in your home folder. | It starts in the folder you are in. The keys are the same: `Ctrl-b` then `c`, `%` or `"`. |
 | Claude Code shows "tmux focus-events off" and cannot tell whether you are looking. | It is told when you switch tabs or leave the window. Its one-line recap after a break depends on this. |
 | Selecting text with the mouse copies it without a sign. | The same, and the bar at the bottom says "Copied" for a moment. |
-| Closing a split or a tab asks "kill-pane 1? (y/n)", also when a Claude in it is in the middle of something. | It asks "Close this split?", says what is in it, and warns when the Claude in it is still busy. The keys are the same: `Ctrl-a` then `x` for a split, `&` for a tab. |
-| Naming a tab asks "(rename-window)", naming a session "(rename-session)". | It asks in plain words. The keys are the same: `Ctrl-a` then `,` for a tab, `$` for a session. |
+| Closing a split or a tab asks "kill-pane 1? (y/n)", also when a Claude in it is in the middle of something. | It asks "Close this split?", says what is in it, and warns when the Claude in it is still busy. The keys are the same: `Ctrl-b` then `x` for a split, `&` for a tab. |
+| Naming a tab asks "(rename-window)", naming a session "(rename-session)". | It asks in plain words. The keys are the same: `Ctrl-b` then `,` for a tab, `$` for a session. |
 | These questions are on the last line of the window. | With Claude menu installed they are in a box in the middle of the window. Without it, or in a very small window, they stay on the last line. |
 | tmux's own list of keys names these in tmux's words. | They are listed in plain words. |
 | Conversations older than 30 days are deleted. | They are kept for 365 days. A longer time of your own stays as it is. |
 
-`Ctrl-a` stands for your own tmux prefix. Plain tmux uses `Ctrl-b`.
+This page writes `Ctrl-b`, tmux's own prefix: the key that you press before a tmux key. If you chose another, use yours.
 
 ## How to use it
 

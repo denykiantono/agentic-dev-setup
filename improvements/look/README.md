@@ -60,7 +60,7 @@ Python 3.9 at `/usr/bin/python3`, Claude Code 2.1.353, tmux 3.4 and Ghostty 1.3.
 ## Checking it
 
 ```sh
-python3 tests/run.py
+python3 improvements/look/tests/run.py
 ```
 
 By hand: start a new Claude in tmux and send it a message. The spinner is purple with one of the words, and the limits appear in the bar at the bottom after the first answer. Change a file, and the line under the prompt counts it within a minute. Open a new Ghostty window: its top row is as dark as the sidebar, and there is a little space at the right edge.

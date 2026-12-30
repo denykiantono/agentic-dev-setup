@@ -7475,6 +7475,11 @@ def documents(w):
     w.same("and no home folder of a person is named in one", [(page.parent.name, found) for page in pages for found in re.findall(r"/(?:home|Users)/\w+", page.read_text(encoding="utf-8"))], [])
     typed = [(page.parent.name, line) for page in pages if page.suffix == ".md" for block in re.findall(r"^ *```sh\n(.*?)^ *```$", page.read_text(encoding="utf-8"), re.M | re.S) for line in block.splitlines()]
     w.same("and no command in one has words behind a # on its line: zsh, the shell of a Mac, takes them for a part of the command", (len(typed) > 20, [found for found in typed if re.search(r"(^|\s)#(\s|$)", found[1])]), (True, []))
+    repo = TOOL.parent.parent
+    scripts = [(page.parent.name, script) for page in pages if page.suffix == ".md" for script in re.findall(r"^ *python3 (\S+)", page.read_text(encoding="utf-8"), re.M)]
+    w.same("every script in one is named from the top of the repo, as ./install is", (len(scripts) > 10, [found for found in scripts if found[1] != "claude-sidebar" and not (repo / found[1]).is_file()]), (True, []))
+    w.same("and the tmux prefix is Ctrl-b in all of them, but for terminal-tools, which sets another",
+           [(page.parent.name, found) for page in pages if page.suffix == ".md" and page.parent.name != "terminal-tools" for found in re.findall(r"(?i)(?<!with the prefix `)\bctrl[-+]a\b.{0,20}", page.read_text(encoding="utf-8"))], [])
     helped = subprocess.run([sys.executable, str(TOOL / "claude-sidebar"), "draw", "--help"], capture_output=True, text=True, env=dict(ENV, COLUMNS="200")).stdout
     options = re.findall(r"^  (?:-h, )?(--[\w-]+)(.*(?:\n {8,}.*)*)", helped, re.M)
     w.same("every option of claude-sidebar draw has a text in its help", (len(options) > 10, [name for name, rest in options if not re.search(r" {2,}[a-z]|\n +[a-z]", rest)]), (True, []))
