@@ -111,8 +111,13 @@ else:
     r.append(("check is happy after that", "up to date" in run("check"), ""))
     r.append(("installing twice changes nothing", "Already up to date" in run(), ""))
     env.update(XDG_DATA_HOME=str(folder / "real-data"), XDG_CONFIG_HOME=str(folder / "real-config"))
-    r.append(("in a trial with another home folder, folders outside it that inherited variables name are left alone", "up to date" in run("check"), ""))
+    outside = [folder / "real-config/claude-topbar/dance", folder / "real-data/gnome-shell/extensions" / UUID / "metadata.json"]
+    for path in outside:
+        path.parent.mkdir(parents=True)
+        path.write_text("yours")
+    said = run("check")
     run("uninstall")
+    r.append(("in a trial with another home folder, folders outside it that inherited variables name are left alone", "up to date" in said and all(path.exists() and path.read_text() == "yours" for path in outside), said))
     r.append(("uninstall takes everything out", not files() and on() == "['other@example']", str(files()) + on()))
     (folder / "asked").unlink()
     stand_in = env.pop("SETUP_DESKTOP")

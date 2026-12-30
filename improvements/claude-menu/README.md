@@ -122,8 +122,8 @@ It takes about a minute and three quarters and touches nothing of yours: tempora
 
 | Tested on | Result |
 | --- | --- |
-| Ubuntu 24.04, tmux 3.4, the checks above | 149 pass (30 Dec 2026) |
-| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `../claude-sidebar/tests/mac-like.Dockerfile` | 149 pass (30 Dec 2026). tmux 3.8a keeps a dot and a colon in the name of a session, where 3.4 writes them as _; a name is found again either way |
+| Ubuntu 24.04, tmux 3.4, the checks above | 149 pass (31 Dec 2026) |
+| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `../claude-sidebar/tests/mac-like.Dockerfile` | 149 pass (31 Dec 2026). tmux 3.8a keeps a dot and a colon in the name of a session, where 3.4 writes them as _; a name is found again either way |
 | From the key to the menu on the screen, with six tabs with a stand-in Claude | About 90 thousandths of a second |
 | `/diff` typed into a real Claude Code 2.1.357 | Opens the list of changed files; tried by hand |
 | Grey suggestion text of a real Claude Code told apart from your own words | Not yet tried |

@@ -65,7 +65,9 @@ def make_home(folder):
     (home / ".tmux.conf").write_text((HERE / "tmux.conf").read_text())
     (home / ".profile").write_text('PATH="$HOME/bin:$PATH"\n')      # new tabs start a login shell, which may reset PATH
     (home / "bin/claude").write_text('#!/bin/sh\n[ "$1" = --version ] && { echo "9.9.9 (stub)"; exit; }\necho "STUB in $(basename "$PWD")"\nexec sleep 600\n')
-    (home / "bin/claude").chmod(0o755)
+    (home / "bin/ghostty").write_text("#!/bin/sh\necho 9.9.9\n")          # the installer asks both for their version, and yours are not started for a check
+    for name in ("claude", "ghostty"):
+        (home / "bin" / name).chmod(0o755)
     link_tmux_files(home)
     env = {"HOME": folder, "SETUP_SNAP_APPS": folder + "/no-snap", "TMUX_TMPDIR": os.path.dirname(folder), "USER": os.environ.get("USER", "test"), "SHELL": "/bin/sh", "TERM": "xterm-256color",
            "LANG": os.environ.get("LANG") or "en_US.UTF-8",
@@ -768,7 +770,7 @@ def manage(w):
     finally:
         os.kill(server, signal.SIGCONT)
     w.same("when the tmux around the sidebar does not answer, the key ends without an error and says so in one line of your tmux",
-           (bool(tty), done.returncode, done.stdout, done.stderr, "The sidebar did not answer" in (w.inner("show-messages") or "")), (True, 0, "", "", True))
+           (bool(tty), done.returncode, done.stdout, done.stderr, (w.inner("show-messages") or "").count(" message: The sidebar did not answer")), (True, 0, "", "", 1))        # it lists the commands too, with their words
     sentence = "The tmux around the sidebar did not answer within 5 seconds. Your tabs keep running. Try again in a moment.\n"
     w.same("then claude-sidebar and reload end with one sentence, and what is shown in your own tmux goes on without it: go, and the key to who is up next",
            (typed, went), ([("", sentence, 1), ("", sentence, 1), ("", "", 0)], ["late:one.1", ("", "", 0, "late:two.1")]))
@@ -3636,7 +3638,7 @@ def install(w):
     program, pythons = folder / ".local/bin/claude-sidebar", w.home / "pythons"
     with_ = lambda **more: lambda *args: subprocess.run([sys.executable, str(TOOL / "install.py"), *args], env=dict(ENV, HOME=str(folder), SETUP_SYSTEM="Linux", **more), capture_output=True, text=True)
     first_line = lambda: program.read_text().split("\n", 1)[0]
-    for name in ("mine", "other", "env/bin", "with space", "old", "stand-in", "conda/envs/shop/bin", "conda/bin", "gone", "mise"):
+    for name in ("mine", "other", "env/bin", "with space", "old", "stand-in", "conda/envs/shop/bin", "conda/bin", "gone", "bad-end", "mise"):
         (pythons / name).mkdir(parents=True)
     for name in ("mine", "other", "with space", "env/bin", "conda/envs/shop/bin", "conda/bin"):
         (pythons / name / "python3").symlink_to(os.path.realpath(sys.executable))
@@ -3645,7 +3647,7 @@ def install(w):
     (pythons / "env/pyvenv.cfg").write_text("home = /usr/bin\n")
     (pythons / "linked").mkdir()
     (pythons / "linked/python3").symlink_to(pythons / "env/bin/python3")
-    for name, does in (("old", 'case "$*" in *executable*) echo "$0";; *) echo 3 8;; esac'), ("gone", "echo 'libpython3.11.so.1.0: cannot open shared object file' >&2\nexit 127"), ("stand-in", f"exec '{pythons}/other/python3' \"$@\"")):
+    for name, does in (("old", 'case "$*" in *executable*) echo "$0";; *) echo 3 8;; esac'), ("gone", "echo 'libpython3.11.so.1.0: cannot open shared object file' >&2\nexit 127"), ("bad-end", "echo 3 11\nexit 1"), ("stand-in", f"exec '{pythons}/other/python3' \"$@\"")):
         script = pythons / name / "python3"
         script.write_text(f"#!/bin/sh\n{does}\n")
         script.chmod(0o755)
@@ -3675,8 +3677,8 @@ def install(w):
     asked = ("import sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, sys.argv.pop(1))\nimport settings_files\n"
              "print([settings_files.good_python(path + '/python3') for path in sys.argv[1:]])")
     ask = lambda *names: subprocess.run([sys.executable, "-c", asked, str(TOOL.parent), *(str(pythons / name) for name in names)], env=dict(ENV, HOME=str(folder)), capture_output=True, text=True).stdout.strip()
-    w.same("one that cannot start is no good one, also when its message has a number like that of a version, nor is one in an environment of conda; the base of conda stays",
-           ask("gone", "conda/envs/shop/bin", "conda/bin", "other"), "[False, False, True, True]")
+    w.same("one that cannot start is no good one, also when its message has a number like that of a version, nor is one that says a version and then fails, or one in an environment of conda; the base of conda stays",
+           ask("gone", "bad-end", "conda/envs/shop/bin", "conda/bin", "other"), "[False, False, False, True, True]")
     if shutil.which("cc"):                  # mise puts links to its own program on the PATH, which then starts the Python that you chose
         source = pythons / "mise/mise.c"
         source.write_text(f'#include <unistd.h>\nint main(int n, char **words) {{ words[0] = "{pythons}/other/python3"; return execv(words[0], words); }}\n')
@@ -3685,13 +3687,19 @@ def install(w):
         run = with_(PATH=path("mise"), SETUP_PYTHON="/nowhere/python3")
         w.same("of a link to a program with another name it names the Python that this one starts", (built.returncode, run().returncode, first_line().startswith("#!/") and "/mise/" not in first_line(), run("check").returncode), (0, 0, True, 0))
         program.unlink()
+    paths = [ENV["PATH"], path("mine")]         # those that the installer is started with here
     if not any(os.path.exists(place + "/python3") for place in PLACES):
         (pythons / "env/bin/tmux").symlink_to(TMUX)
-        run = with_(PATH=os.pathsep.join([str(pythons / "env/bin"), str(folder / ".local/bin")]), SETUP_PYTHON="/nowhere/python3")
+        few = os.pathsep.join([str(pythons / "env/bin"), ENV["HOME"] + "/bin", str(folder / ".local/bin")])
+        paths.append(few)
+        run = with_(PATH=few, SETUP_PYTHON="/nowhere/python3")
         done = run()
         w.same("with no good Python at all it says so and changes nothing, although nothing else is missing", (done.returncode, [line[:40] for line in done.stdout.splitlines() if line.startswith("MISSING")], program.exists()),
                (1, ["MISSING  No Python 3.9 or newer was found"[:40]], False))
 
+    finds = "import sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, sys.argv.pop(1))\nimport settings_files\nprint(settings_files.find('claude'), settings_files.find_ghostty())"
+    found = [subprocess.run([sys.executable, "-c", finds, str(TOOL.parent)], env=dict(ENV, HOME=str(folder), PATH=one), capture_output=True, text=True).stdout.split() for one in paths]
+    w.same("the installer finds the stand-ins for Claude Code and Ghostty in these checks, and never starts yours", found, [[ENV["HOME"] + "/bin/claude", ENV["HOME"] + "/bin/ghostty"]] * len(paths))
     without = ("import sys\nsys.dont_write_bytecode = True\nsys.path.insert(0, sys.argv.pop(1))\nimport install\ninstall.find_ghostty = lambda: None\n"
                "print(*(message for must, message in install.needs() if not must), sep='\\n')")
     said = subprocess.run([sys.executable, "-c", without, str(TOOL)], env=dict(ENV, HOME=str(folder)), capture_output=True, text=True).stdout
@@ -3759,13 +3767,18 @@ def install(w):
     folder, run = home("claude-in-settings", {".claude/settings.json": json.dumps({"env": {"CLAUDE_CONFIG_DIR": str(chosen)}})}, SETUP_SYSTEM="Linux")
     said, followed = run("check").stdout, with_(CLAUDE_CONFIG_DIR=str(chosen))("check").stdout
     w.record(f"names another folder for Claude Code, {chosen}," in said and "names another folder" not in followed, "and so is one that the settings of Claude Code name, until the variable names it too", said + followed)
+    folder, run = home("claude-in-damaged", {".claude/settings.json": "{ not json"}, SETUP_SYSTEM="Linux", CLAUDE_CONFIG_DIR=str(w.home / "homes/claude-in-damaged/work"))
+    done = run(), run("check")
+    w.same("where the variable names another folder, damaged settings in ~/.claude are no reason to stop", ([(one.returncode, one.stderr) for one in done], contents(folder)[".claude/settings.json"]), ([(0, "")] * 2, "{ not json"))
     (w.home / "account/.claude-work").mkdir(parents=True)
     (w.home / "account-link").symlink_to(w.home / "account")
     who = ("import pwd, sys, types\nsys.dont_write_bytecode = True\npwd.getpwuid = lambda _: types.SimpleNamespace(pw_dir=sys.argv[2])\nsys.path.insert(0, sys.argv[1])\n"
            "import settings_files\nprint(settings_files.CLAUDE)")
-    of = lambda home_, account: subprocess.run([sys.executable, "-c", who, str(TOOL.parent), str(account)], env=dict(ENV, HOME=str(home_), CLAUDE_CONFIG_DIR=str(w.home / "account/.claude-work")),
+    of = lambda home_, account, folder="account/.claude-work": subprocess.run([sys.executable, "-c", who, str(TOOL.parent), str(account)], env=dict(ENV, HOME=str(home_), CLAUDE_CONFIG_DIR=str(w.home / folder)),
                                                capture_output=True, text=True).stdout.strip()
-    w.same("a home folder that is reached through a link is not taken for a trial", (of(w.home / "account-link", w.home / "account"), of(w.home / "account-link", w.home / "homes")), (str(w.home / "account/.claude-work"),) * 2)
+    w.same("a home folder that is reached through a link is not taken for a trial: a folder outside it that the variable names is used, and in a trial it is not",
+           [of(w.home / "account-link", w.home / one, "elsewhere-claude") for one in ("account", "homes")], [str(w.home / "elsewhere-claude"), str(w.home / "account-link/.claude")])
+    w.same("and a folder that lies in it under its real name counts as inside it, in a trial too", [of(w.home / "account-link", w.home / one) for one in ("account", "homes")], [str(w.home / "account/.claude-work")] * 2)
     real = w.home / "real-claude"
     real.mkdir()
     (real / "settings.json").write_text('{"model": "opus"}\n')
@@ -3774,6 +3787,20 @@ def install(w):
     there = ours(contents(folder))
     run("uninstall")
     w.same("in a trial with another home folder, one outside it that an inherited variable names stays as it is", (there, contents(real)), ([".claude/settings.json"], {"settings.json": '{"model": "opus"}\n'}))
+    noted = w.home / "real-noted"           # a home folder that was copied for a trial has our notes with it, and they name the real folders
+    folder, run = home("notes-copied", SETUP_SYSTEM="Linux")
+    run()
+    for name in (".claude/settings.json", ".config/ghostty/config.ghostty"):
+        (noted / name).parent.mkdir(parents=True)
+        shutil.copy(folder / name, noted / name)
+    (noted / ".config/tmux").mkdir()
+    shutil.copy(folder / ".tmux.conf", noted / ".config/tmux/tmux.conf")
+    before = contents(noted)
+    (folder / ".local/share/agentic-dev-setup").mkdir(parents=True, exist_ok=True)
+    for name, one in (("claude-folders.json", ".claude"), ("config-folders.json", ".config")):
+        (folder / ".local/share/agentic-dev-setup" / name).write_text(json.dumps({"claude-sidebar": [str(noted / one)]}))
+    done = run("uninstall")
+    w.same("nor does uninstalling there touch the folders outside it that our own notes name, as in a copy of your home folder", (done.returncode, done.stderr, contents(folder), contents(noted) == before, len(before)), (0, "", {}, True, 3))
     start = ("import importlib.machinery, importlib.util, os, sys, tempfile\nsys.dont_write_bytecode = True\nloader = importlib.machinery.SourceFileLoader('suite', sys.argv[1])\n"
              "suite = importlib.util.module_from_spec(importlib.util.spec_from_loader('suite', loader))\nloader.exec_module(suite)\nleft = 'CLAUDE_CONFIG_DIR' in os.environ\n"
              "with tempfile.TemporaryDirectory(dir=sys.argv[2]) as folder:\n    suite.installer(os.path.realpath(folder))\nsys.exit(left or not suite.RESULTS or not all(suite.RESULTS))\n")
@@ -6362,13 +6389,22 @@ def whole(w):
     time.sleep(0.4)
     w.type("\x1b[<0;13;1M\x1b[<0;13;1m")
     w.check("a click on the bar drops the question, and the keyboard goes back to your page", lambda: w.view() == "List" and "Close " not in w.left() and not w.in_sidebar())
-    for name in ("signup-form", "checkout-tests"):          # you meant another one: the keyboard is in the list by then, and it was the first click that brought it
-        time.sleep(0.6)
-        w.click(name, button=2)
-        until(lambda: f"Close {name}?" in w.left())
-    asked = "Close checkout-tests?" in w.left()
-    w.type("n")
+    def two_clicks():
+        for name in ("signup-form", "checkout-tests"):      # you meant another one: the keyboard is in the list by then
+            time.sleep(0.6)
+            w.click(name, button=2)
+            until(lambda: f"Close {name}?" in w.left())
+        asked = "Close checkout-tests?" in w.left()
+        w.type("n")
+        until(lambda: "Close " not in w.left())
+        return asked
+    asked = two_clicks()                                    # it was the first click that brought it
     w.check("after two right-clicks on two rows, an answer other than y gives the keyboard back to your page as well", lambda: asked and "Close " not in w.left() and not w.in_sidebar(), 4)
+    w.keyboard()
+    asked = two_clicks()
+    time.sleep(0.3)
+    w.record(asked and w.in_sidebar() and bool(w.selected()), "and where you had put the keyboard in the list before them, it stays there", w.screen())
+    w.back()
     w.keyboard()
     time.sleep(0.4)
     w.click("signup-form", button=2)
@@ -7542,19 +7578,29 @@ def demo(w):
     took = time.monotonic() - started
     until(lambda: not still(), 8)
     w.same("nor when it is told to end while it makes the moment ready: it ends at its next step", (left, still(), done, took < 15), ([], [], 1, True))
-    # A list whose last steps take two seconds longer than its tmux lives: it asks that tmux for its old width, and then writes when it was last used
+    # A list whose last steps take two seconds longer than its tmux lives: it asks that tmux for its old width, and then writes when it was last used.
+    # Its tmux also notes each time that it is asked when a terminal was last used, which a list does twice in one look.
     slow = w.home / "late-tmux"
     slow.mkdir()
-    (slow / "tmux").write_text(f"#!/bin/sh\ncase \"$*\" in *resize-pane*) sleep 2;; esac\nexec {shlex.quote(TMUX)} \"$@\"\n")
+    (slow / "asked").write_text("")
+    (slow / "tmux").write_text(f"#!/bin/sh\ncase \"$*\" in *resize-pane*) sleep 2;; *client_activity*) echo look >> {slow}/asked;; esac\nexec {shlex.quote(TMUX)} \"$@\"\n")
     (slow / "tmux").chmod(0o755)
     quickly = env["PATH"]
 
     def used_and_ended(master, text):
-        if "Usage" in text and "Esc, then Ctrl-b and q ends it" in text and not late:
-            late.append("used")
-            time.sleep(1.2)
-            os.write(master, b" ")              # later than at its start: only then is there a new time to write. Typed in the page, because Ctrl-b a is what fails on GitHub's Mac
-            time.sleep(2.5)                     # the list asks once a second when it was used. One that has not asked yet writes nothing, and then nothing fails here
+        """What has to have happened before each step, not a time to wait: too early, and this check passes without having tried anything."""
+        frame = servers()[1] if "Usage" in text and "Esc, then Ctrl-b and q ends it" in text else None
+        used = ask(frame, "list-clients", "-F", "#{client_activity}") if frame else ""
+        if not used.isdigit():
+            return None
+        looks = (slow / "asked").read_text().count("look")
+        if not late and time.time() - int(used) > 1.5:      # later than at its start: only then is there a new time to write
+            late.append(int(used))
+            os.write(master, b" ")              # typed in the page, because Ctrl-b a is what fails on GitHub's Mac
+        elif len(late) == 1 and int(used) > late[0]:
+            late.append(looks)
+        elif len(late) == 2 and looks >= late[1] + 3:       # a whole look since then is over, so the list knows that time. One that does not writes nothing
+            late.append("told")
             os.kill(current[0], signal.SIGTERM)
             return "told"
     late = []
@@ -7565,7 +7611,7 @@ def demo(w):
     left = [str(one.relative_to(folder)) for folder in made for one in sorted(folder.rglob("*"))]
     for folder in made:
         shutil.rmtree(folder, ignore_errors=True)
-    w.same("nor when its list ends later than its tmux, and only then writes when it was last used", (late, len(made), left, still(), done), (["used"], 1, [], [], 1))
+    w.same("nor when its list ends later than its tmux, and only then writes when it was last used: the demo waits for it", (late[2:], len(made), left, running, still(), done), (["told"], 1, [], [], [], 1))
     typed = []
 
     def interrupt(master, text):
@@ -7626,10 +7672,14 @@ def documents(w):
     w.same("no word of the old list is left in a document, on the keys page or in the program",
            [(page.parent.name, page.name, word) for page in pages for word in re.findall(r"Urgent|\bMap\b|[Dd]ismiss\w*|round_labels", page.read_text(encoding="utf-8"))], [])
     w.same("and no home folder of a person is named in one", [(page.parent.name, found) for page in pages for found in re.findall(r"/(?:home|Users)/\w+", page.read_text(encoding="utf-8"))], [])
-    typed = [(page.parent.name, line) for page in pages if page.suffix == ".md" for block in re.findall(r"^ *```sh\n(.*?)^ *```$", page.read_text(encoding="utf-8"), re.M | re.S) for line in block.splitlines()]
+    command = re.compile(r" *(\./|(env|python3|tmux|claude|docker|git|brew)\b)")
+    typed_in = lambda text: [line for kind, block in re.findall(r"^ *```(\S*)\n(.*?)^ *```$", text, re.M | re.S) for line in block.splitlines() if kind in ("sh", "bash", "zsh") or not kind and command.match(line)]
+    typed = [(page.parent.name, line) for page in pages if page.suffix == ".md" for line in typed_in(page.read_text(encoding="utf-8"))]
+    sample = "```\n./install check\nOverview\n```\n   ```bash\n   a\n   ```\n```tmux\nset -g x\n```\n```zsh\nb\n```\n"
+    w.same("(these checks find commands in blocks for each shell, and in blocks without a name)", typed_in(sample), ["./install check", "   a", "b"])
     w.same("and no command in one has words behind a # on its line: zsh, the shell of a Mac, takes them for a part of the command", (len(typed) > 20, [found for found in typed if re.search(r"(^|\s)#(\s|$)", found[1])]), (True, []))
     repo = TOOL.parent.parent
-    scripts = [(page.parent.name, script) for page in pages if page.suffix == ".md" for script in re.findall(r"^ *python3 (\S+)", page.read_text(encoding="utf-8"), re.M)]
+    scripts = [(page.parent.name, script) for page in pages if page.suffix == ".md" for script in re.findall(r"\bpython3 (?:/repo/)?(\S+\.py)\b", page.read_text(encoding="utf-8"))]         # /repo: the repo inside the container
     w.same("every script in one is named from the top of the repo, as ./install is", (len(scripts) > 10, [found for found in scripts if not (repo / found[1]).is_file()]), (True, []))
     w.same("a line of tmux.conf that it quotes stands there so", [line for line in re.findall(r"^bind .*", text, re.M) if line not in (TOOL / "tmux.conf").read_text(encoding="utf-8").split("\n")] + ["none"] * (not re.search(r"^bind ", text, re.M)), [])
     w.same("and the tmux prefix is Ctrl-b in all of them, but for terminal-tools, which sets another",

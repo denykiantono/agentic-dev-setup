@@ -663,15 +663,18 @@ def installer(folder):
     place, run = home("skills", {".claude/skills/mine/SKILL.md": "Mine\n", "claude work/settings.json": "{}\n"})
     skills, before = ("brief", "understand-code", "metrics-review"), contents(place)
     there = {"CLAUDE_CONFIG_DIR": str(place / "claude work")}
+    said = [(run(which, what, **there).returncode, contents(place) == before) for which in skills for what in ("--dry-run", "check")]
+    same("--dry-run and check of a skill write nothing, also no note of the folder that CLAUDE_CONFIG_DIR names", said, [(0, True), (1, True)] * 3)
     said = [run(which, **there) for which in skills]
     same("the skills go into the folder that CLAUDE_CONFIG_DIR names too, where Claude Code looks for them, and check looks there",
          (sorted(f.parent.name for f in place.glob("claude work/skills/*/SKILL.md")), sorted(f.name for f in (place / ".claude/skills").iterdir()), [run(which, "check", **there).returncode for which in skills], [run(which, "check").returncode for which in skills]),
          (sorted(skills), ["mine"], [0, 0, 0], [1, 1, 1]))
-    changed = place / "claude work/skills/brief/SKILL.md"
-    changed.write_text("Changed\n")
+    for which in skills:
+        (place / "claude work/skills" / which / "SKILL.md").write_text(f"Changed {which}\n")
     said = [run(which, "uninstall") for which in skills]
-    same("and uninstalled without the variable they are taken out of that folder, one that you changed with a copy of it",
-         (contents(place), [done.returncode for done in said], [f.read_text() for f in place.glob(".local/share/agentic-dev-setup/backups/*/*brief*")]), (before, [0, 0, 0], ["Changed\n"]))
+    copies = {f.name: f.read_text() for f in place.glob(".local/share/agentic-dev-setup/backups/*/*SKILL.md")}
+    same("and uninstalled without the variable they are taken out of that folder, each that you changed with a copy of it",
+         (contents(place), [done.returncode for done in said], copies), (before, [0, 0, 0], {f"claude work__skills__{which}__SKILL.md": f"Changed {which}\n" for which in skills}))
     place, run = home("two-names", {"dot/claude/settings.json": other["claude work/settings.json"]})
     (place / "cc").symlink_to(place / "dot/claude")
     run("look", CLAUDE_CONFIG_DIR=str(place / "cc"))
