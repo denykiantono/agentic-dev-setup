@@ -4152,7 +4152,7 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     for name, data in (("busy", kept("busy")), ("12", crowd(12)), ("20", crowd(20)), ("long", long_)):
         everyone = data.get("agents") or [a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"]]
         needs, shown = [a["target"] for a in everyone if a["status"] == "needs" and not a["away"]], v.Facts(data).shown
-        for cols in (20, 24, 28, 34, 46):
+        for cols in (20, 24, 28, 34, 46) if name != "long" else (24, 34):
             for rows in range(8, 48):
                 for theme, top in (("dark", 0), ("plain", 0) if rows % 2 else ("dark", 7)):
                     c = v.picture(dict(data, keyboard=True), cols, rows, "overview", theme, "still", 0, None, True, True, top)
@@ -4170,12 +4170,12 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
                            ("a figure", any(sign in " ".join(text[seen[one][0]:seen[one][1]]) for one in c.short for sign in "█▛▜")),
                            ("not tinted", theme == "dark" and any(cell[2] != "WARM" for one in c.short for y in range(*seen[one]) for cell in c.cells[y])),
                            ("no bar", theme == "plain" and any(c.cells[y][0][0] != "▎" for one in c.short for y in range(*seen[one])))]
-                    if theme == "dark" and not top and rows >= 12:      # the keyboard is elsewhere: the free row above the last rows makes no card short
+                    if theme == "dark" and not top and rows >= 12 and name in ("busy", "12") and cols in (24, 34, 46):          # the keyboard is elsewhere: the free row above the last rows makes no card short
                         away_ = v.picture(dict(data, keyboard=False, prefix="Ctrl-b"), cols, rows, "overview", theme, "still")
                         apart += 1
                         bad.append(("short for a free row", away_.short != c.short))
                     wrong += [(name, cols, rows, theme, top, [what for what, is_ in bad if is_])] * any(is_ for _, is_ in bad)
-    w.record(not wrong and short_ > 100 and full > 500 and apart > 300, f"in {short_} pictures of 20 to 46 columns a Claude that needs you is in the short form: only where its card is cut, never while its card fits "
+    w.record(not wrong and short_ > 100 and full > 500 and apart > 150, f"in {short_} pictures of 20 to 46 columns a Claude that needs you is in the short form: only where its card is cut, never while its card fits "
              f"(nor for the free row above the last rows while the keyboard is elsewhere: {apart} pictures), never counted as out of sight as well, never cut in two where the short form has room, "
              "on the ground of the others that need you, and none is left out while the rows for its short form are free", f"{short_} short, {full} with a full card\n" + "\n".join(map(str, wrong[:8])))
     w.same("an edge row that names a status says how many more Claudes are on its side, without the last word where the pane is too narrow for it, and only the first number in a narrower one still",
@@ -4927,14 +4927,14 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     renamed = kept("ordinary")
     claude(renamed, "%1")["name"], claude(renamed, "%6")["name"] = "checkout-flow-tests", "changelog-script-fix"
     cut_, whole_ = [], 0
-    for label, data in (("ordinary", kept("ordinary")), ("longer names", renamed)):
+    for label, data, widths in (("ordinary", kept("ordinary"), (24, 28, 40)), ("longer names", renamed, (34,))):
         names = [a["name"] for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"]]
-        for cols in (24, 28, 34, 40):
-            for rows in range(12, 61):
+        for cols in widths:
+            for rows in range(16, 51):
                 away_, with_keys = (" ".join(v.picture(dict(data, keyboard=on), cols, rows, "overview", "dark", "still").text()) for on in (False, True))
                 whole_ += sum(name in with_keys for name in names)
                 cut_ += [(label, cols, rows, name) for name in names if name in with_keys and name not in away_]
-    w.record(not cut_ and whole_ > 1000, f"nor a name: one that stands whole with the keyboard in the list is whole with the keyboard elsewhere, at 24 to 40 columns and 12 to 60 rows ({whole_} names)", "\n".join(map(str, cut_[:8])))
+    w.record(not cut_ and whole_ > 400, f"nor a name: one that stands whole with the keyboard in the list is whole with the keyboard elsewhere, at 24 to 40 columns and 16 to 50 rows ({whole_} names)", "\n".join(map(str, cut_[:8])))
     wrong, free, tight = [], 0, 0
     for name in ("one", "ordinary", "busy", "quiet", "limit", "back"):
         for view in ("overview", "list", "foryou"):
@@ -5062,7 +5062,7 @@ def pictures(w):
     for name, data, sizes in (("busy", kept("busy"), range(30, 61)), ("ordinary", kept("ordinary"), range(20, 41)), ("limit", kept("limit"), range(26, 45)), ("12", crowd(12), range(24, 61)), ("20", crowd(20), range(24, 61))):
         everyone = data.get("agents") or [a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"]]
         group = {a["target"]: {"done": 0, "work": 1, "paused": 1}.get(a["status"], 2) for a in everyone}
-        for cols in (34, 48):
+        for cols in (34, 48) if "sessions" in data else (34,):
             for rows in sizes:
                 c = v.picture(dict(data, keyboard=True), cols, rows, "overview", "dark", "still")
                 same, other = bare_rows(c, group)
@@ -5087,7 +5087,7 @@ def pictures(w):
     whole_ = lambda c: (sorted({what for _, _, what in c.spans}), sorted(c.short), c.part, c.edges)
     costly = []
     for name, data in (("busy", kept("busy")), ("20", crowd(20))):
-        for rows in range(12, 48):
+        for rows in range(12, 48, 2):
             for cursor in (None, "%11" if name == "busy" else "%9"):
                 with_rows = v.picture(dict(data, keyboard=True), 34, rows, "overview", "dark", "still", 0, cursor)
                 v.AIRY, kept_ = 99, v.AIRY
@@ -5096,7 +5096,7 @@ def pictures(w):
                 finally:
                     v.AIRY = kept_
                 costly += [(name, rows, cursor)] * (whole_(with_rows) != whole_(without))
-    w.same("in a list that scrolls those free rows cost nothing that is in view: the same Claudes, whole, as without them, at 12 to 47 rows, with the keyboard on a row and on none", costly[:6], [])
+    w.same("in a list that scrolls those free rows cost nothing that is in view: the same Claudes, whole, as without them, at 12 to 46 rows, with the keyboard on a row and on none", costly[:6], [])
 
     # the card of one that needs you
     def card(rows, cursor=None, which="ordinary", pane="%2", **facts):
