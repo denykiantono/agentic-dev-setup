@@ -436,9 +436,20 @@ def hooks(w):
 
     # a helper has a session of its own to start, to be asked something and to end. None of that is about the Claude in the pane
     everything = lambda: (w.inner("show", "-p", "-t", one), w.kept(one), [json.loads(file.read_text()) for file in w.home.glob(f".local/state/claude-sidebar/{w.names['inner']}-*/for-you.json")])
+
+    def at_rest():
+        """What a request and a finish start in the background has been written: the note of what the files are like, and the size of the
+        change. A fixed wait was too short on a slow computer, and then everything that was compared afterwards differed."""
+        try:
+            busy = subprocess.run(["pgrep", "-f", f"{w.home}.*claude-sidebar (base|size) "], capture_output=True).returncode == 0
+        except OSError:
+            busy = False                    # no pgrep: then the note alone says it
+        return not busy and "asked" not in ((w.kept(one) or {}).get("base") or {})
+
     for status, name, more in (("Working", "UserPromptSubmit", {"prompt": "Mend the export"}), ("Finished", "Stop", {"last_assistant_message": "The export is mended"})):
         fire(one, None, name, session_id="talk", cwd=str(w.home), **more)
-        time.sleep(0.3)                     # what the hook started has written by now
+        until(at_rest, 30)
+        time.sleep(0.3)
         before, changed = everything(), []
         for name, more in (("SessionStart", {"source": "startup"}), ("SessionStart", {"source": "compact"}), ("UserPromptSubmit", {"prompt": "Look for the callers"}), ("Stop", {"last_assistant_message": "Seven callers"}),
                            ("StopFailure", {"error": "rate_limit", "last_assistant_message": "You've hit your session limit · resets 3pm"}), ("Interrupt", {"source": "user"}), ("SessionEnd", {"reason": "other"})):
