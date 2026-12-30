@@ -588,7 +588,9 @@ TEST_SMALL, TEST_BIG = [0, 1, 1, 2, 2, 3, 3, 3], [0, 1, 1, 2, 3, 3, 4, 4]     # 
 # What it does once: it stands up when it starts to need you, and gets up when it finishes. One pose for each frame after the first.
 ONCE = {"stand": ["desk", "rise", "needs", "wave", "needs", "wave", "needs", "wave", "needs", "needs"],
         "finish": ["desk", "stand", "cheer", "cheer", "done", "done"]}
-FRAME = {"calm": 0.5, "lively": 0.35, "once": 0.16}        # seconds that one frame of each movement lasts
+# Seconds that one frame of each movement lasts. Getting up at a finish is held twice as long as standing up to ask: it has four frames
+# that differ from the rest, and with 0.16 s each it was over in 0.6 s, too short to notice from the side of the eye. Now it lasts 1.3 s.
+FRAME = {"calm": 0.5, "lively": 0.35, "once": 0.16, "finish": 0.32}
 
 
 def work_state(t=0, kind="edit", mode="calm", phase=0, still=False):

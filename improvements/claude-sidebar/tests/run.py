@@ -1073,9 +1073,14 @@ def alive_(w):
         watcher.join()
         shown = [pose_of(v, picture, tab, poses) for _, picture in seen]
         times = [when for (when, _), pose in zip(seen, shown) if pose in moving]
+        said = lambda rows: any(row[11:].startswith(tab) and ("Needs you" if state == "needs" else "Finished") in above for above, row in zip(rows, rows[1:]))
+        word = next((when for when, picture in seen if said(picture.split("\n"))), None)
+        early[tab] = word is not None and bool(times) and word <= times[0]
         return [pose for pose, before in zip(shown, [None] + shown) if pose and pose != before], times[-1] - times[0] if times else 0
+    early = {}
     order, took = movement("two", "done", GREEN, ["desk", "stand", "cheer", "done"], ["desk", "stand", "cheer"])
-    w.record(order in (["desk", "stand", "cheer", "done"], ["stand", "cheer", "done"]) and 0.4 < took < 1.5, f"a Claude that finishes gets up from its desk, cheers and rests, in {took:.1f} s", str(order))
+    w.record(order in (["desk", "stand", "cheer", "done"], ["stand", "cheer", "done"]) and 0.95 <= took <= 1.5, f"a Claude that finishes gets up from its desk, cheers and rests, in {took:.2f} s: 1 to 1.5 are meant", str(order))
+    w.record(early["two"], "and the word Finished is there from the first picture of that: the movement holds nothing up")
     old = len(text())
     w.inner("select-window", "-t", "alpha:two")
     until(lambda: w.here("two"))
@@ -1758,7 +1763,7 @@ def rows_(w):
     asked = {key for file in MOMENTS.glob("*.json") for key in json.loads(file.read_text())}
     w.same("the list fills every field of a moment that the pictures are drawn from", sorted(asked - set(s.moment())), [])
     s.note, s.note_until, s.typing, s.top, s.asking = "Said", s.data["now"] + 1, "Mine", 3, {"name": "one", "detail": "It is busy", "target": "%0"}
-    s.once = {"%0": ("finish", s.data["now"] - 0.4)}
+    s.once = {"%0": ("finish", s.data["now"] - 0.8)}
     told = s.moment()
     w.same("with what it says, asks and gets typed, where it is scrolled to, and which figure gets up", [told[key] for key in ("note", "asking", "typing", "top", "keyboard", "prefix", "flourish", "home", "zone")],
            ["Said", {"name": "one", "detail": "It is busy"}, "Mine", 3, True, "Ctrl-a", {"%0": ["finish", 3]}, os.path.expanduser("~"), time.localtime(s.data["now"]).tm_gmtoff])
@@ -1830,7 +1835,26 @@ def rows_(w):
     w.same("with nobody at work the list sleeps until its next look", [sleeps(["done", "idle", "needs"]), sleeps([])], [0.9, 0.9])
     w.same("with one at work it sleeps until the figure moves: twice a second, and a little more often at a desk", [sleeps(["work", "idle"]), sleeps(["work", "idle"], cols=120)], [0.3, 0.1])
     w.same("until the next look too where no figure moves: with motion still, with a quiet Claude, with one put away, in the List", [sleeps(["work"], motion="still"), sleeps(["work"], quiet=720), sleeps(["work"], away=True), sleeps(["work"], "list")], [0.9] * 4)
-    w.same("and until the next pose of a figure that gets up", sleeps(["done"], once={"%0": ("finish", 1000.1)}), 0.06)
+    w.same("and until the next pose of a figure that gets up: a frame of a finish is held twice as long as one of standing up to ask",
+           [sleeps(["done"], once={"%0": ("finish", 1000.1)}), sleeps(["needs"], once={"%0": ("stand", 1000.1)})], [0.22, 0.06])
+
+    # how long a figure that finishes is on its way: the same six frames everywhere, each held longer than those of one that stands up
+    def on_its_way(kind, state, cols, motion):
+        """Seconds from the start in which the figure has a pose that only the movement has, seconds until it is over, and the frames in their order."""
+        s = sidebar(moment([state]), "overview", cols=cols)
+        s.chosen, s.once = {**s.chosen, "motion": motion}, {"%0": (kind, 1000.0)}
+        frames = []
+        for step in range(0, 400):
+            s.data["now"] = 1000.0 + step / 100
+            frames.append(s.moment()["flourish"].get("%0", [kind, 0])[1])
+        poses = [s.drawing.ONCE[kind][frame - 1] if frame else None for frame in frames]
+        return round(sum(pose not in (None, s.drawing.ONCE[kind][-1]) for pose in poses) / 100, 2), round(sum(frame > 0 for frame in frames) / 100, 2), sorted(set(frames))
+    ways = {(cols, motion): on_its_way("finish", "done", cols, motion) for cols in (34, 163) for motion in ("calm", "lively")}
+    w.record(all(1.2 <= way <= 1.35 and 1.85 <= whole <= 2 and frames == list(range(7)) for way, whole, frames in ways.values()),
+             "a figure that finishes is on its way for 1 to 1.5 seconds, in the sidebar and at its desk, calm and lively: its six frames, each held longer", str(ways))
+    way, whole, frames = on_its_way("stand", "needs", 34, "lively")
+    w.record(0.75 <= way <= 0.85 and 1.55 <= whole <= 1.65 and frames == list(range(11)), "one that stands up to ask takes as long as before", str((way, whole, frames)))
+    w.same("with motion still neither of them moves", [on_its_way(kind, state, cols, "still")[2] for kind, state in (("finish", "done"), ("stand", "needs")) for cols in (34, 163)], [[0]] * 4)
 
     # a fault in the file that draws
     s = sidebar(moment(["work", "needs"]), "overview", "%1")
