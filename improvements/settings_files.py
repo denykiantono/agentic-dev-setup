@@ -1,6 +1,6 @@
 """What the installers in this folder share: finding your settings files, adding or removing
 only our own lines, and backing up what changes. Works on Linux and macOS with Python 3.9."""
-import difflib, glob, json, os, platform, pwd, re, shlex, shutil, subprocess, sys, tempfile, time
+import contextlib, difflib, glob, io, json, os, platform, pwd, re, shlex, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HOME = Path.home()
@@ -473,10 +473,10 @@ class Block:
 
 def different(files, programs=()):
     """Every file that has to change, as (path, text now, text after). One that has two names, because two folders of Claude Code share it
-    through a link, changes once."""
+    through a link, changes once. Where it is removed, the link and the file itself both go."""
     once = {}
     for path, after in files:
-        once.setdefault(os.path.realpath(path), (path, read(path), after))
+        once.setdefault(real_place(path, after is None), (path, read(path), after))
     found = list(once.values())
     return [(path, now, after) for path, now, after in found
             if now != after or (path in programs and after and not os.access(path, os.X_OK))]
@@ -615,8 +615,20 @@ def start_skill(name, main):
         for message in [*NOTES, *claude_notes()]:
             print("note     " + message)
         places = [(folder, folder / "skills" / name) for folder in claude_folders(name, not remove)]
-        blocked = list(dict.fromkeys(message for _, skill in places if not remove or os.path.lexists(skill)
-                                     for message in obstacles([(skill if remove else skill / "SKILL.md", "", None if remove else "")])))
+
+        def in_the_way(folder, skill):
+            """What stops this for one folder. A skill that is as it has to be is not written, and is taken out without a copy."""
+            found = list(obstacles([(skill if remove else skill / "SKILL.md", "" if os.path.lexists(skill) else None, None if remove else "")]))
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    ready = bool(found) and not main(["check"], folder)
+            except (OSError, UnicodeError):         # it cannot be read either
+                ready = False
+            return found if not ready else list(obstacles([(skill, None, None)])) if remove else []
+        blocked = [message for folder, skill in places if not remove or os.path.lexists(skill) for message in in_the_way(folder, skill)]
+        if args in ([], ["uninstall"]) and after != now:
+            blocked += obstacles([(path, now, after)])
+        blocked = list(dict.fromkeys(blocked))
         if blocked and args == ["check"]:
             print("\n".join("MISSING  " + message for message in blocked))
             sys.exit(1)
@@ -631,7 +643,10 @@ def start_skill(name, main):
             else:
                 ended.append(main(args, folder))
         if args in ([], ["uninstall"]) and after != now:
-            apply([(path, now, after)])
+            try:
+                apply([(path, now, after)])
+            except Problem as problem:
+                raise Problem(problem.args[0], "The skill itself is done, as it says above. Run this again when that is solved.")
         sys.exit(max(ended))
     except Problem as problem:
         sys.exit(str(problem))

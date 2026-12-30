@@ -343,7 +343,15 @@ def your_files(folder):
     said = {(which, *what): run(which, *what) for which in ("terminal-fixes", "look", "claude-sidebar", "brief", "understand-code") for what in ((), ("--dry-run",), ("check",))}
     record(files(there) == real and files(place) == before and all(code and "leads out of this home folder" in text and "Traceback" not in text for code, text in said.values()),
            "in a trial, a link that leads out of the home folder is not followed: nothing is changed, and it says so", (files(there), said))
-    same("nor when it uninstalls", ([run(which, "uninstall")[0] for which in ("claude-sidebar", "brief")], files(there)), ([0, 0], real))
+    same("nor when it uninstalls, where nothing of ours is there", ([run(which, "uninstall")[0] for which in ("claude-sidebar", "brief")], files(there)), ([0, 0], real))
+    three = "claude-sidebar", "look", "terminal-fixes"
+    account_home, installed = home("of-the-account", {".tmux.conf": real["tmux.conf"], ".claude/settings.json": real["claude/settings.json"], ".config/ghostty/config": real["config/ghostty/config"]})
+    codes = [installed(which, real=True)[0] for which in three]
+    place, run = home("links-out-installed", linked={path: account_home / path for path in (".tmux.conf", ".claude", ".config")})
+    before = files(account_home)
+    said = [run(which, "uninstall") for which in three]
+    record(codes == [0, 0, 0] and all(f"# >>> {which}" in before[".tmux.conf"] for which in three) and all(code == 1 and "leads out of this home folder" in text for code, text in said) and files(account_home) == before,
+           "nor when it uninstalls there and our lines are in the files outside it: it refuses, and they stay", (codes, said, files(account_home) == before))
     kept = Path(folder, "real-state")
     (kept / "default-0123abcd").mkdir(parents=True)
     (kept / "default-0123abcd/for-you.json").write_text("mine")
@@ -391,6 +399,40 @@ def your_files(folder):
             locked.chmod(0o700)
             record(files(place) == before and all(code == 1 and f"~/{path} cannot be written: you may not change what is in {locked}" in text and "Traceback" not in text for code, text in said),
                    f"where a file cannot be written, nothing is changed and it names the file, --dry-run and check too ({path})", (files(place), said))
+        for which in ("brief", "understand-code"):
+            place, run = home("up-to-date-" + which)
+            run(which)
+            before, said = files(place), {}
+            for name in (".claude/skills", f".claude/skills/{which}", ".local/share/agentic-dev-setup"):
+                (place / name).mkdir(parents=True, exist_ok=True)
+                (place / name).chmod(0o500)
+                said.update({(name, *what): run(which, *what) for what in (("check",), ("--dry-run",), ())})
+                (place / name).chmod(0o700)
+            record(files(place) == before and all(not code and "is installed and up to date" in text and "cannot be written" not in text for code, text in said.values()),
+                   f"a skill that is up to date needs no folder that it may write ({which})", said)
+        place, run = home("no-place-for-copies")
+        (place / ".local/share/agentic-dev-setup").mkdir(parents=True)
+        (place / ".local/share/agentic-dev-setup").chmod(0o500)
+        said = run("brief"), run("brief", "uninstall")
+        same("nor does one that replaces nothing need the folder for copies", ([code for code, _ in said], files(place)), ([0, 0], {}))
+        run("brief")
+        (place / ".claude/skills/brief/SKILL.md").write_text("mine\n")
+        said = run("brief"), run("brief", "uninstall")
+        record(all(code == 1 and "/backups cannot be written" in text for code, text in said) and (place / ".claude/skills/brief/SKILL.md").read_text() == "mine\n", "one that you changed is left alone where no copy can be kept", said)
+        (place / ".local/share/agentic-dev-setup").chmod(0o700)
+        place, run = home("notes-locked")
+        share, there = place / ".local/share/agentic-dev-setup", {"CLAUDE_CONFIG_DIR": str(place / "work")}
+        (share / "backups").mkdir(parents=True)
+        share.chmod(0o500)
+        code, said = run("brief", **there)
+        share.chmod(0o700)
+        record(code == 1 and "claude-folders.json cannot be written" in said and said.rstrip().endswith("Nothing was changed.") and not files(place), "where the note about its folder cannot be written, a skill is not installed at all", (said, files(place)))
+    place, run = home("notes-full")
+    full = ("import os, runpy, sys\nreplace = os.replace\ndef stop(new, to):\n    if str(to).endswith('claude-folders.json'):\n        raise OSError(28, 'No space left on device')\n    replace(new, to)\n"
+            "os.replace = stop\ndel sys.argv[0]\nrunpy.run_path(sys.argv[0], run_name='__main__')")
+    done = subprocess.run([sys.executable, "-c", full, str(ALL / "brief/install.py")], env={**os.environ, "HOME": str(place), "CLAUDE_CONFIG_DIR": str(place / "work")}, capture_output=True, text=True)
+    record(done.returncode == 1 and "claude-folders.json could not be written" in done.stderr and "Nothing was changed" not in done.stderr and "The skill itself is done" in done.stderr and "work/skills/brief/SKILL.md" in files(place),
+           "and when that fails after all, it does not say that nothing was changed", (done.stdout, done.stderr, list(files(place))))
     place, run = home("not-utf-8")
     (place / ".tmux.conf").write_bytes(b"set -g status-left 'caf\xe9'\n")
     code, said = run("terminal-fixes")
@@ -488,6 +530,10 @@ def your_files(folder):
     place, run = home("nothing-in-them-linked", {"dot/tmux.conf": "", "dot/settings.json": "{}\n"}, linked=links)
     same("so do the files behind links", (twice(run), twice(run, "claude-comeback"), files(place)),
          ((0, 0), (0, 0), {"dot/tmux.conf": "", "dot/settings.json": "{}\n", **{path: "-> " + target for path, target in links.items()}}))
+    place, run = home("theme-linked", linked={"work/themes/catppuccin-mocha.json": "../../.claude/themes/catppuccin-mocha.json"})
+    there = {"CLAUDE_CONFIG_DIR": str(place / "work")}
+    codes = run("look")[0], run("look", **there)[0], run("look", "uninstall", **there)[0]
+    same("where two folders of Claude Code share our theme through a link to the file, uninstalling takes both the link and the file", (codes, files(place)), ((0, 0, 0), {}))
     program = (ALL / "claude-menu/claude-menu").read_text()
     place, run = home("program-linked", {"checkout/claude-menu": program}, linked={".local/bin/claude-menu": "../../checkout/claude-menu"})
     same("of a program that is a link to a checkout only the link goes", (twice(run, "claude-menu"), files(place)), ((0, 0), {"checkout/claude-menu": program}))
