@@ -27,7 +27,7 @@ import json, os, re, signal, subprocess, sys, time, uuid
 home, pane, args, me = os.environ["HOME"], os.environ.get("TMUX_PANE", ""), sys.argv[1:], os.getpid()
 sid = args[args.index("--resume") + 1] if "--resume" in args else str(uuid.uuid4())
 folder = os.getcwd()
-project = os.path.join(home, ".claude/projects", re.sub(r"[^A-Za-z0-9]", "-", folder))
+project = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or home + "/.claude", "projects", re.sub(r"[^A-Za-z0-9]", "-", folder))
 path = lambda: os.path.join(project, sid + ".jsonl")
 if "--resume" in args and not os.path.exists(path()):
     sys.exit("No conversation found with session ID: " + sid)
@@ -576,6 +576,28 @@ def places(folder):
     record(at.get(B["id"]) == only and at.get(A["id"]) not in (only, None), "the conversation whose place was saved gets it; the one opened later gets a new tab", (at, only))
     record(until(lambda: w.state()["records"].get(only, {}).get("at_save")), "and it still knows its saved place, for a second restart before the next save",
            w.state()["records"].get(only))
+    w.kill()
+
+    w = World(Path(folder, "work"))                         # a conversation of a Claude that was started with a folder of its own, as an alias does it
+    w.start()
+    own, usual = w.tab("two", "own", "shop"), w.tab("two", "usual", "guide")
+    n, kept = len(w.starts()), w.home / "claude work"
+    w.tmux("send-keys", "-t", own, "-l", f"CLAUDE_CONFIG_DIR={shlex.quote(str(kept))} claude")
+    w.tmux("send-keys", "-t", own, "Enter")
+    until(lambda: len(w.starts()) > n and "stub claude ready" in (w.tmux("capture-pane", "-p", "-t", own) or ""))
+    ids = {"own": w.starts()[-1]["id"], "usual": w.claude(usual)["id"]}
+    for pane in (own, usual):
+        w.do(pane, event="UserPromptSubmit", prompt="work in a folder of its own")
+    w.comeback("saved")
+    w.kill()
+    w.start()
+    own, usual = w.tab("two", "own", "shop"), w.tab("two", "usual", "guide")
+    n = len(w.starts())
+    w.comeback("back")
+    until(lambda: len(w.resumed(n)) == 2)
+    typed = {name: " ".join((w.tmux("capture-pane", "-p", "-J", "-t", pane) or "").split()) for name, pane in (("own", own), ("usual", usual))}
+    record({s["id"]: s["pane"] for s in w.resumed(n)} == {ids["own"]: own, ids["usual"]: usual} and f"CLAUDE_CONFIG_DIR='{kept}' claude --resume {ids['own']}" in typed["own"] and "CLAUDE_CONFIG_DIR" not in typed["usual"],
+           "a conversation that is in another folder of Claude Code comes back too: that folder is typed in front of the command, and only there", (w.resumed(n), typed))
     w.kill()
 
     for place, session in (("named", "v2.0: next"), ("slashed", "x\\y")):

@@ -100,7 +100,7 @@ Whether a person learns from a page, Firefox, Safari, a real Mac, and paper. Wit
 
 ## Changing it
 
-Edit the files in `skill/` here, then run `./install understand-code`. `skill/SKILL.md` holds the instructions, `skill/scripts/page.py` the checks and the limits for the reading time.
+Edit the files in `skill/` here, then run `./install understand-code`. That puts them in `~/.claude/skills`, or in `skills` below the folder that the variable `CLAUDE_CONFIG_DIR` of your shell names. `skill/SKILL.md` holds the instructions, `skill/scripts/page.py` the checks and the limits for the reading time.
 
 ## Checking it
 

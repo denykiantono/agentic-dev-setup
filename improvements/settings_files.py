@@ -347,6 +347,22 @@ def run(args, doc, name, plan, needs, warnings, programs, afterwards, removed):
     return 0
 
 
+def start_skill(name, main):
+    """The start of an installer for a skill, whose main() takes the arguments and a folder of Claude Code: the one that is used now, and to
+    uninstall every one that the skill went into."""
+    args = sys.argv[1:]
+    try:
+        (path, after), now = folders_noted(name, args != ["uninstall"]), read(FOLDERS)
+        for message in claude_notes():
+            print("note     " + message)
+        ended = [main(args, folder) for folder in claude_folders(name, args != ["uninstall"])]
+        if args in ([], ["uninstall"]) and after != now:
+            apply([(path, now, after)])
+        sys.exit(max(ended))
+    except Problem as problem:
+        sys.exit(f"{problem}\nNothing was changed.")
+
+
 def start(*args, **more):
     try:
         sys.exit(run(sys.argv[1:], *args, **more))

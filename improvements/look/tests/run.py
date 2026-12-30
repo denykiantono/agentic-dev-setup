@@ -537,7 +537,7 @@ def stand_ins(folder):
     not started for a check."""
     place = Path(folder, "stand-ins")
     place.mkdir(exist_ok=True)
-    for name in ("claude", "ghostty"):
+    for name in ("claude", "ghostty", "gh"):
         (place / name).write_text("#!/bin/sh\necho 9.9.9\n")
         (place / name).chmod(0o755)
     return str(place)
@@ -660,6 +660,18 @@ def installer(folder):
     same("where two folders share their settings through a link, uninstalling puts back what you had, once, and no theme of ours is left",
          (before, done.returncode, (place / ".claude/settings.json").read_text(), themes(), (place / "claude work/settings.json").is_symlink()),
          (["claude work/themes/catppuccin-mocha.json"], 0, mine[".claude/settings.json"], [], True))
+    place, run = home("skills", {".claude/skills/mine/SKILL.md": "Mine\n", "claude work/settings.json": "{}\n"})
+    skills, before = ("brief", "understand-code", "metrics-review"), contents(place)
+    there = {"CLAUDE_CONFIG_DIR": str(place / "claude work")}
+    said = [run(which, **there) for which in skills]
+    same("the skills go into the folder that CLAUDE_CONFIG_DIR names too, where Claude Code looks for them, and check looks there",
+         (sorted(f.parent.name for f in place.glob("claude work/skills/*/SKILL.md")), sorted(f.name for f in (place / ".claude/skills").iterdir()), [run(which, "check", **there).returncode for which in skills], [run(which, "check").returncode for which in skills]),
+         (sorted(skills), ["mine"], [0, 0, 0], [1, 1, 1]))
+    changed = place / "claude work/skills/brief/SKILL.md"
+    changed.write_text("Changed\n")
+    said = [run(which, "uninstall") for which in skills]
+    same("and uninstalled without the variable they are taken out of that folder, one that you changed with a copy of it",
+         (contents(place), [done.returncode for done in said], [f.read_text() for f in place.glob(".local/share/agentic-dev-setup/backups/*/*brief*")]), (before, [0, 0, 0], ["Changed\n"]))
     place, run = home("two-names", {"dot/claude/settings.json": other["claude work/settings.json"]})
     (place / "cc").symlink_to(place / "dot/claude")
     run("look", CLAUDE_CONFIG_DIR=str(place / "cc"))

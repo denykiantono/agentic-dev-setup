@@ -10,7 +10,8 @@
   claude-comeback saved    called when tmux-resurrect has saved
 
 It runs by itself when tmux starts (back --auto). The only thing it ever types is
-"claude --resume ID" plus the options that Claude was started with, and only into a
+"claude --resume ID" plus the options that Claude was started with, and in front of it
+CLAUDE_CONFIG_DIR=FOLDER for a conversation that is not in ~/.claude; and only into a
 tab that shows a shell. It never types inside a conversation. To switch the automatic
 part off: tmux set -g @claude-comeback off (or "ask" to be told and decide yourself).
 
@@ -558,6 +559,17 @@ def newest_id(rec):
     return sid
 
 
+def folder_of_claude(rec):
+    """The folder of Claude Code in which this conversation is, when that is not ~/.claude: the one that CLAUDE_CONFIG_DIR named when it was
+    started, maybe only for that one command. It is read from where the conversation lies, FOLDER/projects/PROJECT/ID.jsonl. A name that
+    cannot be typed is left out, like an option."""
+    projects = os.path.dirname(os.path.dirname(str(rec.get("transcript") or "")))
+    folder = os.path.dirname(projects)
+    if os.path.basename(projects) != "projects" or os.path.realpath(folder) == os.path.realpath(os.path.expanduser("~/.claude")):
+        return ""
+    return folder if folder.isprintable() and len(folder) <= 2000 else ""
+
+
 def is_shell(command):
     return command.lstrip("-") in SHELLS
 
@@ -649,7 +661,8 @@ def bring(recs, rows, dry):
             failed += 1
             continue
         options, gone = still_there(rec.get("options") or [], folder)
-        command = " ".join(map(shlex.quote, ["claude", "--resume", rec["resume_as"], *options]))
+        named = folder_of_claude(rec)
+        command = (f"CLAUDE_CONFIG_DIR={shlex.quote(named)} " if named else "") + " ".join(map(shlex.quote, ["claude", "--resume", rec["resume_as"], *options]))
         note = "".join(f" (left out: {g})" for g in gone)
         if dry:
             lines.append(f"would reopen in {'its old tab' if row else 'a new tab'}: {where(rec)}: {name}{note}")
