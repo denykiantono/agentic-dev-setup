@@ -1108,7 +1108,9 @@ def alive_(w):
     order, took = movement("three", "needs", PEACH, ["desk", "rise", "needs", "wave"], ["desk", "rise", "wave"])
     want = [pose for pose, before in zip(v.ONCE["stand"], [None] + v.ONCE["stand"]) if pose != before]
     rest = iter(want)                       # a slow computer can miss one of them, but none comes in another place
-    w.record(all(pose in rest for pose in order) and "rise" in order and order.count("wave") > 1 and order[-1:] == ["needs"] and 0.8 < took < 2.5,
+    # It begins at the beginning: the list starts the clock of a movement with its first picture. Each of the first two frames is on
+    # screen for 0.16 s, and a look through two tmux servers can take as long, so one of the two is asked for, not both.
+    w.record(all(pose in rest for pose in order) and order[:1] in (["desk"], ["rise"]) and order.count("wave") > 1 and order[-1:] == ["needs"] and 0.8 < took < 2.5,
              f"one that starts to need you stands up and waves, in {took:.1f} s", f"{order}, {want} is meant")
     w.claude("alpha:one.1", "idle")
     until(lambda: "Working" not in w.left())
@@ -1873,6 +1875,17 @@ def rows_(w):
     way, whole, frames = on_its_way("stand", "needs", 34, "lively")
     w.record(0.75 <= way <= 0.85 and 1.55 <= whole <= 1.65 and frames == list(range(11)), "one that stands up to ask takes as long as before", str((way, whole, frames)))
     w.same("with motion still neither of them moves", [on_its_way(kind, state, cols, "still")[2] for kind, state in (("finish", "done"), ("stand", "needs")) for cols in (34, 163)], [[0]] * 4)
+    # The clock of a movement starts with its first picture. Between learning of the change and that picture the list asks tmux a few
+    # times, and on a slow computer that took longer than the first frames last: the figure was found waving without having got up.
+    s = sidebar(moment(["needs"]), "overview")
+    s.picture(34, 47)
+    s.once, s.due = {"%0": ("stand", None)}, time.monotonic() + 0.9
+    before = (s.beat()[1:], 0 <= s.pause() <= 0.9)
+    s.data["now"] = 2000.0
+    first = s.moment()["flourish"].get("%0")
+    s.data["now"] = 2000.0 + 1.5 * s.held("stand")
+    w.same("a figure that gets up or finishes begins with its first frame at its first picture, however long the list took to come to it, and goes on from there; until then the list neither fails nor waits for it",
+           (before, first, s.moment()["flourish"].get("%0"), s.once["%0"]), (([0], True), ["stand", 1], ["stand", 2], ("stand", 2000.0)))
 
     # a fault in the file that draws
     s = sidebar(moment(["work", "needs"]), "overview", "%1")

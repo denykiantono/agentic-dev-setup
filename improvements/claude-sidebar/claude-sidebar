@@ -2157,7 +2157,7 @@ class Sidebar:
         self.note, self.note_until = "", 0.0
         self.known, self.told, self.alerts, self.alerted, self.looking = None, {}, [], 0.0, True
         self.unproven = {}                      # who should wait for a limit but does not say so, and since when
-        self.later, self.once = {}, {}          # figures that do something once: kept until you look, and those that do it now, since when
+        self.later, self.once = {}, {}          # figures that do something once: kept until you look, and those that do it now, since when (None: its first picture is still to come)
         self.used, self.kept_used = 0, 0        # when this terminal was last used, and what the store says about it
         self.away, self.away_until = None, 0    # the break that you are back from, and how long that is shown
 
@@ -2270,7 +2270,9 @@ class Sidebar:
         if self.looking:
             # You are here, so the sidebar itself tells you. A movement that was kept for your return starts now.
             wanted = {"stand": "needs", "finish": "done"}
-            self.once.update({pane: (kind, time.time()) for pane, kind in self.later.items() if now.get(pane, ("",))[0] == wanted[kind]})
+            # Its clock starts with its first picture, not here: what the list still does before it draws (it asks tmux a few times) can
+            # take longer on a slow computer than standing up does, and then the figure would be found waving without having got up.
+            self.once.update({pane: (kind, None) for pane, kind in self.later.items() if now.get(pane, ("",))[0] == wanted[kind]})
             self.later, self.alerts = {}, []
         elif self.alerts and time.monotonic() - self.alerted > 1.1:     # Ghostty shows at most one a second
             announce(*self.alerts.pop(0))
@@ -2290,6 +2292,7 @@ class Sidebar:
             return {"tmux": False, "now": time.time(), "keyboard": self.keyboard, "typing": self.typing, "full": len(self.typing or "") >= LONGEST,
                     "note": self.note if 0 < self.note_until - time.time() <= NOTE else ""}
         now = self.data["now"]
+        self.once = {pane: (kind, now if start is None else start) for pane, (kind, start) in self.once.items()}       # this picture is the first of it
         doing = {pane: [kind, int((now - start) / self.held(kind)) + 1] for pane, (kind, start) in self.once.items()}
         self.once = {pane: self.once[pane] for pane, (kind, at) in doing.items() if self.chosen["motion"] != "still" and 0 < at <= len(self.drawing.ONCE[kind])}
         return {**self.data, "zone": time.localtime(now).tm_gmtoff, "home": os.path.expanduser("~"), "keyboard": self.keyboard, "top": self.top, "whole": self.frame.whole,
@@ -2318,7 +2321,7 @@ class Sidebar:
     def beat(self):
         """Which frame each figure is in now: when it is another one, a new picture is due. Without the file that draws, or while it fails, nothing moves."""
         now = time.time()
-        return [int(now / self.frame_length()), *(int((now - start) / self.held(kind)) for kind, start in self.once.values())] if self.screen else []
+        return [int(now / self.frame_length()), *(int((now - (now if start is None else start)) / self.held(kind)) for kind, start in self.once.values())] if self.screen else []
 
     def pause(self):
         """How long the list may sleep: until the next look, or until a figure moves."""
@@ -2326,7 +2329,7 @@ class Sidebar:
         if not self.screen or not self.data:        # nothing is drawn that moves
             return max(0, until)
         if self.once:
-            until = min(until, *(self.held(kind) - (now - start) % self.held(kind) for kind, start in self.once.values()))
+            until = min(until, *(self.held(kind) - (now - (now if start is None else start)) % self.held(kind) for kind, start in self.once.values()))
         # Only the Overview has figures, on the whole window always, and in the sidebar as long as a Working one is not a line of text there. A quiet one never moves.
         if self.chosen["motion"] != "still" and (self.desks() or self.view == "overview" and self.screen.level < 4) \
                 and any(a.get("status") == "work" and not a.get("quiet") and not a["away"] for a in self.data["agents"]):
