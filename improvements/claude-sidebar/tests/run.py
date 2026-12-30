@@ -6451,7 +6451,7 @@ def alive(pid):
     return True
 
 
-LISTS = int(os.environ.get("CST_LISTS") or 60)          # how many lists the group ending stops with their tmux. CST_LISTS=200 for the long form
+LISTS = int(os.environ.get("CST_LISTS") or 200)         # how many lists the group ending stops with their tmux
 
 
 def ending(w):
@@ -6520,6 +6520,53 @@ def ending(w):
     finally:
         one.remove()
 
+    # A terminal that is closed while the list waits for tmux: the hang-up goes to that tmux command as well, which then says nothing.
+    state = w.home / ".local/state/claude-sidebar"
+    file = lambda: next(state.glob(f"{w.names['inner']}-*/for-you.json"), None)
+    kept = lambda: json.loads(file().read_text()) if file() else {}
+    used_ = lambda: int(w.inner("list-clients", "-F", "#{client_activity}") or 0)
+    server = int(w.inner("display", "-p", "#{pid}"))
+    one = Listed([w.program, "list"], env)
+    try:
+        up = until(lambda: "Working" in one.seen() and kept().get("seen"))
+        time.sleep(1.2)                     # tmux keeps the time of the last use in whole seconds
+        w.type(" ")
+        until(lambda: used_() > kept()["seen"])
+        time.sleep(1.3)                     # the list has looked: it knows that time, and stores it once a minute or when it ends
+        stores, latest, before = sorted(path.name for path in state.iterdir()), used_(), kept()["seen"]
+        os.kill(server, signal.SIGSTOP)
+        try:
+            time.sleep(1.3)                 # now it waits for a tmux that does not answer
+            os.killpg(one.run.pid, signal.SIGHUP)
+            time.sleep(0.3)
+        finally:
+            os.kill(server, signal.SIGCONT)
+        code = one.ended(5)[0]
+        w.same("a hang-up for the whole group while the list waits for tmux: the list ends, still stores when you last used the terminal, and makes no store for a tmux without a name",
+               (up, before < latest, code, until(lambda: kept()["seen"] == latest, 3) or (kept()["seen"], latest), sorted(path.name for path in state.iterdir()) == stores), (True, True, 0, True, True))
+    finally:
+        one.remove()
+
+    # A signal wakes the list: it does not sleep on until its next look, which can be a second away.
+    slept = []
+    for n in range(3):
+        w.claude("alpha:one.1", "idle", "Task one", 60)
+        one = Listed([w.program, "list"], dict(env, CLAUDE_SIDEBAR_VIEW="list"))
+        try:
+            until(lambda: "Idle" in one.seen())
+            w.claude("alpha:one.1", "work", "Task one", 5)
+            drawn = until(lambda: "Working" in one.seen())             # it has just looked and drawn, and nothing moves in the List: its longest sleep begins
+            started = time.monotonic()
+            os.kill(one.run.pid, (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)[n])
+            code = one.ended(5)[0]
+            slept.append((drawn, code, round(time.monotonic() - started, 2)))
+        finally:
+            one.remove()
+    w.claude("alpha:one.1", "work", "Task one", 60)
+    unit = w.pace()
+    w.record(all(drawn and code == 0 and took < 0.45 + 2 * unit for drawn, code, took in slept), "a signal that comes while the list sleeps wakes it: it ends at once, not at its next look",
+             f"{slept}, limit {0.45 + 2 * unit:.2f} s")
+
     # a signal while tmux is being asked
     def during(command, name, word):
         for mark in ("slow", "began", "finished"):
@@ -6555,6 +6602,23 @@ def ending(w):
     finally:
         one.remove()
         (folder / "slow").unlink(missing_ok=True)
+    # Ctrl+C typed in a terminal goes to every program in it, so the tmux command that watch waits for ends with it and answers nothing.
+    one = Listed([w.program, "watch"], env)
+    try:
+        up = until(lambda: '"claudes"' in one.seen())
+        (folder / "slow").touch()
+        for mark in ("began", "finished"):
+            (folder / mark).unlink(missing_ok=True)
+        began = until((folder / "began").exists, 5)
+        time.sleep(0.3)
+        os.killpg(one.run.pid, signal.SIGINT)
+        code, said = one.ended(5)
+        lines = [line for line in one.got.decode("utf-8", "replace").splitlines() if line.strip()]
+        w.same("Ctrl+C for watch and the tmux command that it waits for: watch ends, and its last line is not that tmux is not running",
+               (up, began, code, said, (folder / "finished").exists(), len(lines), ['"tmux": false' in line for line in lines]), (True, True, 0, "", False, 1, [False]))
+    finally:
+        one.remove()
+        (folder / "slow").unlink(missing_ok=True)
 
     # The hang-up of a terminal that is closed goes to every program of its group, and can come when the list is in its last steps already.
     asks = stuck.replace("os.path.exists(sys.argv[2]) and time.sleep(100000)", "m.tmux('display', '-p', 'a-last-step')")
@@ -6583,7 +6647,9 @@ def ending(w):
     new = lambda: int(w.frame("list-panes", "-F", "#{pane_pid}").split("\n")[0])
     w.check("claude-sidebar reload ends the list that was there, and a new one draws", lambda: not alive(old) and new() != old and "Working" in w.left(), 5)
 
-    # many lists, each stopped with the tmux that it runs in and asks, at a moment of its own
+    # Many lists, each stopped with the tmux that it runs in and asks, at a moment of its own. This is a trial of the whole, not the proof of
+    # the rule: the handler that raised left about one list in three thousand behind, so these lists end with the old handler too. What holds
+    # the rule are the checks above: a signal while a slowed tmux is asked, the wake-up, the last step that never returns, and the handlers.
     for delay in range(6):
         (folder / f"bin{delay}").mkdir()
         (folder / f"bin{delay}/tmux").write_text(f"#!/bin/sh\nsleep 0.0{delay}\nexec {shlex.quote(TMUX)} \"$@\"\n")

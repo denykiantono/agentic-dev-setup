@@ -2077,6 +2077,8 @@ def watch():
                 now = json.dumps(snapshot(load()))
             except (subprocess.TimeoutExpired, ValueError):
                 now = last
+            if select.select([wake_r], [], [], 0)[0]:       # Ctrl+C in a terminal goes to the tmux command that was just asked as well: what
+                break                                       # that one answered then is not to be printed as the last state
             if now != last:
                 print(now, flush=True)
                 last = now
@@ -2160,10 +2162,13 @@ class Sidebar:
     def refresh(self):
         self.due = time.monotonic() + 1
         try:
-            self.data = load(self.frame.client if self.frame.on else "")
-            self.looking, used = self.frame.look()
+            fresh = load(self.frame.client if self.frame.on else "")
+            looking, used = self.frame.look()
         except (subprocess.TimeoutExpired, OSError, ValueError):
             return
+        if ending:                  # A terminal that is closed tells every program of its group, also the tmux command that was just asked:
+            return                  # what that one answered is nothing, or half. What the list knew stays, for its last steps
+        self.data, self.looking = fresh, looking
         try:
             if self.data:
                 note_answers(self.data, self.data["now"])
@@ -2208,7 +2213,7 @@ class Sidebar:
             self.keep_used()
 
     def keep_used(self):
-        if self.data and self.used > self.kept_used:
+        if self.data and self.data["socket"] and self.used > self.kept_used:        # a moment without the name of its tmux has no store
             self.kept_used = self.used
             edit_store(self.data["socket"], lambda kept: kept.update(seen=max(self.used, kept["seen"] if type(kept.get("seen")) is int else 0)), time.time())
 
