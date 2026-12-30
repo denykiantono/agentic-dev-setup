@@ -13,7 +13,7 @@ jobs:
       matrix:
         os: [macos-latest, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - name: Install tmux
@@ -23,7 +23,7 @@ jobs:
       # Each has a time limit of its own, so that a step that hangs fails, and leaves time for the others.
       - name: Sidebar
         id: sidebar
-        timeout-minutes: 8          # it takes a minute on Linux; a Mac of GitHub has been several times slower
+        timeout-minutes: 20         # it takes four minutes on Linux with few processors, where two groups of checks run at a time; a Mac of GitHub has been several times slower
         run: /usr/bin/python3 improvements/claude-sidebar/tests/run.py
       # On a Mac the next four are a trial (continue-on-error), because none of them had run there when this was written, on 27 Dec 2026.
       # A trial step that fails does not turn the run red, and in the list of steps it looks green, as if it had passed.
@@ -77,7 +77,7 @@ jobs:
         run: docker build -t sidebar-maclike - < improvements/claude-sidebar/tests/mac-like.Dockerfile
       - name: Sidebar
         id: sidebar
-        timeout-minutes: 5
+        timeout-minutes: 12
         run: docker run --rm --init -v "$PWD:/repo:ro" sidebar-maclike python3 /repo/improvements/claude-sidebar/tests/run.py
       - name: Look
         id: look
