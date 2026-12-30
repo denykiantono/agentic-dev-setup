@@ -1,163 +1,492 @@
 # Claude sidebar
 
-**The problem:** with many Claude Code conversations spread over tmux sessions and tabs, it is hard to see which one is waiting for you, which one is done, and where you are.
+**The problem:** you run several Claude Code sessions at once, spread over the tabs of tmux. (tmux is a program that keeps terminal tabs running, also when you close the window.) You cannot see which Claude waits for an answer, which one is done and which one still works, so one waits for you unseen while you look through the others.
 
-**What it does:** a list on the left of the terminal, always visible, showing every session, tab and Claude with its status. It opens by itself with Ghostty. It also sends a notification when a Claude needs you or finishes while you are in another app.
+**What it does:** it puts a list at the left of your terminal that is always there. For every Claude it says what it is doing, what it needs from you, and since when. It also keeps what a Claude left for you after its tab is closed, and notifies you when you are in another app.
+
+```sh
+python3 improvements/claude-sidebar/tests/demo.py    # look at it first, with made-up Claudes: see "Trying it without installing"
+./install claude-sidebar                             # install it, or update it
+```
+
+After installing, quit Ghostty completely and open it again: the sidebar opens by itself. In any other terminal, type `claude-sidebar` each time you want it.
+
+A few words that this page uses:
+
+- **Session, tab, pane:** tmux calls a group of tabs a *session* and a tab a *window*. A *pane* is one part of a tab that you split. The list shows a session as a project, with its tabs under it.
+- **Prefix:** the key that you press before a tmux key. It is `Ctrl-b`, unless you chose another. This page writes `Ctrl-b`; the last rows of the list name yours. `Ctrl-b a` means: press Ctrl-b, let go, press a.
+- **Hook:** a command that Claude Code runs by itself when something happens, for example when it finishes. This is how the list knows.
 
 ## What you see
 
+**The bar across the top** of the window has the names of the three views, how many things wait in For you, how many Claudes need you and how many work, how much is to check, and, where there is room, the date and the time. Click a name to open that view.
+
+**Overview** sorts by who needs you:
+
 ```
- Needs you 1        Finished 1       how many there are of each status
-                    Working 1
+Overview  List   For you 8
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+  █       Needs you permission
+  █▐▛███▜▌ retry-webhooks      2m
+  ▀▜█████▛ Allow the edit to
+    ▌▌ ▐▐  config/retry.yml?
+ “retry failed webhooks three
+ times, then give up”
+ webshop-api
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ For you ────────────────────────
+ ask   Say when it may go live
+       signup-form
+ check Dark mode for the portal
+       dark-mode · tab closed
+ 1 more to check below · 2 notes
+ 2 of your own · 1 waiting above
 
- webshop                             a session, with its tabs below it
- ▌ 1 checkout                        a card: the tab first,
- ▌  Needs you             for 3m     then its status, and how long already,
- ▌ Fix the total in the checkout     then what the conversation is about,
- ▌ Should the discount be taken      then the question, or the start of
- ▌ off before the gift card?         the answer
-   2 server                          a tab without a Claude
+ ▗▀▀▀▀▀▖   Finished · not checked
+ ▟▙███▟▙██ signup-form         4m
+ ▝▛▛▀▜▜▘▀▀ 4 files  +120 −31
+ “check the email before the form
+ is sent”
 
- Ctrl-a u goes to Needs you          where that key takes you now
- Ctrl-a Space menu
- View  Map  Urgent
+ ▐█▜█▜ ━━█ Working · 2 of 5 done
+ ▜████▀━██ checkout-tests here 9m
+ ▜▀▀▀▀▀▀▀▛ reading the test files
+ “add tests for refunds and
+ partial captures”
+
+ ▐█▜█▜ ━━━ Working · 4 of 6 done
+ ▜████▀━██ changelog-script   31m
+ ▜▀▀▀▀▀▀▀▛ running tests
+ “try the script on the last
+ three releases”
+
+      z z  Idle
+  ▗▀▀▀▀▀▖  architecture-       3d
+ ▝▜▆███▆▛▘ overview-page
+ “one page that explains the
+ services”
+
+ n next who needs you
+ v next view  f whole window
 ```
 
-| On screen | Meaning |
-| --- | --- |
-| Blue card or tab with "here" | The tab you are in. Nothing else is ever blue. |
-| Orange card, **Needs you** | It is waiting for a permission, an answer or a plan review, or it stopped on an error. After ten minutes the time turns orange and bold too. |
-| Green card, **Finished** | It is done and you have not looked yet. The card lights up once when this happens, or when you come back to the window. |
-| Grey card, **Your turn** in blue-green | You have seen the answer, or you stopped it yourself. It stays like this until you send a message or dismiss it. |
-| Dark card with moving bars, **Working** in purple | It is busy. With room to spare the card also says what you asked, or that something still runs in the background. |
-| One grey line, **Idle** | You dismissed it, or have not asked it anything yet |
-| A light block at the left edge of a card or line | Selected with the keyboard. A selected card opens up, to show more of the question or answer. |
+From the top down: who needs you, then what is in For you, then what is finished and not checked, then who is paused or works, and then the rest. A row names the tab, says how long the status has lasted, and has your last request in quotes. The small figure beside it shows the status too: it raises an arm when it needs you, holds out a sheet when it is finished, sits at a laptop while it works, sits beside an hourglass while it is paused, and sleeps when it is idle.
 
-- **At the top**, Needs you, Finished, Your turn and Working each have a fixed place. One that nobody has is left out. Click a count to go to the Claude that has had that status longest.
-- **When the list is longer than the window**, its first and last line say what is out of sight, in the colour of the most urgent one there: `↓ Needs you 2, below`. When you go to a tab that is out of sight, the list scrolls to it.
-- **At the bottom** you read where `Ctrl-a` `u` takes you, when somebody waits elsewhere, and how to open the [menu](../claude-menu/README.md). Without the menu that line names the key for the list.
-- **Map** lists everything in a fixed order. **Urgent** puts whoever needs you first, in the order of the shortcut below. Click their names at the bottom, or press `v`, to switch.
-- **A tab that you did not name** shows the title of its conversation instead of a word like zsh.
+| Word | Colour | Meaning |
+| --- | --- | --- |
+| **Needs you** | orange | It waits for a permission or an answer, or it stopped on an error. You read the whole question, or up to eight lines of the command, except where the window is too low. |
+| **Finished** | green | It is done and you have not checked its work. It stays Finished until you say so with `x`. Looking at the answer is not enough. |
+| **Working** | purple | It is busy. The list says what it is doing, such as `running tests`. |
+| **Paused** | yellow | It reached a usage limit and goes on by itself. The list says when, or `end not known`. |
+| **Your turn** | teal | You checked its work, or you stopped it yourself. After 12 hours it becomes Idle. |
+| **Idle** | grey | Nothing is asked of it. |
 
-## Keys
+`status not known` stands with a Claude that was already open when you installed the sidebar. It gets a status with its next message.
 
-`Ctrl-a` below stands for your own tmux prefix. Plain tmux uses `Ctrl-b`.
+**Blue only ever means "you are here"**, and that is also the word `here`: the tab that is in front of you.
+
+Yellow words are a warning: `quiet for 12m` when a busy Claude has shown no sign of life for ten minutes or more, and `same folder as …` when two busy Claudes change files in one folder.
+
+**List** has every session with its tabs, always in the same order, also the tabs without a Claude. Each Claude has its tab number, its name, its status and since when. Up to six Claudes get a card with more about them.
+
+**For you** has what waits for you, also from tabs that you have closed. See [below](#for-you).
+
+**The whole window:** press `f` in the list, and every Claude gets a desk. `f` again makes it the sidebar. The desks need a window of 90 columns and 11 rows or more. From 110 columns on, For you stands at the right:
+
+```
+Overview  List   For you 8        1 needs you   2 working   2 to check                    Tue 12 Jan  09:44
+
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  To check ──────────────────────────── 2
+     █             webshop-api        customer-portal-frontend    │  Dark mode for the portal             1h
+     █▐▛███▜▌ Needs you           ▗▀▀▀▀▀▖    Finished     4m    │  not checked · 11 files +340 −85
+     ▀▜█████▛  2 retry-     2m      ▟▙███▟▙██  2 signup-form      │  dark-mode · tab closed, kept here
+       ▌▌ ▐▐     webhooks           ▝▛▛▀▜▜▘▀▀  not checked        │
+    Allow the edit to               4 files  +120 −31             │  1 on its desk, at the left
+    config/retry.yml?               “check the email before       │
+    “retry failed webhooks…”        the form is sent”             │  Left for you ──────────────────────── 3
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │  ask   Say when it may go live        4m
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │        signup-form
+                   webshop-api                       docs-site    │
+    ▐█▜█▜ ━━━  Working here 9m      ▐█▜█▜ ▄▄█  Working     31m    │  note  The error messages are only in 4m
+    ▜████▀━██  1 checkout-          ▜████▀███  2 changelog-       │        English
+    ▜▀▀▀▀▀▀▀▛    tests              ▜▀▀▀▀▀▀▀▛    script           │        signup-form
+    2 of 5 done                     4 of 6 done                   │
+    reading the test files          running tests                 │  note  Try the new retry settings on  1h
+    “add tests for refunds…”        “try the script on the…”      │        staging
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │        retry-settings
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄                                  │        conversation ended, kept here
+       docs-site · branch main                                    │
+         z z   Idle         3d                                    │  Your notes ────────────────────────── 2
+     ▗▀▀▀▀▀▖   1 architecture-                                    │  Ask Sam about the staging         today
+    ▝▜▆███▆▛▘    overview-page                                    │  database
+    “one page that explains                                       │  ↓ 1 more, in For you
+    the services”                                                 │
+                                                                  │
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                                  │  Usage ─────────────────────────────────
+                                                                  │  5 hours  ━━━━━━━━━━━━━━━━━━━━━━━━   15%
+                                                                  │           starts again at 13:50
+                                                                  │  week     ━━━━━━━━━━━━━━━━━━━━━━━━   33%
+
+  f back to the sidebar   n next who needs you   t note   v next view
+```
+
+**When all of them are idle**, the Overview says `Nothing needs you.` and what happened yesterday: how many finished, how many you checked, and how long they waited for you.
+
+With [the look](../look/README.md) installed, the Overview also shows your usage limits: when 90% of the five hours is used, or when there is room to spare.
+
+## When there is little room
+
+A small window makes the list say less, in this order:
+
+1. Idle and Your turn lose their figure. Then the second lines of requests go, and then the second rows of long names.
+2. What is in For you is counted instead of written out.
+3. Finished loses its figure.
+4. Working and Paused lose theirs.
+5. The part For you goes. Its number stays at the top.
+6. The list scrolls. `↑ 2 need you, above` and `↓ 3 Claudes below` say who is out of sight.
+
+**A Claude that needs you never vanishes.** It keeps its card, with the figure and the whole question. Where the lower edge would cut that card, you get a short form without the figure: its name, the time, and as much of the question as fits. Where that does not fit either, it is counted: `↓ 1 needs you, 8 more below`.
+
+The List first shortens the requests to one line, then leaves out the free rows between projects, and then scrolls.
+
+## Keys and mouse
+
+These keys work anywhere in your tmux:
 
 | Key | What it does |
 | --- | --- |
-| `Ctrl-a` then `u` | Go to who is **up next**: needs you, then Finished, then Your turn, and the longest wait first. Press it again for the next one; everybody gets one turn before it starts again. Works while the sidebar is hidden too. |
-| `Ctrl-a` then `a` | Move the keyboard to the sidebar, on whoever needs you. Again to go back. |
-| `Ctrl+Shift+S` | Hide or show the sidebar |
+| `Ctrl-b a` | Brings the keyboard to the list: to the Claude that has needed you longest, else to the one that finished first, else to where you are. In the list, `a` or `Esc` brings it back. |
+| `Ctrl-b u` | Goes to who is **up next**, also while the list is hidden: first who needs you, then who finished, then whose turn is yours, and the longest wait first. Press it again for the next one. |
 
-The keys you know from a browser work on your tabs, in Ghostty:
+In Ghostty you also get these:
 
 | Key | What it does |
 | --- | --- |
+| `Ctrl+Shift+S` | Hides or shows the list |
 | `Ctrl+Shift+T` | New tab, in the folder you are in |
 | `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next tab, previous tab |
-| `Alt+1` to `Alt+9` | The tab with that number in this session. Not on a Mac. |
+| `Alt+1` to `Alt+9` | The tab with that number. Not on a Mac, where Option and a number type a sign on many keyboards. |
 
-With the keyboard in the sidebar:
+If you already use one of these keys for something else, `./install claude-sidebar --dry-run` says so before anything changes. The line that comes last in the settings file wins, and yours is back when you uninstall.
 
-| Key | What it does |
-| --- | --- |
-| Arrows or `j` `k`, `Tab`, `Shift+Tab` | Move by row, or by session |
-| `Enter` / `Esc` | Open / go back |
-| `u` | Up next, the same as the shortcut |
-| `d` | Dismiss a Claude you are done with: it becomes Idle. `d` again brings it back. In Urgent the next one is selected, so you can clear several in a row. |
-| `c` | New Claude in a new tab, in the folder of that session |
-| `n` | New session, in the folder you are in. With Claude menu installed you then choose a Claude for its first tab, as from the menu. |
-| `r` `x` | Rename, close. Closing always asks first. With Claude menu installed, a name is asked in a box in the middle of the window. |
-| `v` | Switch between Map and Urgent |
+These work while the keyboard is in the list. Then one row is marked and opened, and the last rows name the keys that fit it. While the keyboard is somewhere else, those rows are grey, and the row above them says how to get to the list: `Ctrl-b a  keys to this list`. With the [Claude menu](../claude-menu/README.md) installed it says `Ctrl-b Space  menu`.
 
-With the mouse: click opens, right-click closes.
+| Key | Overview, List and For you | The whole window |
+| --- | --- | --- |
+| arrows, `j`, `k` | To another row | Scrolls the desks |
+| `Tab`, `Shift+Tab` | To the next project, or the one before. Only in the List. | Nothing |
+| `Enter` | Opens the tab of this row. For something from a tab that is gone it says so. | Nothing; click a desk |
+| `n` | Goes to the next Claude that needs you, the longest wait first | The same |
+| `u` | Goes to who is up next, as `Ctrl-b u` does | The same |
+| `d` | Shows what is different in the files since your request, in a box over your page. `q` usually closes it: the box is the program with which your Git shows long texts. | Nothing |
+| `x` | Done with it. See below. | Nothing |
+| `X` | Closes the tab, or the pane when the tab is split. It asks first, and only `y` closes. | Nothing |
+| `c` | Starts a Claude in a new tab, in the folder of that session | The same, for the session you are in |
+| `s` | Makes a new session, in the folder you are in, and asks for its name | The same |
+| `r` | Renames the tab | Nothing |
+| `t` | Starts a note of your own. `Enter` keeps it, `Esc` drops it. | The same |
+| `v` | Next view: Overview, List, For you | The sidebar again, on the List |
+| `f` | The whole window | The sidebar again |
+| `Esc`, `a`, `q`, `Ctrl+C` | Back to your page | The sidebar again, and back to your page |
+
+What `x` does depends on the row:
+
+- **Finished work** is now checked, and its Claude becomes Your turn.
+- **Something a Claude left for you, or a note of yours,** is closed.
+- **Any other Claude** is put away: it leaves the Overview and comes back by itself when it needs you. One that needs you now cannot be put away. `2 put away` in the last row counts them; click it to open the List, where they keep their place. `x` on one there brings it back.
+
+While you type a note, `Backspace` works as usual, `Alt+Backspace` removes a word and `Ctrl+U` clears the line. A note has room for 200 letters.
+
+**With the mouse:** a click on a Claude, a tab or a desk opens it, and the keyboard goes to your page. A right-click closes, and asks first. The wheel scrolls. You can also click the names of the views, the keys in the last rows, and `y close it` or `n keep it` under a question.
+
+**In a terminal of its own**, `claude-sidebar list` shows only the list. There `q` or `Ctrl+C` ends it, and `f` only tells you that the width decides: from 90 columns on you get the desks.
+
+## For you
+
+This view keeps what waits for you, so that you can close a tab without losing it:
+
+- **who needs you now**, at the top;
+- **To check:** work that finished and that you have not checked, with how much changed. When you close its tab it stays here: `tab closed, kept here`;
+- **Left for you:** what a Claude wants you to do (`ask`) or to read (`note`). This is off until you switch it on, see below;
+- **Your notes:** type one with `t`. If its last word is `today` or `tomorrow`, that becomes the day it is for.
+
+`x` closes the row that you are on. The number at `For you` counts all four together. Where there is room, the last row counts what you checked and closed today: `3 done today`.
+
+**What a Claude leaves for you.** With `claude-sidebar set for_you on`, each Claude is told, when its session starts, to end an answer that leaves something for you with the line `For you:` and then lines with `- ask:` or `- note:`. The list collects those lines. Claude is told again after a conversation was shortened, because it forgets it then. This adds a few sentences to every conversation, and so it is off by default. A conversation that is already open does not know it yet.
+
+**How long it is kept:** what came from a Claude goes after 14 days, and so do the counts per day (finished, checked, closed, and how long Claudes waited for you). Your own notes stay until you close them.
 
 ## Leaving and coming back
 
-- **Closing the Ghostty window** only closes the view, so Ghostty does not ask. Your tabs and Claudes keep running, and are there when you open Ghostty again. Only a program that you started outside tmux ends with the window.
-- **Leaving tmux** (`Ctrl-a` then `d`) ends in a plain shell. It says what keeps running, and that typing `claude-sidebar` brings you back. In that shell the browser keys type a few stray characters.
-- **Closing the last tab** of a session shows another session. After the very last one you are in a plain shell.
+Closing the window does not stop anything. Your tabs and Claudes run on, and are there when you open the terminal again. Leaving tmux (`Ctrl-b d`) says what keeps running, and that `claude-sidebar` brings you back. Closing the last tab of a session shows another session.
 
-## Notifications
+After a break of 15 minutes or more the Overview starts with `While you were away`, how long that was, and who changed in the meantime. Who did not change stands under `No change`. The heading goes when you open a Claude from the list, press `Esc` in it, or after ten minutes.
 
-You get one when a Claude needs you or finishes while you are in another app. It gives the title of the conversation, and the question or the start of the answer. What happened more than 30 seconds ago, for example before a restart, is not announced again.
+The row that the keyboard is on is opened, so that you can go on without reading the whole conversation:
 
-**On Ubuntu with Ghostty from the snap** they need one extra file, which the installer adds: `~/.local/share/applications/com.mitchellh.ghostty.desktop`. GNOME drops a notification from an app whose name it cannot look up. Ghostty calls itself `com.mitchellh.ghostty`, but the snap describes it as `ghostty_ghostty`. The file only connects the two: you get no second icon. It is not written when GNOME already finds a file with that name, and uninstalling removes it only if it is ours.
+```
+Overview  List   For you 9
 
-## How it works
+ While you were away · 1h 10m ───
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+  █       Needs you question
+  █▐▛███▜▌ retry-webhooks     50m
+  ▀▜█████▛ Which queue for the
+    ▌▌ ▐▐  retries?
+ “retry failed webhooks three…”
+ webshop-api
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ ▗▀▀▀▀▀▖   Finished · not checked
+ ▟▙███▟▙██ signup-form         1h
+ ▝▛▛▀▜▜▘▀▀ 4 files  +120 −31
 
-- **Status:** Claude Code hooks call `claude-sidebar hook`, which stores the status on Claude's own tmux split, as `@claude_state` and other `@claude_` options. It disappears when the split does. What changes with every tool, such as what a Claude is doing now, is in a small file per split below `~/.local/state/claude-sidebar`, only for you to read: tmux draws every window again when an option is set. The hooks of one Claude take turns, so two events of the same moment do not undo each other. Uninstalling removes that folder.
-- **What outlives a tab:** in the same folder, one file `for-you.json` for each tmux server, only for you to read. It holds the work that finished and that you have not checked, with the size of the change, the last request and answer of each conversation, your own notes, and a few counts per day. What came from a Claude goes by itself after 14 days, also that of a tmux server you no longer use: a list looks for those when it starts. Your notes stay until you close them, or until you uninstall: that deletes this file and your settings for good, without a copy in the backups. A conversation that you open again in another tab gets its last request and answer back from it. Nothing on screen shows the rest yet.
-- **The size of a change** is what is different in the whole checkout since your request, or since you last checked its work, so your own edits and those of another Claude in the same folder count too. The program asks Git, beside Claude, which does not wait for it: at your request it notes the files as they are, through a copy of Git's index, and at the finish it counts from there. What you had staged, and your stashes, stay as they are. The files as they were are kept in the repository's own store, which Git cleans by itself. There is no size outside Git, after a change of branch, with more than 200 files that Git does not know, or when Git needs more than 10 seconds.
-- **What a hook costs:** about 60 ms for each event, the middle of 15 runs, 61 to 63 at different moments (29 Dec 2026, Ubuntu, tmux 3.4). The one before each tool runs beside Claude, which does not wait for it. The hooks of one Claude take turns, but the tools of its helpers do not wait for each other.
-- **The frame:** the sidebar runs in a second, bare tmux wrapped around yours. Closing the window only detaches, so your sessions keep running.
-- **"Here" follows you at once:** three tmux hooks, in place 90 of `session-window-changed`, `client-session-changed` and `window-pane-changed`, call `claude-sidebar poke`, and every open list looks again. Without them the list looks once a second. Hooks of your own on the same events stay, if you give them a number or use `set-hook -ga`; a plain `set-hook -g` below ours replaces ours.
-- **The browser keys** have two halves. Ghostty turns the key into the bytes that a terminal sends for it, and tmux binds what arrives. Install both, or neither. For `Ctrl+Shift+T`, `Ctrl+Tab` and `Ctrl+Shift+Tab` those bytes are the long form of a key, which names every key that is held. The frame passes them on to your tmux, and with a newer tmux (seen with 3.8a) it keeps the long form of `Ctrl+Shift+T` and `Ctrl+Shift+Tab` only when your tmux has asked for it. So the sidebar turns `extended-keys` on, the tmux setting that asks, unless you set it to `always` yourself. For programs inside tmux this means that one that asks for the long form gets it, for example to tell Shift+Enter from Enter. Nothing changes for a program that does not ask.
-- **Files:** `claude-sidebar` is the whole program: Python, no packages to install. `install.py` adds the lines from `tmux.conf` and `ghostty.conf` to your settings, the hooks to `~/.claude/settings.json`, and the notification file.
-- **After an update** in a running tmux: `claude-sidebar reload` first, then `tmux source-file ~/.tmux.conf`. A list that still runs the old program does not know the poke. Then close the Ghostty window (on a Mac, quit Ghostty) and open it again; your tabs keep running. With tmux 3.8a, `Ctrl+Shift+T` and `Ctrl+Shift+Tab` did nothing after the setting `extended-keys` was turned on in a running tmux, until the window was opened again.
+ You asked check the email before
+           the form is sent
+ It did    Done. The form now
+           checks the email befo…
+ Open      Say when it may go
+           live
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ Finished  changelog-script   22m
+   not checked  1 file +18 −4
+   “try the script on the last…”
 
-For other programs:
+ Working   checkout-tests here 1h
+   running tests · 4 of 5
+   “add tests for refunds and…”
 
-| Command | What it does |
-| --- | --- |
-| `claude-sidebar watch` | Prints the list as a line of JSON whenever it changes. Work that you have checked, and a Claude that you put away, are idle there. The [top bar](../claude-topbar/README.md) uses it. |
-| `claude-sidebar go ID` | Shows the Claude with this id from that list |
-| `claude-sidebar next --say [CLIENT]` | Prints who the shortcut would open, and opens nothing: one line with status (`needs`, `done` or `turn`), session, tab number, tab name and title, with a tab character between them. Nothing when nobody waits elsewhere. The [menu](../claude-menu/README.md) uses it. |
-| `claude-sidebar tab N [CLIENT]` | Opens tab N of the session you are in, or says that there is none |
 
-`CLIENT` is tmux's `#{client_tty}`; without it they take the window you used last. The last two are a contract: they always end well and never print an error, so change them only together with who uses them.
+ ↓ 1 Claude below
+
+ n next who needs you  d changes
+ x checked  f whole window
+```
+
+`You asked` is your last request, `It did` is the start of its answer, and `Open` is what it left for you.
+
+## Notifications and the window title
+
+You get a notification when a Claude needs you or finishes **while you are in another app**. It has the title of the conversation, and the question or the start of the answer. What happened more than 30 seconds ago is not announced, for example after a restart.
+
+**Notifications arrive in Ghostty.** The sidebar sends them with a code that Ghostty turns into a notification, so do not count on them in another terminal. On a Mac, allow Ghostty to notify you in System Settings. On Ubuntu with Ghostty from the snap, the installer adds one small file, because GNOME otherwise drops them: it looks up Ghostty under a name that the snap does not use.
+
+The title of the window tells it too: `Needs you: …`, `3 Claudes need you`, `Finished: …`, or else the name of your session.
 
 ## Settings
 
-`claude-sidebar set` shows them, `claude-sidebar set NAME` shows one with what it can be, and `claude-sidebar set NAME VALUE` changes it. They are in `~/.config/claude-sidebar/settings`, which you can also change by hand. A wrong value counts as no choice. Uninstalling removes the file, without a copy in the backups.
+```sh
+claude-sidebar set                  # show them all, each with what it can be
+claude-sidebar set theme light      # change one; an open list follows at once
+```
 
-| Name | Values, the usual one first | What it does |
+They are in `~/.config/claude-sidebar/settings`, one `name = value` on a line, which you can also edit yourself. A value that is not in this table counts as no choice.
+
+| Name | Values, the default first | What it does |
 | --- | --- | --- |
-| `for_you` | `off`, `on` | With `on`, each Claude is told to end an answer with a list of what it leaves for you, when there is something. Those lines are kept apart from the answer once it has finished; while helpers still run they stay in it. It costs a few sentences of context in every conversation. |
-| `theme`, `motion`, `round_labels` | `dark` `light` `plain` `none`; `lively` `calm` `still`; `yes` `no` | For the new look. Today's look does not use them yet. `NO_COLOR` counts as `none` as long as you have not chosen a theme. |
+| `theme` | `dark`, `light`, `plain`, `none` | The colours. `plain` uses the 16 colours of your own terminal and no filled areas. `none` uses no colour at all. With the variable `NO_COLOR` set you also get `none`, unless you chose a theme here. |
+| `motion` | `lively`, `calm`, `still` | How much the figures move. `still` stops all of it. |
+| `ends` | `auto`, `round`, `square` | The ends of the coloured labels, such as Needs you. See below. |
+| `for_you` | `off`, `on` | Whether each Claude is told to leave you a list. See [For you](#for-you). |
+
+**Round ends.** Round ends are two special signs that not every terminal can draw. `auto` uses them in Ghostty, kitty, WezTerm, iTerm2 and the terminal of GNOME, and square ends everywhere else. If you see two wrong letters at the ends of a label, set `ends = square`. An iTerm2 older than 3.5.0 needs that.
+
+**Light.** `light` changes only the sidebar. The bar at the bottom from the look, and the Claude menu, stay dark, so together they make a mixed screen.
+
+## What it knows and what it cannot know
+
+Everything in the list comes from Claude Code, tmux or Git. No model writes a summary, so some things are less than you may expect:
+
+- **`It did` and `Open` are not summaries.** They are the start of the answer, and the lines that a Claude left for you. While it works, `It did` has its finished steps, or something like `edited 3 files, ran 2 commands`.
+- **Steps such as `2 of 5`** are there only when that Claude keeps a task list. Many conversations have none.
+- **The size, such as `4 files +120 −31`, is the change of the whole folder since your request,** or since you last checked. Your own edits count too, and so do those of another Claude in the same folder. Then the row says `same folder as` and names it. There is no size outside Git, after a change of branch, with more than 200 files that Git does not know, or when Git takes longer than ten seconds.
+- **Paused** is shown only while Claude Code itself says at the bottom of its screen that it waits for the limit and goes on. Any other stop at a limit is Needs you, so that nobody waits unseen.
+- **The request in quotes is sometimes not yours.** A message from another session, or a report of a helper, can stand there, because Claude Code does not say who wrote it. A turn that a Claude planned for itself is kept apart, so that it does not look like something you asked.
+- **A plan that Claude Code shows in its own sidebar** is not seen as Needs you.
+- **`Context`** and the usage limits come from the status line of [the look](../look/README.md). Without it they are not shown. `Context` is there only when you have a single Claude.
+
+## How it works
+
+- **The hook:** Claude Code runs `claude-sidebar hook` when something happens. That stores the status on the pane of that Claude, as tmux options that start with `@claude_`, and what it is doing in a small file. When the pane is gone, so is its status. Claude does not wait for the hook that runs before each tool; for the others it does.
+- **The list:** `claude-sidebar list` looks at tmux once a second and draws. When you switch tabs, tmux tells it to look at once.
+- **Two files:** `claude-sidebar` is the program. `claude-sidebar-views.py` next to it draws everything. They need the same version, and the installer puts both in `~/.local/bin`. When they do not fit together the list says `Update not complete. Run the installer again.`
+- **What is kept:** `~/.local/state/claude-sidebar`, with a folder for each tmux server and in it `for-you.json`. Only you can read it. It has short texts of your requests and of the answers. Uninstalling deletes it, and your settings, for good.
+- **The frame:** the sidebar is a second tmux around yours, with your page at the right. Closing the window only closes the view. Between the list and your page one column is left: tmux needs it for the line between two panes.
+- **The changes:** at your request the program notes what the files are like, through a copy of Git's index. What you had staged stays as it is. The noted files are kept in the repository's own store, which Git cleans by itself.
+- **The browser keys** have two halves: Ghostty sends a code for the key, and tmux acts on it. So that `Ctrl+Shift+T` and `Ctrl+Shift+Tab` also arrive with a newer tmux, the installer switches on `extended-keys`, a tmux setting, where it is off.
+- **What the installer changes:** it adds lines to your settings of tmux and Ghostty, and hooks to the settings of Claude Code: in `~/.claude`, or in the folder that `CLAUDE_CONFIG_DIR` names. If you use that variable, also have it set when you uninstall. Every file is copied to the backups first.
+- **After an update:** `claude-sidebar reload` starts the open lists again, and `tmux source-file ~/.tmux.conf` loads the keys. Then close the window (on a Mac, quit Ghostty) and open it again.
+
+For scripts, and for the other parts of this kit:
+
+| Command | What it does |
+| --- | --- |
+| `claude-sidebar watch` | Prints the list as a line of JSON whenever it changes. The [top bar](../claude-topbar/README.md) uses it. |
+| `claude-sidebar go ID` | Shows the Claude with this id from that list |
+| `claude-sidebar next --say [CLIENT]` | Prints who is up next, and opens nothing: status (`needs`, `done` or `turn`), session, tab number, tab name and title, with a tab character between them |
+| `claude-sidebar tab N [CLIENT]` | Opens tab N of the session you are in |
+| `claude-sidebar draw` | Draws the list once from a moment, which is JSON on stdin. It reads nothing else and changes nothing. |
+
+`CLIENT` is what tmux calls `#{client_tty}`; without it they take the window that you used last. `next --say` and `tab` always end well and print no error, because the menu and the keys rely on that.
+
+`claude-sidebar draw --help` lists its options: the view, the size, the look, the movement, the row that the keyboard is on, and only words without colours. The pictures on this page were made with it:
+
+```sh
+cd improvements/claude-sidebar
+python3 claude-sidebar draw --view overview --size 34x44 --text < tests/moments/ordinary.json
+python3 claude-sidebar draw --view wide --size 110x34 --text < tests/moments/ordinary.json
+python3 claude-sidebar draw --view overview --size 34x36 --cursor %4 --text < tests/moments/back.json
+```
 
 ## Why it is the way it is
 
-- **A fixed sidebar, not a popup:** a popup is easily forgotten.
-- **Closing asks in the sidebar, not in the box of Claude menu:** the question stays next to the list, and the keyboard too, so you can close several in a row.
-- **Words plus colour, never icons alone:** icons were not clear enough.
-- **The tab comes first on a card:** it is the name you chose and the one tmux's bar shows. It used to stand small at the bottom, cut to a few letters.
-- **Blue only means "you are here":** it used to mean Working and the selected view as well, which hid the current tab.
-- **Cards are filled, and calm where nothing is asked of you:** orange and green are the fills that call you. Colours fade to grey on the right, so text stays easy to read.
-- **No white block for the selection:** it was the brightest thing on the screen, and hid the colour of the status. A light block in the margin says the same, and the selected card opens up in place instead of being repeated below the list.
-- **No hook matcher names `ExitPlanMode`:** that switches off Claude's own plan screen. `PermissionRequest` already covers it.
-- **Looking at an answer does not make it Idle:** that is how finished ones got lost. "Your turn" is stored as `@claude_seen`, next to the state and not in it, because older versions stop on a state they do not know. It holds the time of the answer you saw, so it can never hide a newer one.
-- **Cards take the room there is:** in a tall window they have space around them and show more of a question or answer. When it gets full they shrink in steps, down to one line for each Claude, and only then does the list scroll. A fixed short list looked cramped while half the window was empty.
-- **Only who is busy or waits gets a card:** idle ones and tabs without a Claude are one quiet line, so the cards stand out.
-- **The list does not move when you switch tabs:** "here" takes the place of the time, and a card keeps its size.
-- **The shortcut remembers who had a turn, not a place in the list:** opening a finished one changes its place.
-- **`u` and not `g`:** tmux 3.8 uses `g` itself.
-- **A notification file instead of another way to notify:** Ghostty sends the notification itself, so a click on it can bring you back to its window.
-- **On Linux, Ghostty's own keys for a new tab and for a split are taken over or switched off:** such a tab or split would open without the sidebar, and nothing in it survives closing the window. On a Mac its Cmd keys for them are left as they are.
-- **No Alt and a number on a Mac:** on many keyboards there Option and a number type brackets and other signs.
-- **Only lines that changed are redrawn:** the bars move ten times a second, and that should cost next to nothing.
-- **The end of the screen is read after a permission request:** Claude sends no event when you approve something.
-- **The Ghostty line is wrapped in `sh -c '…'`:** a Mac puts `exec` in front of it, which would drop everything after the first `;` and close the window when you detach.
+- **A fixed list, not a popup:** a popup is easily forgotten.
+- **Words with every colour and figure:** you do not have to learn what an icon means.
+- **Finished until you check it, not until you see it:** an answer that you only glanced at is easily lost.
+- **Closing asks in the list itself:** the question stays beside the row it is about.
+- **`u` and not `g` for up next:** tmux 3.8 uses `g` itself.
+- **No hook names the tool `ExitPlanMode`:** that would switch off Claude's own screen for plans.
+- **Ghostty's own keys for a new tab and a split are taken over on Linux:** such a tab would open without the sidebar, and what runs in it would end with the window.
+
+## Trying it without installing
+
+```sh
+python3 improvements/claude-sidebar/tests/demo.py                           # an ordinary moment, for 30 seconds
+python3 improvements/claude-sidebar/tests/demo.py busy --seconds 0          # twelve Claudes, until you end it
+python3 improvements/claude-sidebar/tests/demo.py --set theme=light --set motion=calm
+```
+
+This shows the real list at work, in the terminal you are in, with small stand-ins in place of Claudes. No Claude is started. The moments are `ordinary`, `busy`, `one`, `quiet`, `limit` and `back`; `demo.py list` prints them. `--seconds N` says how long it stays, and 0 means until you end it. `--set NAME=VALUE` gives it a setting from the table above.
+
+It makes a home folder of its own below `/tmp` and starts a tmux of its own there, so nothing of yours is touched. In it, `Ctrl-b a` brings the keyboard to the list. To end it, press `Esc`, then `Ctrl-b` and `q`. At the end it removes everything it made and says so. On a slow computer a folder `/tmp/sidebar-demo-…` was once left behind; you can delete it. It needs Python 3.9, tmux and Git.
+
+## Known limits
+
+- A row can move by one column or one row when `9m` becomes `10m`, because the longer time needs the room.
+- In a low window, the one row that can be spared goes to the free row above the keys at the bottom. A name that is too long then stays cut.
+- Some vowel signs of Indian scripts are measured one column wrong. Two versions of tmux do not agree on their width, so in such a row the time can stand a little to the left.
+- A list whose window was closed ends by itself, after 13 seconds at the latest.
+- Two tmux servers have two lists, and a note in one is not in the other.
+- Nobody has tried it in a real window on a Mac, or with another agent than Claude Code.
 
 ## Requirements
 
-tmux 3.4, Python 3.9 at `/usr/bin/python3`, Claude Code 2.1.353, and Ghostty 1.3 for the automatic opening. `install.py check` tests for these.
+- **tmux 3.4 or newer.**
+- **Python 3.9 or newer.** The installer writes the path of one into the first line of the program: the one that is already named there, else `/usr/bin/python3`, else the first `python3` that is not in a virtual environment and has no space in its path.
+- **Claude Code 2.1.353 or newer.** Without it the list stays empty.
+- **Ghostty 1.3 or newer**, if you use Ghostty. Without it the sidebar does not open by itself, and there are no notifications yet.
+- **`~/.local/bin` on your PATH**, so that you can type `claude-sidebar`.
+
+`./install check` tests all of these and says how to mend what is missing.
+
+## Tested on
+
+| Where | The sidebar's checks | When |
+| --- | --- | --- |
+| A laptop with Ubuntu 24.04, tmux 3.4, Python 3.12 | 1617 pass | 30 Dec 2026 |
+| The container `tests/mac-like.Dockerfile`: tmux 3.8a, Python 3.9 | 1612 pass. The others cannot be done there, because something that they need is missing or in another place. | 30 Dec 2026 |
+| GitHub's Ubuntu 24.04, tmux 3.4, Python 3.12 | All pass (commit 683c9ba). An hour earlier that day, at 059b352, there were 1593. | 30 Dec 2026 |
+| GitHub's container with the newer tmux | All pass (commit 683c9ba). At 059b352 there were 1590. | 30 Dec 2026 |
+| GitHub's Mac: macOS 26 on Apple's own chip, tmux 3.8a, Python 3.9.6 | 1588 pass, **3 fail** (commit 683c9ba): three of the group `demo`: `those keys end it from the whole window too`, `--set gives the list a setting before it starts: the light look, and round label ends` and `and after Ctrl-b, a the key f shows the whole window there`. See the next section. | 30 Dec 2026 |
+
+GitHub's computers have no real terminal window and no real Claude Code. So these runs say nothing about how a real window looks, or how a real Claude Code behaves there. The numbers on GitHub are lower because the runs are older than the last checks.
+
+## Open on a Mac
+
+This part is for the Claude that mends this on a real Mac, with the person beside it.
+
+**What fails.** Three checks of the sidebar's suite, all in the group `demo` of `tests/run.py`, on GitHub's Mac:
+
+1. `those keys end it from the whole window too`
+2. `--set gives the list a setting before it starts: the light look, and round label ends`
+3. `and after Ctrl-b, a the key f shows the whole window there`
+
+All three run `tests/demo.py` in a terminal that the check makes itself, a pseudo-terminal without a window. They press `Ctrl-b` and then `a`, and wait until the demo's own tmux says that the list has the keyboard. On GitHub's Mac it never said so. The third check shares its demo with the second. That demo then left its folder `/tmp/sidebar-demo-…` behind, and this is what the second one failed on. Everything else passes there. These three pass on Linux, also with the same version of tmux. Nobody has run the kit on a real Mac yet, so it is not known whether a person there would meet this.
+
+**What each run on GitHub's Mac showed** (all on 30 Dec 2026):
+
+| Run | What happened |
+| --- | --- |
+| e8612ef, 09:17 | Two checks pressed `f` a fixed second after `Ctrl-b a`. The whole window never came. |
+| 059b352, 16:15 | The checks waited for the demo's tmux to say that the list had the keyboard. It never did, so `f` was never pressed, and the demo ran to its own end. |
+| 683c9ba, 17:16 | The same. A demo that ended by itself after `Ctrl-b a` left its folder in `/tmp`, although it printed that everything was removed. The last rows of the list still said `Ctrl-b a  keys to this list`, which the list shows while the keyboard is elsewhere. |
+
+**What is ruled out:**
+
+- *The prefix.* The check `with --seconds 0 it stays until the key that it names` presses `Ctrl-b` and `q` in the same way, and it passes there.
+- *The key outside the demo.* In the group `manage`, the check `prefix, a moves the keyboard in, on whoever needs you` passes there. That group runs the list in a terminal made of tmux, with the prefix `Ctrl-a`. The demo runs in a bare pseudo-terminal, with the prefix `Ctrl-b`.
+- *The load of one other group.* The group `ending`, which starts hundreds of lists, has run alone since 683c9ba, and the three still fail.
+
+**What is not ruled out:**
+
+- The list gets the keyboard and gives it back at once. The checks ask several times a second and would miss that.
+- The command behind the key fails, or does not find the sidebar's window in the demo.
+- It is the pseudo-terminal of the check, and it would not happen in a real window.
+
+**How the key works.** `tmux.conf` in this folder binds it:
+
+```
+bind a run-shell -b "$HOME/.local/bin/claude-sidebar focus #{client_tty}"
+```
+
+`focus()` in `claude-sidebar` asks the tmux around the sidebar (the frame) for its panes. It takes the window in which your page has the terminal that it was given: `pane_tty` has to equal `client_tty`. There it runs `select-pane` on the pane of the list, and sends the list the sign that the keyboard came. When it finds no such window it shows `The sidebar is not open here. Run: claude-sidebar`.
+
+**What to try first:**
+
+1. Run the demo in a real window: `python3 improvements/claude-sidebar/tests/demo.py`. Press `Ctrl-b` and then `a`. When the keyboard is in the list, the row `Ctrl-b a  keys to this list` goes away and one row is marked. `f` then shows the whole window. End the demo with `Esc`, then `Ctrl-b` and `q`. After that, `ls -d /tmp/sidebar-demo-*` should find nothing. If all this works, the fault is in the check's own terminal, and the checks are what to mend.
+2. Run the group alone: `python3 improvements/claude-sidebar/tests/run.py demo`. A check that fails prints a report: what the demo's tmux said about the keyboard over time, the panes and clients of both its tmux servers, the prefix and the key as they are bound, what the list and the page showed, what the command of the key printed when the check ran it itself, and what the demo left in its folder.
+3. If the key does not work in the real window, start the demo with `--seconds 0` and ask its tmux from a second terminal what the key would see. The sockets, the files through which a tmux is reached, are in `/tmp/sidebar-demo-*/tmux-*/`. The one whose name ends in `-frame` is the tmux around the sidebar; the other is the page's. The terminal in the first answer has to be the `pane_tty` of the pane that is not the list:
+
+   ```sh
+   tmux -S PAGE_SOCKET list-clients -F '#{client_tty}'
+   tmux -S FRAME_SOCKET list-panes -a -F '#{pane_tty} #{pane_active} #{pane_start_command}'
+   ```
+
+4. For the folder that stays behind, run `ls -R /tmp/sidebar-demo-*` after such a demo. It shows what was written after the demo removed its folder. A list that was used writes the time of its last use when it ends (`keep_used()`), and on a slow computer that can come after the removal.
+
+The three checks stay in the suite, and they stay red on GitHub's Mac until this is mended.
+
+### The first real window on a Mac
+
+Nobody has seen these on a Mac yet. After `./install`, quit Ghostty completely, open it again, and look at each with the person:
+
+- **The looks:** `claude-sidebar set theme light`, then `plain`, then `dark`. The open list follows at once.
+- **The round ends of the labels:** `Needs you` on orange has a round end at both sides, and no wrong letters.
+- **The figures and their movement:** send a message to a Claude. Its figure in the Overview works at a laptop, and gets up when it finishes.
+- **The keys:** the prefix and then `a`, and then every key in the table under [Keys and mouse](#keys-and-mouse).
+- **The mouse:** a click on a Claude opens it, a right-click asks before it closes, the wheel scrolls.
+- **Notifications:** allow Ghostty to notify in System Settings. Then switch to another app, once while a Claude works until it finishes, and once until it asks for a permission.
+- **The bar across the top:** the three views, the counts, the date and the time. A click on a name opens that view.
+- **The whole window:** `f` in the list, and `f` again.
+- **Leaving and coming back:** close the window and open Ghostty again. The tabs and Claudes are still there.
 
 ## Checking it
 
+From the top of this repo:
+
 ```sh
-python3 tests/run.py              # everything, usually under a minute
-python3 tests/run.py map install  # only some groups
-python3 tests/run.py rows         # how cards share the room; no tmux, under a second
+python3 improvements/claude-sidebar/tests/run.py                  # everything
+python3 improvements/claude-sidebar/tests/run.py install store    # only some groups; a wrong name lists them all
 ```
 
-The checks simulate Claude and Ghostty, so also try both for real once: see step 6 in [CLAUDE.md](../../CLAUDE.md). Press the browser keys once too.
+It takes about two and a half minutes on a laptop, four in the container, and longer on a slow computer. Everything happens in temporary home folders, on tmux servers of its own and with a stand-in for Claude Code, so nothing of yours is touched. One group, `ending`, runs alone at the end, because it starts hundreds of lists at once.
 
-| Tested on | Result |
+The other parts of this kit have checks of their own, at `improvements/NAME/tests/run.py`. Run them one after the other:
+
+| NAME | Takes about |
 | --- | --- |
-| Ubuntu 24.04, tmux 3.4, Python 3.12 | 710 checks pass (29 Dec 2026) |
-| The same with real Claude conversations | A real Claude showed the right status in the version before the tab-first cards. With them, a real Claude read as Working and "here" in a running sidebar while it worked in the tab in front; the other statuses were not checked again |
-| Ubuntu with the real Ghostty 1.4 | It accepts the settings file. **Not yet tried by hand:** the browser keys on a real keyboard, and a notification that reaches GNOME with the extra file |
-| Linux set up like a Mac, with tmux 3.8a and Python 3.9: `tests/mac-like.Dockerfile` | 709 checks pass (29 Dec 2026). The one that is left out needs a program that is not in it. The same number passes with `-e SETUP_SYSTEM=Darwin` after `docker run`, which makes the installer set things up as on a Mac. Run it after a change to the keys, because tmux 3.8a treats two of them differently from 3.4: it calls Ctrl+Shift+Tab by another name, and it needs `extended-keys` for that key and for Ctrl+Shift+T (see "The browser keys" above). Until both were corrected on 27 Dec 2026, Ctrl+Shift+Tab did not go back there, and Ctrl+Shift+T opened no tab where your tmux settings said nothing about `extended-keys` |
-| A real Mac on GitHub: the tmux that `brew install tmux` gives, Apple's Python 3.9.6 | The checks run there when a change to the programs they check is pushed (`.github/workflows/check.yml`); the last result is under Actions on GitHub. All passed on 19 Dec 2026, before "Your turn", the cards and the browser keys. On 27 Dec 2026, with tmux 3.8a, 335 passed and 5 failed, and most checks of the browser keys did not run, because their group stopped early. One failure was a real fault: Ctrl+Shift+Tab did not go back. The other four were put down to the checks. One of them, a right-click that asked nothing, could not be looked into on a Mac. On a slowed Linux the same failure came from a click made while the list was being drawn again; such a click can still hit the row next to the one that was meant. What failed was corrected the same day and tried on Linux with tmux 3.8a. No Mac had run the corrections when this was written: only a later run there can say whether they hold. When GitHub has no Mac free, that part is cancelled without having run |
-| A Mac with the real Ghostty and Claude Code | **Not yet tried.** Check the automatic opening and the notifications by hand. |
+| `look` | half a minute |
+| `claude-comeback` | one minute |
+| `claude-menu` | a minute and three quarters |
+| `terminal-fixes` | ten seconds |
+
+**Never start `run.py` of `claude-topbar`:** it starts a hidden desktop, which can crash the one you work in. Run `improvements/claude-topbar/tests/without_desktop.py` instead. It takes a second or two.
+
+The checks play Claude and Ghostty, so try both for real once as well: see step 6 in [CLAUDE.md](../../CLAUDE.md).
+
+After a change to the keys, also run the checks in the container. It is Linux set up like a Mac, with a newer tmux and the oldest Python:
+
+```sh
+docker build -t sidebar-maclike - < improvements/claude-sidebar/tests/mac-like.Dockerfile
+docker run --rm --init -v "$PWD:/repo:ro" sidebar-maclike python3 /repo/improvements/claude-sidebar/tests/run.py
+```

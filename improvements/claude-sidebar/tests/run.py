@@ -7258,10 +7258,29 @@ def demo(w):
     w.same("and the tmux that it was started in never hears of it", mine(), before)
 
 
+def documents(w):
+    """What the README says that can be compared with the program: a page that still describes an older version misleads more than none."""
+    text = (TOOL / "README.md").read_text(encoding="utf-8")
+    table = lambda head: text[text.index(head):].split("\n\n", 1)[0].split("\n")[2:]
+    m = load_program(w, "claude_sidebar_documented")
+    first = [re.findall(r"`([^`]+)`", re.split(r"(?<!\\)\|", row)[1]) or ["arrows"] for row in table("| Key | Overview, List and For you |")]
+    named = {"Enter": ["\r"], "Esc": ["\x1b"], "Tab": ["\t"], "Shift+Tab": ["\x1b[Z"], "Ctrl+C": ["\x03"]}
+    said = {key for row in first for word in row for key in named.get(word, [word])} | ({"\x1b[A", "\x1b[B"} if "| arrows, " in text else set())
+    w.same("its table of keys has every key that the list knows, and no other", sorted(said), sorted({**m.Sidebar.ALWAYS, **m.Sidebar.ON_A_ROW}))
+    rows = [re.findall(r"`([^`]+)`", " ".join(row.split("|")[1:3])) for row in table("| Name | Values, the default first")]
+    w.same("its table of settings has every setting with its values, the default first", {name: tuple(values) for name, *values in rows}, m.CHOICES)
+    commands = re.findall(r"^python3 claude-sidebar (draw .*) < (tests/moments/\w+\.json)$", text, re.M)
+    drawn = [subprocess.run([sys.executable, str(TOOL / "claude-sidebar"), *options.split()], stdin=(TOOL / moment).open(), capture_output=True, text=True, env=ENV).stdout for options, moment in commands]
+    w.record(len(drawn) == 3 and all(picture.strip() and f"```\n{picture.rstrip()}\n```" in text for picture in drawn), "its pictures are what the program draws with the commands that it names", drawn)
+    w.same("its table of words has every status, as the list writes it", {row.split("**")[1] for row in table("| Word | Colour |")}, {"Paused", *(word for _, word, _ in m.GROUPS)})
+    moments = re.search(r"The moments are (.*?); `demo.py list`", text)[1]
+    w.same("and it names the moments that the demo has", re.findall(r"`(\w+)`", moments), re.findall(r'"(\w+)"', re.search(r"^MOMENTS = \((.*)\)", (HERE / "demo.py").read_text(), re.M)[1]))
+
+
 GROUPS = {"hooks": (hooks, "list"), "map": (map_, "list"), "manage": (manage, "list"), "cards": (cards, "list"), "notify": (notify, "list"),
           "turns": (turns, "list"), "next": (next_, "list"), "outside": (outside, "list"), "size": (size_, "list"), "alive": (alive_, "list"),
           "names": (names, "list"), "poke": (poke, "list"), "leave": (leave, "list"), "tabs": (tabs, "list"), "rows": (rows_, "list"), "facts": (facts_, "list"), "limit": (limit_, "list"), "store": (store_, "list"), "change": (change, "list"),
-          "frame": (frame, "list"), "ghostty": (ghostty, "list"), "install": (install, "list"), "pictures": (pictures, "list"), "live": (live, ""), "bar": (bar, ""), "ends": (ends, ""), "whole": (whole, ""), "two": (two, "overview"), "used": (used, ""), "steady": (steady, "overview"), "ending": (ending, "overview"), "demo": (demo, "")}
+          "frame": (frame, "list"), "ghostty": (ghostty, "list"), "install": (install, "list"), "pictures": (pictures, "list"), "live": (live, ""), "bar": (bar, ""), "ends": (ends, ""), "whole": (whole, ""), "two": (two, "overview"), "used": (used, ""), "steady": (steady, "overview"), "ending": (ending, "overview"), "demo": (demo, ""), "documents": (documents, "")}
 
 # Groups that run alone, after the others. This one starts hundreds of lists at once: beside it, checks of another group that measure
 # times failed on a slow computer.
