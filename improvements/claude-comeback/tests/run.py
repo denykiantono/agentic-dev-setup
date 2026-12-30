@@ -667,7 +667,8 @@ def resurrect(folder):
     solo, extra = w.tab("gamma", "solo", "lab"), w.tab("gamma", "", "lab")
     short, block = w.tab("delta", "short", "lab"), w.tab("delta", "block", "lab")
     loop, price = w.tab("delta", "loop", "lab"), w.tab("delta", "price", "lab")
-    tabs = {"api": api, "web": web, "docs": docs, "solo": solo, "extra": extra, "short": short, "block": block, "loop": loop, "price": price}
+    plan, midway = w.tab("delta", "plan", "lab"), w.tab("delta", "midway", "lab")
+    tabs = {"api": api, "web": web, "docs": docs, "solo": solo, "extra": extra, "short": short, "block": block, "loop": loop, "price": price, "plan": plan, "midway": midway}
     claudes = {name: w.claude(pane) for name, pane in tabs.items()}
     for name, pane in tabs.items():
         w.do(pane, event="UserPromptSubmit", prompt=f"work on {name}")
@@ -696,6 +697,26 @@ def resurrect(folder):
     w.do(loop, event="UserPromptSubmit", prompt="check the **deploy**")
     w.do(loop, event="StopFailure", error="server_error")
     (w.home / f"kept-{claudes['loop']['id']}").write_text("All servers are up.")
+    # what it plans for itself: one that is only a block of code, and a long one
+    long = "Look at the deploy of the shop and say what changed since the last look. " * 4
+    crons = [{"id": "1", "prompt": "```\nmake check\n```"}, {"id": "2", "prompt": long}, {"id": "3", "prompt": "check the deploy"}]
+    record_of = lambda pane: tuple(str(w.state()["records"][pane].get(key))[:18] for key in ("task", "said"))
+    w.do(plan, event="Stop", last_assistant_message="A first answer.", session_crons=crons)
+    w.do(plan, event="UserPromptSubmit", prompt="| file | lines |\n| --- | --- |\n| a.py | 12 |")
+    table = record_of(plan)
+    w.do(plan, event="Stop", last_assistant_message="A second answer.", session_crons=crons)
+    w.do(plan, event="UserPromptSubmit", prompt=long + "Then say why the last one failed.")
+    same("a request of yours is not taken for one that Claude planned: neither a table, where a planned one is only a block of code, nor one that starts with the 240 signs of a planned one",
+         (table, record_of(plan)), (("", ""), ("Look at the deploy", "")))
+    w.do(plan, event="Stop", last_assistant_message="A third answer.", session_crons=crons)
+    w.do(plan, event="UserPromptSubmit", prompt="write the report")
+    w.do(plan, event="Stop", last_assistant_message="The report is written.", session_crons=crons)
+    w.do(plan, event="UserPromptSubmit", prompt="check the deploy")
+    w.do(plan, event="Stop", last_assistant_message="Deploy: no change.", session_crons=crons)
+    (w.home / f"kept-{claudes['plan']['id']}").write_text("Deploy: no change.")
+    w.do(midway, event="Stop", last_assistant_message="The page is written.", session_crons=crons)
+    w.do(midway, event="UserPromptSubmit", prompt="check the deploy")          # and the restart comes while it does that
+    (w.home / f"kept-{claudes['midway']['id']}").write_text("The page is written.")
     w.do(price, event="Stop", last_assistant_message="It costs \\$5 in $HOME.\n\nFor you:\n- ask: Pay it")
     (w.home / f"kept-{claudes['price']['id']}").write_text("It costs \\$5 in $HOME.")
     w.tmux("run-shell", f"{w.home}/plugin/scripts/save.sh")
@@ -714,12 +735,12 @@ def resurrect(folder):
     same("with tmux-resurrect and no automatic restore, it waits for your restore", len(w.starts()), n)
     w.tmux("run-shell", f"{w.home}/plugin/scripts/restore.sh")
     back = until(lambda: len(w.resumed(n)) == len(tabs) and w.resumed(n), wait=30)
-    same("after the restore, all nine conversations are resumed, each once", sorted(s["id"] for s in back or []), sorted(c["id"] for c in claudes.values()))
+    same("after the restore, all eleven conversations are resumed, each once", sorted(s["id"] for s in back or []), sorted(c["id"] for c in claudes.values()))
     got = {name: next((w.where(s["pane"]).rsplit("|", 1)[0] for s in back or [] if s["id"] == c["id"]), None) for name, c in claudes.items()}
     same("each in the tab it was in when tmux-resurrect saved, also the two in the same folder", got, want)
     pane = lambda name: next(s["pane"] for s in back if s["id"] == claudes[name]["id"])
     states = lambda: {x: w.option(pane(x), "@claude_state") for x in tabs}
-    record(until(lambda: states() == {**dict.fromkeys(tabs, "done"), "docs": "needs"}), "and the sidebar shows each one's status again", states())
+    record(until(lambda: states() == {**dict.fromkeys(tabs, "done"), "docs": "needs", "midway": "needs"}), "and the sidebar shows each one's status again", states())
     answer = lambda x: re.sub(r"\\\$(?=[A-Za-z_{])", "$", w.option(pane(x), "@claude_said"))                    # tmux writes \$ for a $ that begins a name
     same("an answer that the sidebar has put back itself stays as it is, without the lines it lists apart: also where those stood in the middle of the answer, and with the name of a variable in it", answer("solo"), "Set $HOME first. That is all.")
     same("also where nothing is left of it without those lines", answer("block"), "")
@@ -731,6 +752,15 @@ def resurrect(folder):
          (w.option(pane("extra"), "@claude_why"), w.option(pane("extra"), "@claude_task"), answer("extra")), ("you stopped it", "and now more", ""))
     same("one that something else stopped does not: it comes back as finished and not seen, so that you are asked to look, and without an answer that was about an earlier request",
          (w.option(pane("api"), "@claude_why"), w.option(pane("api"), "@claude_seen"), w.option(pane("api"), "@claude_task"), answer("api")), ("", "", "Total: 12 and now the rest", ""))
+    old = lambda x: w.option(pane(x), "@claude_task_old")
+    same("a turn that Claude planned itself and that ended with an answer comes back with that answer and without your request beside it, which it does not answer: the sidebar quotes none, as before the restart",
+         (answer("plan"), old("plan"), w.option(pane("plan"), "@claude_task")), ("Deploy: no change.", "1", "write the report"))
+    same("one that the restart cut off is not shown as your request cut off, which was finished long before",
+         (w.option(pane("midway"), "@claude_why"), old("midway")), ("Cut off by the restart. Say: continue", "1"))
+    same("a request of yours is quoted as before, also beside a planned turn that failed without an answer", (old("extra"), old("api"), old("docs"), old("loop")), ("", "", "", ""))
+    w.do(pane("loop"), event="UserPromptSubmit", prompt="check the **deploy**")
+    same("what it planned is still known after the restart, so the next planned request there takes the place neither of yours nor of its answer, and a second restart brings both back",
+         tuple(w.state()["records"][pane("loop")].get(key) for key in ("task", "said")), ("work on loop", "All servers are up."))
     w.kill()
 
 

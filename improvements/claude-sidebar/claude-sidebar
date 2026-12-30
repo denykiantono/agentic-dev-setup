@@ -253,7 +253,7 @@ def event(ev, now):
     elif what == "prompt":
         prompt = str(ev.get("prompt") or "").strip()
         own = prompt.startswith("<") and not prompt.startswith("<pasted_content")       # "<" is Claude Code talking to itself
-        rec["text"] = request(prompt) if prompt and not own else None
+        rec["text"], rec["mark"] = request(prompt) if prompt and not own else None, mark_of(prompt)
     elif what == "ask":
         rec["kind"], rec["text"], rec["command"] = asked(tool, given, str(ev.get("cwd") or ""))
     elif what == "notice":
@@ -292,7 +292,7 @@ def details(what, ev, tool, given):
     if what == "step":
         return {"steps": [[str(ev.get("task_id") or ""), "pending", tidy(ev.get("task_subject"))]]}
     if what == "stop":
-        return {"planned": [request(str(t["prompt"])) for t in dicts(ev.get("session_crons")) if t.get("prompt")]}
+        return {"planned": [mark for mark in (mark_of(t.get("prompt") or "") for t in dicts(ev.get("session_crons"))) if mark][:99]}
     if what != "after_tools" or ev.get("agent_id"):
         return {}
     calls = dicts(ev.get("tool_calls"))
@@ -313,6 +313,14 @@ def details(what, ev, tool, given):
 def request(prompt):
     """The start of a request, without the marks around text that was pasted."""
     return plain(re.sub(r"</?pasted_content\b[^>]*>", "\n", prompt), 240)
+
+
+def mark_of(prompt):
+    """A few signs that stand for a whole prompt, to know again a request that Claude planned for itself. Of all of it, not of its first
+    words: a request of yours can begin like a planned one, and a table or a block of code has no words at all. Nothing for an empty one.
+    When you type the very words of a planned request, nothing tells the two apart: it counts as the planned one."""
+    text = " ".join(str(prompt).split())
+    return "%08x-%x" % (binascii.crc32(text.encode("utf-8", "replace")), len(text)) if text else ""
 
 
 def asked(tool, given, folder):
@@ -590,7 +598,9 @@ KEEP = 14 * 86400           # seconds that it keeps what came from Claudes. Your
 WORK = {"sid": "", "pane": "", "server": "", "pid": "", "since": 0, "asked": 0, "name": "", "project": "", "title": "", "top": "", "base": {}, "size": [], "shares": [],
         "ended": "", "closed": 0}                           # work that you have not checked: by conversation
 LEFT = {"id": "", "kind": "", "text": "", "sid": "", "name": "", "time": 0}                     # what a Claude left for you: an ask or a note
-LAST = {"task": "", "said": "", "asked": 0, "since": 0, "checked": 0}     # by conversation: its last request and answer, and which finish of it you checked, for when it comes back in another tab
+# By conversation, for when it comes back in another tab: its last request and answer, and which finish of it you checked. task_old is 1 when
+# that answer is of a turn that it planned itself, and not to that request; planned is what it will give itself, which comes back with it.
+LAST = {"task": "", "said": "", "asked": 0, "since": 0, "checked": 0, "task_old": 0, "planned": []}
 NOTE_OF_YOURS = {"id": "", "text": "", "time": 0, "due": ""}
 DAY = {"finished": 0, "checked": 0, "waited": 0, "closed": 0}                                   # by date. waited is in seconds
 
@@ -735,7 +745,7 @@ def hook():
         return                          # a helper has a beginning, a request and an end of its own. They say nothing about the Claude in this pane
     live = live_file(inside.split(",")[0], pane)
     late = what in ("before_tool", "step")          # Claude does not wait for the first of these, so they can arrive late, and change only what is still theirs
-    known = ["state", "who", "pid", "sid", "kind", "paused", "fired", "task", "asked", "task_before", "asked_before", "since", "answered"]
+    known = ["state", "who", "pid", "sid", "kind", "paused", "fired", "task", "asked", "task_before", "asked_before", "since", "answered", "task_old"]
     about = ["pid", "session_name", "window_name", "pane_title", "host", "automatic-rename"]
     asks = ["#{@claude_%s}" % key for key in known] + ["#{%s}" % key for key in about]
 
@@ -790,10 +800,11 @@ def hook():
         kept = shaped(read_json(store_file(socket)))
         last, rec["base"] = kept["last"].get(sid), kept["work"].get(sid, {}).get("base")
         if last:
-            values.update(task=clean(last["task"], 240), said=clean(last["said"], 240), asked=last["asked"] or None, checked=last["checked"] or None)
+            values.update(task=clean(last["task"], 240), said=clean(last["said"], 240), asked=last["asked"] or None, checked=last["checked"] or None, task_old=last["task_old"] or None)
+            rec["planned"] = [mark for mark in last["planned"] if isinstance(mark, str)][:99]
     if what == "prompt" and rec["text"] is not None:
         planned = read_json(live).get("planned")
-        if isinstance(planned, list) and rec["text"] in planned:    # one it gave itself, as it said it would. It is not yours, and yours is not what it does now
+        if isinstance(planned, list) and rec["mark"] in planned:    # one it gave itself, as it said it would. It is not yours, and yours is not what it does now
             values["task_old"] = 1
         elif not near(old["fired"]):    # else it is how Claude Code itself goes on after a limit: then yours is still what it does
             happened.add("request")
@@ -856,7 +867,7 @@ def remember(socket, pane, pid, sid, rec, old, place, new, now):
             name, base = tidy(readable(place["window_name"] if named else title)), live.get("base") if isinstance(live.get("base"), dict) and live["base"].get("at") else {}
             if kept["last"].get(key, {}).get("asked") != asked:             # finished again, for example after a helper came back, is not more work
                 count(kept, now, "finished")
-            kept["last"][key] = {**LAST, "task": old["task"], "said": rec["said"], "asked": asked, "since": now}
+            kept["last"][key] = {**LAST, "task": old["task"], "said": rec["said"], "asked": asked, "since": now, "task_old": 1 if old["task_old"] else 0, "planned": rec.get("planned", [])}
             kept["work"][key] = {**WORK, "sid": sid, "pane": pane, "server": place["pid"], "pid": pid, "since": now, "asked": asked, "name": name, "title": tidy(readable(title)),
                                  "project": tidy(readable(place["session_name"])), "top": checkout(str(live.get("cwd") or ""), now)[0], "base": base}
             open_ones = [(one["sid"], one["kind"], one["text"]) for one in kept["left"]]

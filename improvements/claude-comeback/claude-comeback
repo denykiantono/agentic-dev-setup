@@ -16,7 +16,7 @@ part off: tmux set -g @claude-comeback off (or "ask" to be told and decide yours
 
 What it knows is kept in ~/.local/state/claude-comeback, one file per tmux server.
 """
-import fcntl, glob, json, os, re, shlex, shutil, subprocess, sys, time
+import binascii, fcntl, glob, json, os, re, shlex, shutil, subprocess, sys, time
 
 PLACES = [os.path.expanduser("~/.local/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
 TMUX = shutil.which("tmux") or shutil.which("tmux", path=os.pathsep.join(PLACES)) or "tmux"
@@ -92,6 +92,14 @@ def plain(text, limit=240):
 def request(prompt):
     """The start of a request, without the marks around text that was pasted."""
     return plain(re.sub(r"</?pasted_content\b[^>]*>", "\n", str(prompt)))
+
+
+def mark_of(prompt):
+    """A few signs that stand for a whole prompt, to know again a request that Claude planned for itself. Of all of it, not of its first
+    words: a request of yours can begin like a planned one, and a table or a block of code has no words at all. Nothing for an empty one.
+    As the sidebar does it. When you type the very words of a planned request, nothing tells the two apart: it counts as the planned one."""
+    text = " ".join(str(prompt).split())
+    return "%08x-%x" % (binascii.crc32(text.encode("utf-8", "replace")), len(text)) if text else ""
 
 
 def without_for_you(answer):
@@ -411,15 +419,15 @@ def hook():
             if name != "SessionStart" and not fits(folder) and fits(row["pane_current_path"]):
                 folder = row["pane_current_path"]       # Claude has moved to another folder since it started
             rec = data["records"][pane] = {"cwd": folder, "options": kept_options(words), "turn_open": False,
-                                           "task": "", "said": "", "said_bare": "", "ended_turn_at": 0, "seen": False, "stopped": False, "planned": []}
+                                           "task": "", "said": "", "said_bare": "", "ended_turn_at": 0, "seen": False, "stopped": False, "planned": [], "planned_turn": ""}
         if name == "SessionStart" and ev.get("source") != "compact":
-            rec.update(turn_open=False, task="", said="", said_bare="", ended_turn_at=0, seen=False, stopped=False, planned=[])
+            rec.update(turn_open=False, task="", said="", said_bare="", ended_turn_at=0, seen=False, stopped=False, planned=[], planned_turn="")
             old = None
             if ev.get("source") == "resume":
                 key = sid if sid in data["before"] else next((k for k, r in data["before"].items() if r.get("resume_as") == sid), None)
                 old = data["before"].pop(key, None)
-            if old:                 # it is back, by us or by your own hand
-                rec.update({k: old[k] for k in ("turn_open", "task", "said", "said_bare", "ended_turn_at", "seen", "stopped") if k in old})
+            if old:                 # it is back, by us or by your own hand, and with it what it had planned: Claude Code brings that back too
+                rec.update({k: old[k] for k in ("turn_open", "task", "said", "said_bare", "ended_turn_at", "seen", "stopped", "planned", "planned_turn") if k in old})
                 if old.get("at_save"):          # until the next save, a second restart rebuilds the same tabs: the place still holds
                     rec.setdefault("at_save", old["at_save"])
                 if row["@comeback_id"] == sid:
@@ -429,15 +437,15 @@ def hook():
         prompt = str(ev.get("prompt") or "").strip()
         if name == "UserPromptSubmit":
             rec["turn_open"], rec["stopped"] = True, False
-            if prompt and request(prompt) in rec.get("planned", []):       # one it gave itself, as it said when it stopped: yours stays, and the answer to it
-                pass
+            if prompt and mark_of(prompt) in rec.get("planned", []):       # one it gave itself, as it said when it stopped: yours stays, and the answer to it
+                rec["planned_turn"] = "open"                                # until this turn has an answer of its own
             elif prompt and (not prompt.startswith("<") or prompt.startswith("<pasted_content")):       # "<" is Claude Code talking to itself, except around what you pasted
-                rec.update(task=request(prompt), said="", said_bare="")         # an answer belongs to its request: this one has none yet
+                rec.update(task=request(prompt), said="", said_bare="", planned_turn="")        # an answer belongs to its request: this one has none yet
         elif name == "Stop":
             agents = [t for t in ev.get("background_tasks") or [] if t.get("type") not in ("shell", "monitor")]
             rec.update(turn_open=bool(agents), said=plain(ev.get("last_assistant_message")), said_bare=plain(without_for_you(ev.get("last_assistant_message"))),
-                       ended_turn_at=now, seen=False, stopped=False,
-                       planned=[request(one["prompt"]) for one in ev.get("session_crons") or [] if isinstance(one, dict) and one.get("prompt")])
+                       ended_turn_at=now, seen=False, stopped=False, planned_turn="answered" if rec.get("planned_turn") else "",
+                       planned=[mark_of(one["prompt"]) for one in ev.get("session_crons") or [] if isinstance(one, dict) and mark_of(one.get("prompt") or "")])
         elif name in ("Interrupt", "StopFailure"):
             yours = name == "Interrupt" and ev.get("source") == "user"         # as the sidebar reads it: a stop by another session, a hook or the system is news to you
             rec.update(turn_open=False, ended_turn_at=now, seen=yours, stopped=yours)
@@ -462,10 +470,15 @@ def show_status(pane, pid, rec):
             time.sleep(0 if there else 0.05)
         cmd = [["set", "-pu", "-t", pane, "@comeback_id"]]
         put = lambda key, value: cmd.append(["set", "-p", "-t", pane, "@claude_" + key, str(value)])
+        # A turn that Claude planned itself is not about your last request: the sidebar quotes none then, by this mark. That is the turn which
+        # the restart cut off, or the one whose answer is the last. One that failed without an answer left yours and its answer as they were.
+        quote = lambda yours: cmd.append(["set", "-pu", "-t", pane, "@claude_task_old"] if yours else ["set", "-p", "-t", pane, "@claude_task_old", "1"])
         if there and rec.get("turn_open"):
             for key, value in (("state", "needs"), ("why", CUT_OFF), ("who", "main"), ("since", int(time.time())), ("task", rec.get("task") or "")):
                 put(key, value)
+            quote(not rec.get("planned_turn"))
         elif there and rec.get("ended_turn_at"):
+            quote(rec.get("planned_turn") != "answered")
             # The sidebar tells a turn that you stopped from one that finished by these words, and asks you to check only the second.
             for key, value in (("state", "done"), ("why", STOPPED if rec.get("stopped") else ""), ("since", rec["ended_turn_at"]), ("task", rec.get("task") or "")):
                 put(key, value)

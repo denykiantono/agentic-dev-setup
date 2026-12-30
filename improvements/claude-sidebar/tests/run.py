@@ -2124,6 +2124,22 @@ def facts_(w):
     fire("UserPromptSubmit", prompt="Look at the build again")
     w.same("nor is a request that it planned itself", (task(), w.option(one, "task_old")), ("Total: 12 Why is this total wrong?", "1"))
     w.same("then the list quotes none", json.loads(w.ask_program("json.dumps([a['task'] for a in m.load()['agents']])")), [""])
+    long = "Look at the deploy of the shop and say what changed since the last look. " * 4
+    crons = [{"prompt": "Look at the build again"}, {"prompt": "```\nmake check\n```"}, {"prompt": long}, {"prompt": " "}]
+    fire("Stop", last_assistant_message="The build is green.", session_crons=crons)
+    fire("SessionStart", source="resume")
+    w.same("a conversation that comes back after a turn that it planned itself has the answer of that turn, and still no request of yours beside it",
+           (task(), w.option(one, "task_old"), w.option(one, "said")), ("Total: 12 Why is this total wrong?", "1", "The build is green."))
+    fire("UserPromptSubmit", prompt="Look  at the build\nagain")
+    w.same("and what it planned is known again, so the next planned request is still not taken for yours", (task(), w.option(one, "task_old"), w.option(one, "said")),
+           ("Total: 12 Why is this total wrong?", "1", "The build is green."))
+    fire("Stop", last_assistant_message="Green again.", session_crons=crons)
+    fire("UserPromptSubmit", prompt="| file | lines |\n| --- | --- |\n| a.py | 12 |")
+    table = (task(), w.option(one, "task_old"), w.option(one, "said"))
+    fire("Stop", last_assistant_message="Twelve lines.", session_crons=crons)
+    fire("UserPromptSubmit", prompt=long + "Then say why the last one failed.")
+    w.same("a request of yours is not taken for a planned one: neither a table, where a planned one is only a block of code, nor one that starts with the 240 signs of a planned one",
+           (table, (task()[:18], w.option(one, "task_old"), w.option(one, "said"))), (("", "", ""), ("Look at the deploy", "", "")))
     fire("UserPromptSubmit", prompt="Now the refunds")
     w.same("the next one of yours counts again", (task(), w.option(one, "task_old")), ("Now the refunds", ""))
     fire("PostToolBatch", tool_calls=[], agent_id="helper1", cwd="/srv/helper", transcript_path="/srv/helper.jsonl")
