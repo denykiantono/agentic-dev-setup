@@ -81,11 +81,17 @@ def plain(text, limit=240):
         if line.startswith("```"):
             code = not code
         elif line and not code and not line.startswith("|") and set(line) - set("-=* "):
+            line = line[:2000]          # no more is ever kept, and what follows gets slow on a line of thousands of brackets
             line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
             words.append(re.sub(r"^(#+|>|[-*]|\d+\.)\s+", "", line).replace("**", "").replace("`", ""))
         if sum(map(len, words)) > limit:
             break
     return clean(" ".join(words), limit)
+
+
+def request(prompt):
+    """The start of a request, without the marks around text that was pasted."""
+    return plain(re.sub(r"</?pasted_content\b[^>]*>", "\n", str(prompt)))
 
 
 def without_for_you(answer):
@@ -405,9 +411,9 @@ def hook():
             if name != "SessionStart" and not fits(folder) and fits(row["pane_current_path"]):
                 folder = row["pane_current_path"]       # Claude has moved to another folder since it started
             rec = data["records"][pane] = {"cwd": folder, "options": kept_options(words), "turn_open": False,
-                                           "task": "", "said": "", "said_bare": "", "ended_turn_at": 0, "seen": False, "stopped": False}
+                                           "task": "", "said": "", "said_bare": "", "ended_turn_at": 0, "seen": False, "stopped": False, "planned": []}
         if name == "SessionStart" and ev.get("source") != "compact":
-            rec.update(turn_open=False, task="", said="", said_bare="", ended_turn_at=0, seen=False, stopped=False)
+            rec.update(turn_open=False, task="", said="", said_bare="", ended_turn_at=0, seen=False, stopped=False, planned=[])
             old = None
             if ev.get("source") == "resume":
                 key = sid if sid in data["before"] else next((k for k, r in data["before"].items() if r.get("resume_as") == sid), None)
@@ -423,12 +429,15 @@ def hook():
         prompt = str(ev.get("prompt") or "").strip()
         if name == "UserPromptSubmit":
             rec["turn_open"], rec["stopped"] = True, False
-            if prompt and (not prompt.startswith("<") or prompt.startswith("<pasted_content")):       # "<" is Claude Code talking to itself, except around what you pasted
-                rec.update(task=plain(re.sub(r"</?pasted_content\b[^>]*>", "\n", prompt)), said="", said_bare="")         # an answer belongs to its request: this one has none yet
+            if prompt and request(prompt) in rec.get("planned", []):       # one it gave itself, as it said when it stopped: yours stays, and the answer to it
+                pass
+            elif prompt and (not prompt.startswith("<") or prompt.startswith("<pasted_content")):       # "<" is Claude Code talking to itself, except around what you pasted
+                rec.update(task=request(prompt), said="", said_bare="")         # an answer belongs to its request: this one has none yet
         elif name == "Stop":
             agents = [t for t in ev.get("background_tasks") or [] if t.get("type") not in ("shell", "monitor")]
             rec.update(turn_open=bool(agents), said=plain(ev.get("last_assistant_message")), said_bare=plain(without_for_you(ev.get("last_assistant_message"))),
-                       ended_turn_at=now, seen=False, stopped=False)
+                       ended_turn_at=now, seen=False, stopped=False,
+                       planned=[request(one["prompt"]) for one in ev.get("session_crons") or [] if isinstance(one, dict) and one.get("prompt")])
         elif name in ("Interrupt", "StopFailure"):
             yours = name == "Interrupt" and ev.get("source") == "user"         # as the sidebar reads it: a stop by another session, a hook or the system is news to you
             rec.update(turn_open=False, ended_turn_at=now, seen=yours, stopped=yours)
@@ -447,7 +456,8 @@ def show_status(pane, pid, rec):
             os.dup2(null, fd)
         end, there, said = time.time() + 2, False, ""
         while rec and not there and time.time() < end:
-            now, _, said = (tmux("display", "-p", "-t", pane, "#{@claude_pid} #{@claude_said}") or "").strip().replace("\\$", "$").partition(" ")         # tmux writes \$ for a $
+            now, _, said = (tmux("display", "-p", "-t", pane, "#{@claude_pid} #{@claude_said}") or "").strip().partition(" ")
+            said = re.sub(r"\\\$(?=[A-Za-z_{])", "$", said)          # tmux writes \$ for a $ that begins a name, and only there
             there = now == str(pid)
             time.sleep(0 if there else 0.05)
         cmd = [["set", "-pu", "-t", pane, "@comeback_id"]]

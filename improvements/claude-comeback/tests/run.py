@@ -8,7 +8,7 @@ saving into the temporary home.
 With CLAUDE_COMEBACK_PS=1 in front of the command, everything runs as on a system without /proc, the folder
 where Linux shows its running programs. A Mac has none.
 """
-import importlib.machinery, importlib.util, json, os, shlex, shutil, subprocess, sys, tempfile, time
+import importlib.machinery, importlib.util, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -278,6 +278,7 @@ def answers(folder):
              ("in a block of code", "Write this:\n```\n" + asks + "\n```\nDone.", None),
              ("in a block with ~~~", "Write this:\n~~~ text\n" + asks + "\n~~~\nDone.", None),
              ("in a block with a shorter fence in it", "````\n```\n" + asks + "\n````\nDone.", None),
+             ("in a block with an opening fence in it", "```\n```text\n" + asks + "\n```\nDone.", None),
              ("before a block of code", asks + "\n```\n" + asks + "\n```", "```\n" + asks + "\n```"),
              ("after code on one line", "```make```\n" + asks, "```make```"),
              ("after a block that never ends", "```\nmake\n" + asks, None),
@@ -289,6 +290,14 @@ def answers(folder):
     for label, answer, want in table:
         want = answer if want is None else want
         same(f"an answer loses the same lines here and in the sidebar: {label}", (ours(answer), theirs(answer)[0]), (want, want))
+    kept = [program().plain, lambda text: program("claude-sidebar").plain(text, 240)]
+    long = "https://example.com/" + "a" * 2100
+    for label, answer in (("a link of 2100 signs", f"See [the page]({long}) for more."), ("a longer text after one", f"[the page]({long}) and\nthen the rest"), ("a semicolon at the end", "make; make install;"),
+                          ("a price with a backslash", "It costs \\$5, escaped"), ("many lines", "One line of it.\n" * 40), ("code and a table", "Done:\n```\nmake\n```\n|a|b|\n- **one**")):
+        same(f"both keep the same words of an answer with {label}", kept[0](answer), kept[1](answer))
+    started = time.monotonic()
+    kept[0]("[" * 40000)
+    record(time.monotonic() - started < 1, "and a line of forty thousand brackets does not hold up Claude", f"{time.monotonic() - started:.1f} seconds")
 
 
 def basics(folder):
@@ -657,7 +666,8 @@ def resurrect(folder):
     w.tab("beta", "plain", "guide")
     solo, extra = w.tab("gamma", "solo", "lab"), w.tab("gamma", "", "lab")
     short, block = w.tab("delta", "short", "lab"), w.tab("delta", "block", "lab")
-    tabs = {"api": api, "web": web, "docs": docs, "solo": solo, "extra": extra, "short": short, "block": block}
+    loop, price = w.tab("delta", "loop", "lab"), w.tab("delta", "price", "lab")
+    tabs = {"api": api, "web": web, "docs": docs, "solo": solo, "extra": extra, "short": short, "block": block, "loop": loop, "price": price}
     claudes = {name: w.claude(pane) for name, pane in tabs.items()}
     for name, pane in tabs.items():
         w.do(pane, event="UserPromptSubmit", prompt=f"work on {name}")
@@ -682,6 +692,12 @@ def resurrect(folder):
     (w.home / f"kept-{claudes['short']['id']}").write_text("Done.")                            # of an earlier finish, and the start of the last one
     w.do(block, event="Stop", last_assistant_message="For you:\n- ask: Say when")
     (w.home / f"kept-{claudes['block']['id']}").write_text("")                                  # nothing is left of it without the lines it lists apart
+    w.do(loop, event="Stop", last_assistant_message="All servers are up.", session_crons=[{"id": "1", "prompt": "check the **deploy**"}, "damaged"])
+    w.do(loop, event="UserPromptSubmit", prompt="check the **deploy**")
+    w.do(loop, event="StopFailure", error="server_error")
+    (w.home / f"kept-{claudes['loop']['id']}").write_text("All servers are up.")
+    w.do(price, event="Stop", last_assistant_message="It costs \\$5 in $HOME.\n\nFor you:\n- ask: Pay it")
+    (w.home / f"kept-{claudes['price']['id']}").write_text("It costs \\$5 in $HOME.")
     w.tmux("run-shell", f"{w.home}/plugin/scripts/save.sh")
     record(until(lambda: (w.home / "resurrect/last").exists() and all(r.get("at_save") for r in w.state()["records"].values())),
            "tmux-resurrect saves, and tells us", list(w.state()["records"].values())[:1])
@@ -698,17 +714,19 @@ def resurrect(folder):
     same("with tmux-resurrect and no automatic restore, it waits for your restore", len(w.starts()), n)
     w.tmux("run-shell", f"{w.home}/plugin/scripts/restore.sh")
     back = until(lambda: len(w.resumed(n)) == len(tabs) and w.resumed(n), wait=30)
-    same("after the restore, all seven conversations are resumed, each once", sorted(s["id"] for s in back or []), sorted(c["id"] for c in claudes.values()))
+    same("after the restore, all nine conversations are resumed, each once", sorted(s["id"] for s in back or []), sorted(c["id"] for c in claudes.values()))
     got = {name: next((w.where(s["pane"]).rsplit("|", 1)[0] for s in back or [] if s["id"] == c["id"]), None) for name, c in claudes.items()}
     same("each in the tab it was in when tmux-resurrect saved, also the two in the same folder", got, want)
     pane = lambda name: next(s["pane"] for s in back if s["id"] == claudes[name]["id"])
     states = lambda: {x: w.option(pane(x), "@claude_state") for x in tabs}
     record(until(lambda: states() == {**dict.fromkeys(tabs, "done"), "docs": "needs"}), "and the sidebar shows each one's status again", states())
-    answer = lambda x: w.option(pane(x), "@claude_said").replace("\\$", "$")                    # tmux writes \$ for a $
+    answer = lambda x: re.sub(r"\\\$(?=[A-Za-z_{])", "$", w.option(pane(x), "@claude_said"))                    # tmux writes \$ for a $ that begins a name
     same("an answer that the sidebar has put back itself stays as it is, without the lines it lists apart: also where those stood in the middle of the answer, and with the name of a variable in it", answer("solo"), "Set $HOME first. That is all.")
     same("also where nothing is left of it without those lines", answer("block"), "")
     same("but one that it put back from an earlier finish gives way to the last one, also where the two start with the same sixty signs", answer("web"), same_start + "The report is ready.")
     same("or where all of it is the start of the last one", answer("short"), "Done. The report is ready.")
+    same("also with a price that has a backslash in it", answer("price"), "It costs \\$5 in $HOME.")
+    same("a request that Claude gave itself, as it had planned, takes the place neither of yours nor of the answer to it, also when it failed", (w.option(pane("loop"), "@claude_task"), answer("loop")), ("work on loop", "All servers are up."))
     same("one that you stopped comes back as stopped by you, which is what the sidebar reads: it does not ask you to check it. The answer to an earlier request is gone, as before the restart",
          (w.option(pane("extra"), "@claude_why"), w.option(pane("extra"), "@claude_task"), answer("extra")), ("you stopped it", "and now more", ""))
     same("one that something else stopped does not: it comes back as finished and not seen, so that you are asked to look, and without an answer that was about an earlier request",
