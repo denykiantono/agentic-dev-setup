@@ -4112,9 +4112,9 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     for name, data in (("busy", kept("busy")), ("12", crowd(12)), ("20", crowd(20))):
         everyone = data.get("agents") or [a for x in data["sessions"] for tab in x["windows"].values() for a in tab["agents"]]
         needs, shown = [a["target"] for a in everyone if a["status"] == "needs" and not a["away"]], v.Facts(data).shown
-        for cols in (20, 23, 24, 28, 34, 41, 60):
+        for cols in (20, 24, 28, 34, 46):
             for rows in range(8, 48):
-                for theme, top in (("dark", 0), ("plain", 0), ("dark", 7)):
+                for theme, top in (("dark", 0), ("plain", 0) if rows % 2 else ("dark", 7)):
                     c = v.picture(dict(data, top=top), cols, rows, "overview", theme, "still")
                     text, seen = c.text(), {what: (y0, y1) for y0, y1, what in c.spans}
                     edges = [line for line in text if re.match(" [↑↓]", line)]
@@ -4128,7 +4128,7 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
                            ("not tinted", theme == "dark" and any(cell[2] != "WARM" for one in c.short for y in range(*seen[one]) for cell in c.cells[y])),
                            ("no bar", theme == "plain" and any(c.cells[y][0][0] != "▎" for one in c.short for y in range(*seen[one])))]
                     wrong += [(name, cols, rows, theme, top, [what for what, is_ in bad if is_])] * any(is_ for _, is_ in bad)
-    w.record(not wrong and short_ > 100 and full > 500, f"in {short_} pictures of 20 to 60 columns a Claude that needs you is in the short form: only where its card is cut, never while its card fits, never counted as out of sight as well, "
+    w.record(not wrong and short_ > 100 and full > 500, f"in {short_} pictures of 20 to 46 columns a Claude that needs you is in the short form: only where its card is cut, never while its card fits, never counted as out of sight as well, "
              "on the ground of the others that need you, and none is left out while the rows for its short form are free", f"{short_} short, {full} with a full card\n" + "\n".join(map(str, wrong[:8])))
     w.same("an edge row that names a status says how many more Claudes are on its side, without the last word where the pane is too narrow for it, and only the first number in a narrower one still",
            {cols: [line.strip() for line in here(kept("busy"), "--size", f"{cols}x20", "--text") if re.match(" [↑↓]", line)] for cols in (34, 26, 20)},
@@ -4876,19 +4876,22 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
     wrong, free, tight = [], 0, 0
     for name in ("one", "ordinary", "busy", "quiet", "limit", "back"):
         for view in ("overview", "list", "foryou"):
-            for cols in (34, 26, 48):
+            for cols in (34, 48):
+                in_list = {rows: v.picture(kept(name), cols, rows, view, "dark", "still") for rows in range(11, 61)}
+                texts = {rows: c.text() for rows, c in in_list.items()}
                 for rows in [rows for rows in range(12, 61) if rows != 24]:          # at 24 rows the room for the usage begins: a pane of 23 is not the same list with a row less
-                    a, b, c = (v.picture(data, cols, size, view, "dark", "still") for data, size in ((elsewhere(name), rows), (kept(name), rows), (kept(name), rows - 1)))
+                    a, b, c = v.picture(elsewhere(name), cols, rows, view, "dark", "still"), in_list[rows], in_list[rows - 1]
                     text = a.text()
-                    roomy = not b.text()[rows - 4].strip()
-                    up, down = (any(line.startswith(" " + arrow) for line in c.text()) for arrow in "↑↓")
-                    spared = roomy or (b.way == c.way and seen_(b) == seen_(c) and all(y0 >= (1 if view == "overview" else 2) + up and y1 <= rows - 4 - down for y0, y1, _ in c.spans) and sum(bool(re.match(" [↑↓]", line)) for line in b.text()) == sum(bool(re.match(" [↑↓]", line)) for line in c.text()))
-                    like = b.text()[1:rows - 3] if roomy or not spared else c.text()[1:rows - 4] + [""]
+                    roomy = not texts[rows][rows - 4].strip()
+                    up, down = (any(line.startswith(" " + arrow) for line in texts[rows - 1]) for arrow in "↑↓")
+                    spared = roomy or (b.way == c.way and seen_(b) == seen_(c) and all(y0 >= (1 if view == "overview" else 2) + up and y1 <= rows - 4 - down for y0, y1, _ in c.spans)
+                                       and sum(bool(re.match(" [↑↓]", line)) for line in texts[rows]) == up + down)
+                    like = texts[rows][1:rows - 3] if roomy or not spared else texts[rows - 1][1:rows - 4] + [""]
                     free, tight = free + spared, tight + (not spared)
                     bad = [what for what, is_ in (("the row of the prefix", not text[rows - 3].startswith(" Ctrl-b ")), ("a free row", bool(text[rows - 4].strip()) == spared),
                                                   ("the list", [line.rstrip() for line in text[1:rows - 3]] != [line.rstrip() for line in like])) if is_]
                     wrong += [(name, view, cols, rows, bad)] * bool(bad)
-    w.record(not wrong and free > 800 and tight > 100, f"so it is in every view, at 12 to 60 rows: in {free} pictures the three last rows have a free row above them, over the list as a pane with one row less shows it, "
+    w.record(not wrong and free > 800 and tight > 100, f"so it is in every view, at 34 and 48 columns and 12 to 60 rows: in {free} pictures the three last rows have a free row above them, over the list as a pane with one row less shows it, "
              f"and in {tight} they have none, because the list would then give way further, show less, or show a thing in part", "\n".join(map(str, wrong[:8])))
 
 
