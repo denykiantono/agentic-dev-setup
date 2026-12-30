@@ -22,11 +22,11 @@
  1 shell
 
 ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
-▎2 signup-form                 4m
-▎  Finished · not checked
-▎  4 files +120 −31
-▎  “check the email before the
-▎  form is sent”
+▌2 signup-form                 4m
+▌  Finished · not checked
+▌  4 files +120 −31
+▌  “check the email before the
+▌  form is sent”
 ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
 
  docs-site

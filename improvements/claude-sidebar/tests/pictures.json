@@ -80,7 +80,12 @@
   "own-short-needs": {"moment": "busy", "options": ["--size", "34x17", "--frame", "4"]},
   "own-short-needs-light": {"moment": "busy", "options": ["--size", "34x17", "--frame", "4", "--theme", "light"]},
   "own-short-needs-plain": {"moment": "busy", "options": ["--size", "34x17", "--frame", "4", "--theme", "plain"]},
-  "own-short-needs-narrow": {"moment": "busy", "options": ["--size", "24x27", "--frame", "4"]}
+  "own-short-needs-narrow": {"moment": "busy", "options": ["--size", "24x27", "--frame", "4"]},
+  "own-list-keys": {"moment": "ordinary", "options": ["--view", "list", "--cursor", "%4"]},
+  "own-list-keys-light": {"moment": "ordinary", "options": ["--view", "list", "--cursor", "%1", "--theme", "light"]},
+  "own-list-keys-none": {"moment": "ordinary", "options": ["--view", "list", "--cursor", "%5", "--theme", "none"]},
+  "own-list-keys-tab": {"moment": "ordinary", "options": ["--view", "list", "--cursor", "$1:@3"]},
+  "own-list-keys-busy-plain": {"moment": "busy", "options": ["--view", "list", "--cursor", "%8", "--theme", "plain"]}
  },
  "frames": {
   "side-overview-ordinary-anim": {"moment": "ordinary", "frames": 8},

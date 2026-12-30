@@ -3734,20 +3734,22 @@ def crowd(n):
 
 
 def faults(v, theme, grid, cols, rows, spans=(), cursor=None):
-    """Which of the rules that hold for every picture this one breaks: its size, blue only for "here", no red, a status word only in its
-    own colour, and whatever the keyboard is on in view. grid: the picture as cells. Nothing found is an empty list."""
+    """Which of the rules that hold for every picture this one breaks: its size, blue only for "here" (the word, and the bar at the left
+    edge of the row that the keyboard is on), no red, a status word only in its own colour, and whatever the keyboard is on in view.
+    grid: the picture as cells. Nothing found is an empty list."""
     out = []
+    on = next(((y0, y1) for y0, y1, what in spans if what == cursor), (0, 0)) if cursor is not None else (0, 0)
     if len(grid) != rows or any(sum(v.wide(sign) for sign in "".join(cell[0] for cell in row)) != cols for row in grid):
         out.append("size")
     colour = lambda role: v.LOOKS[theme][role] if theme in ("dark", "light") else {"dim": "white", "text": "", "ground": ""}.get(v.PLAIN[role], v.PLAIN[role])
     if theme != "none":
-        for row in grid:
+        for y, row in enumerate(grid):
             text, run = "".join(cell[0][:1] or " " for cell in row), ""
-            for sign, fg, bg, on in row + [(" ", "", "", "")]:
+            for x, (sign, fg, bg, _) in enumerate(row + [(" ", "", "", "")]):
                 if fg == colour("HERE") and (sign.strip() or run):
                     run += sign
                 elif run:
-                    out += ["blue"] * (run.strip() != "here")
+                    out += ["blue"] * (run.strip() != "here" and not (run == "▌" and x == 1 and on[0] <= y < on[1]))
                     run = ""
             out += ["red"] * any(cell[1] in REDS and cell[0].strip() or cell[2] in REDS for cell in row)
             for state, word in v.WORDS.items():
@@ -4057,6 +4059,24 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
             span = next(((y0, y1) for y0, y1, what in on.spans if what == cursor), None)
             marked = span and any(a != b for a, b in zip((on.text() if theme == "none" else on.lines())[span[0]:span[1]], ((off.text() if theme == "none" else off.lines()) + [""] * 9)[span[0]:span[1]]))
             w.record(bool(marked), f"the row the keyboard is on looks different from the same row without it: {view}, {cursor}, {theme}", f"{span}\n" + "\n".join(on.text()[span[0]:span[1]] if span else on.text()))
+    # the bar on the keyboard's row of the List
+    wrong, bars = [], 0
+    for name, data, cursors in (("ordinary", kept("ordinary"), ("%1", "%2", "%4", "%5", "$1:@3")), ("busy", kept("busy"), ("%1", "%6", "%8", "%14")), ("one", kept("one"), ("%1",)), ("five", crowd(5), ("%2", "%3"))):
+        roomy = len(v.Facts(data).all) <= 6
+        for theme in ("dark", "light", "plain", "none"):
+            for cursor in cursors:
+                on, off = (v.picture(data, 34, 47, "list", theme, "still", 0, one) for one in (cursor, None))
+                (y0, y1), (z0, z1) = (next(((a, b) for a, b, what in c.spans if what == cursor), (0, 0)) for c in (on, off))
+                needs = "Needs you" in " ".join(on.text()[y0:y1])
+                want = ("▌", "NAME") if needs else ("▌", "HERE") if roomy or theme in ("plain", "none") else (" ", "PICKED")
+                edge = {(on.cells[y][0][0], on.cells[y][0][1 if on.cells[y][0][0].strip() else 2]) for y in range(y0, y1)}
+                moved = [row for row in off.text()[z0:z1] if row[1:] not in [mine[1:] for mine in on.text()[y0:y1]]] or y1 == y0       # the keyboard's row may say more: its request
+                others = [y for y in range(1, 44) if not y0 <= y < y1 and on.cells[y][0][0] == "▌"]
+                bars += want[0] == "▌"
+                wrong += [(name, theme, cursor, sorted(edge), moved, others)] * (edge != {want} or bool(moved) or bool(others))
+    w.record(not wrong and bars >= 40, f"in the List the row that the keyboard is on has a bar down its left edge in {bars} of 48 pictures of four looks: in the colour of the word here, and a bright one on a row that needs you; "
+             "no text of the row moves by a column for it, and no other row has it. Only in a list without cards, in a look with areas, the band alone marks it, as the approved picture has it",
+             "\n".join(map(str, wrong[:8])))
     for cursor, data in (("%2", kept("ordinary")), ("%6", kept("busy"))):
         c = v.picture(data, 34, 47, "list", "dark", "still", 0, cursor)
         y0, y1 = next((y0, y1) for y0, y1, what in c.spans if what == cursor)
@@ -4693,8 +4713,9 @@ def more_pictures(w, v, m, draw, kept, claude, with_, grid_of):
             c = v.picture(data, 34, 47, view, theme, "still", 0, cursor)
             y0, y1 = next((y0, y1) for y0, y1, what in c.spans if what == cursor)
             barred[theme, view, cursor] = {row[0][:2] for row in grid_of(c.lines())[y0:y1]}
-    w.same("in a look without areas, a thin bar in the text colour stands at the left of every row under the keyboard, in the Overview, the List and For you: the terminal's black "
-           "behind those rows cannot be seen where black is the terminal's own ground", barred, {key: {("▎", "")} for key in barred})
+    w.same("in a look without areas, a bar stands at the left of every row under the keyboard: a thin one in the text colour in the Overview and For you, the List's wider one "
+           "in the colour of here in the List. The terminal's black behind those rows cannot be seen where black is the terminal's own ground",
+           barred, {key: {("▌", "blue" if key[0] == "plain" else "")} if key[1] == "list" else {("▎", "")} for key in barred})
 
     def desk_of(which, pane, cols, rows):
         """The rows of one desk of the whole window, without its edges, and the Claude on it."""
@@ -4873,6 +4894,9 @@ def pictures(w):
                ("a status word in the colour of another status", faults(v, "dark", paint("Working", "#a6e3a1"), 34, 47, good.spans, "%6"), ["word"]),
                ("the row that the keyboard is on out of sight", faults(v, "dark", grid, 34, 47, [(y0 + 40, y1 + 40, what) for y0, y1, what in good.spans], "%6"), ["selected"]),
                ("and the same in the terminal's own colours", faults(v, "plain", grid_of(v.picture(kept("ordinary"), 34, 47, "overview", "plain").lines()[:8]) + [[("x", "blue", "", "")] * 34] * 39, 34, 47), ["blue"])]
+    keys = v.picture(kept("ordinary"), 34, 47, "list", "dark", "still", 0, "%4")
+    spoiled += [("a blue bar on a row that the keyboard is not on", faults(v, "dark", [cells(line) for line in keys.lines()], 34, 47, keys.spans, "%5"), ["blue"]),
+                ("(and the bar on the keyboard's row breaks none)", faults(v, "dark", [cells(line) for line in keys.lines()], 34, 47, keys.spans, "%4"), [])]
     short_ = v.picture(kept("busy"), 34, 17, "overview", "dark", "still")
     held = lambda text, short: lost(v, kept("busy"), "overview", text, short_.spans, short_.spots, 34, 17, short)
     spoiled += [("a short form without the word for what it asks", held([line.replace("permission", "          ") for line in short_.text()], short_.short), ["question"]),
@@ -4990,6 +5014,9 @@ def pictures(w):
             for row in grid_of(draw(kept("busy"), "--view", view, "--size", size, "--theme", theme)):
                 blue.setdefault(theme, set()).update(re.findall(r"\S+", "".join(sign if fg == colour else " " for sign, fg, _, _ in row)))
     w.same("in every look, blue is the word here and nothing else", blue, {"dark": {"here"}, "light": {"here"}, "plain": {"here"}})
+    blue = {theme: sorted({found for row in grid_of(draw(kept("ordinary"), "--view", "list", "--size", "34x47", "--theme", theme, "--cursor", "%4"))
+                           for found in re.findall(r"\S+", "".join(sign if fg == colour else " " for sign, fg, _, _ in row))}) for theme, colour in (("dark", "#89b4fa"), ("light", "#1c5ee1"), ("plain", "blue"))}
+    w.same("and with the keyboard on a row of the List, the bar at the left edge of that row as well", blue, {"dark": ["here", "▌"], "light": ["here", "▌"], "plain": ["here", "▌"]})
     for theme in ("dark", "light", "plain", "none"):
         rows = [row for row in grid_of(draw(kept("ordinary"), "--size", "34x47", "--theme", theme)) if "“" in "".join(c[0] for c in row) or "”" in "".join(c[0] for c in row)]
         slanted = {("i" in on) for row in rows for sign, _, _, on in row[1:] if sign.strip()}           # not the first cell: a mark beside a card stands there

@@ -50,6 +50,8 @@ TMUX_NAMES = {"dim": "white", "bright": "brightblack", "text": "default", "groun
 # solid cell it would be one more piece of frame.
 NONE = dict(PLAIN, PANE="ground")
 LOOKS = {"dark": DARK, "light": LIGHT, "plain": PLAIN, "none": NONE}
+# The bar on the row of the List that the keyboard is on has the colour of the word "here": both say where you are. Blue means nothing else.
+KEYS_HERE = "HERE"
 
 
 def rgb(colour):
@@ -1847,8 +1849,12 @@ def list_rows(c, f, air=1, cursor=None, asked=2):
             if cards and not apart:
                 cards[-1][1] = y
             else:
-                cards.append([first, y, "WARM" if warm else "PICKED" if picked else "RAISED", warm and picked])
-        for first, after, colour, on in cards:
+                # the keyboard's row has a bar down its left edge: a bright one on a row that needs you, whose tint stays, and one in the
+                # colour of "here" elsewhere: among grey cards its band alone is hard to find, and a look without areas has none. Only
+                # the band on the panel's own ground, in a list without cards, is enough by itself.
+                bar = "" if not picked else "NAME" if warm else KEYS_HERE if roomy or not c.tinted else ""
+                cards.append([first, y, "WARM" if warm else "PICKED" if picked else "RAISED", bar])
+        for first, after, colour, bar in cards:
             edge = {"WARM": "c_needs", "PICKED": "NAME"}.get(colour)
             if roomy:
                 lift(c, 0, first, after, cols, colour, edge=edge)
@@ -1857,8 +1863,8 @@ def list_rows(c, f, air=1, cursor=None, asked=2):
                 if not c.tinted:
                     for yy in range(first, after):
                         c.put(0, yy, "▎", fg=edge)
-            for yy in range(first, after) if on else ():     # the keyboard is on one that needs you: the tint stays, a bright bar says so
-                c.put(0, yy, "▌", fg="NAME")
+            for yy in range(first, after) if bar else ():
+                c.put(0, yy, "▌", fg=bar)
         y += 2 if roomy else air
     return (y - 1 if roomy else y - air) if f.sessions else y - 1         # a card brings its lower half row
 
