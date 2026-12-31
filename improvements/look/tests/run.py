@@ -3,14 +3,17 @@
 and on a Mac also cc, which comes with Apple's developer tools, as Git does.
 
 Nothing of yours is touched: everything happens in temporary home folders and on a tmux server of its own.
+One check asks the Ghostty that is installed here whether it accepts our lines (ghostty +validate-config). That opens no window, and it gets
+a home folder of its own, so it does not read your settings. Every other check has a stand-in for Ghostty, and all have one for Claude Code.
 """
-import json, os, re, shutil, subprocess, sys, tempfile, time
+import importlib.machinery, importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 LOOK = Path(__file__).resolve().parent.parent
 ALL = LOOK.parent
 TMUX = shutil.which("tmux") or shutil.which("tmux", path="/opt/homebrew/bin:/usr/local/bin:/opt/local/bin")
 RESULTS = []
+os.environ.pop("CLAUDE_CONFIG_DIR", None)        # the folder of your own Claude Code: nothing here is about that one
 NOW = int(time.time()) // 60 * 60 + 30              # every time in the checks counts from here, so a minute that ends halfway spoils nothing
 PALETTE = {"text": "#cdd6f4", "subtext0": "#a6adc8", "overlay2": "#9399b2", "overlay1": "#7f849c", "surface2": "#585b70", "surface1": "#45475a", "surface0": "#313244", "base": "#1e1e2e",
            "mantle": "#181825", "blue": "#89b4fa", "mauve": "#cba6f7", "yellow": "#f9e2af", "green": "#a6e3a1", "peach": "#fab387", "red": "#f38ba8"}
@@ -384,6 +387,36 @@ def bar(folder):
         same("a session with a bar of its own keeps the limits in the status line", (b.says(told(five=6, week=36)), "@claude_usage_bar" in form(b)), (kept, False))
 
 
+def context(folder):
+    """How full the context is, as the status line stores it for the sidebar."""
+    loader = importlib.machinery.SourceFileLoader("claude_sidebar", str(ALL / "claude-sidebar/claude-sidebar"))
+    sidebar = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    sys.dont_write_bytecode = True
+    loader.exec_module(sidebar)
+    with Bar(folder) as b:
+        kept = lambda: b("display-message", "-p", "-t", "webshop:1", "#{@claude_context}")
+        told = lambda share, talk="talk-1": b.says({"session_id": talk, "context_window": {"used_percentage": share}})
+        told(80.4)
+        same("how full the context is, is kept with the conversation it belongs to", kept(), "talk-1 80")
+        b("set", "-g", "status", "off")
+        told(81)
+        same("also without the bar", kept(), "talk-1 81")
+        told(None)
+        same("a number that Claude does not know any more is removed", (kept(), "@claude_context" in b("show-options", "-p", "-t", "webshop:1")), ("", False))
+        here = os.environ.get("TMUX_TMPDIR")
+        try:
+            os.environ["TMUX_TMPDIR"], sidebar.SERVER = str(b.home), ["-L", "look-bar"]
+            shown = lambda: sidebar.load()["agents"][0]["context"]
+            b.mark("webshop:1", state="work", since=100, sid="talk-1", pid=os.getpid())
+            told(14)
+            same("the sidebar reads it", shown(), 14)
+            told(15, "talk-2")
+            same("but not the number of another conversation", shown(), None)
+        finally:
+            os.environ.pop("TMUX_TMPDIR")
+            os.environ.update({"TMUX_TMPDIR": here} if here else {})
+
+
 def waiting(folder):
     ask = "Do you want to proceed?   Esc to cancel"
     cases = {                                                   # what the sidebar stores, and the word in the bar
@@ -394,8 +427,12 @@ def waiting(folder):
         "seen": (dict(state="done", since=100, seen=100), "", ""),
         "stopped": (dict(state="done", since=100, why="you stopped it"), "", ""),
         "busy": (dict(state="work", since=100), "", ""),
+        "away": (dict(state="done", since=100, pid=7, away=7), "", ""),
+        "awaystopped": (dict(state="needs", since=100, why="stopped: overloaded", pid=7, away=7), "", ""),
+        "awayasks": (dict(state="needs", since=100, why="Tea or coffee?", kind="question", pid=7, away=7), ask, "Needs you"),
+        "awaybefore": (dict(state="done", since=100, pid=8, away=7), "", "Finished"),
         "idle": (dict(state="idle", since=100), "", "")}
-    with Bar(folder, 200) as b:
+    with Bar(folder, 260) as b:
         for name, (values, page, _) in cases.items():
             b.tab(name, page, **values)
         text = b.shows(lambda text: "Finished" in text)
@@ -476,7 +513,9 @@ def colours(folder):
     record(re.fullmatch(r"(#[^\n]+\n([a-z-]+ = .+\n)+)+", text) and not re.search(r"= .*#(?![0-9a-f]{6}$)", text, re.M), "with a comment in plain words above them, never behind a value, where Ghostty would read it", text)
     ghostty = shutil.which("ghostty") or shutil.which("ghostty", path="/Applications/Ghostty.app/Contents/MacOS")
     if ghostty:                                             # it only reads the file and says what is wrong; no window
-        done = subprocess.run([ghostty, "+validate-config", f"--config-file={LOOK / 'ghostty.conf'}"], capture_output=True, text=True)
+        own = Path(folder, "ghostty-home")
+        own.mkdir()
+        done = subprocess.run([ghostty, "+validate-config", f"--config-file={LOOK / 'ghostty.conf'}"], env={**os.environ, "HOME": str(own), "XDG_CONFIG_HOME": str(own / ".config")}, capture_output=True, text=True)
         record(not done.returncode and not done.stdout + done.stderr, "and Ghostty itself accepts every line", done.stdout + done.stderr)
     else:
         print("skip  Ghostty is not here to check its lines")
@@ -497,6 +536,17 @@ def colours(folder):
     record(40 == len(words) == len(set(words)) and all(8 <= len(word) <= 32 and word == word.strip() for word in words), f"{len(words)} different spinner words of a good length", words)
 
 
+def stand_ins(folder):
+    """A folder with stand-ins for Claude Code and Ghostty, first on the PATH of the installers: they ask both for their version, and yours are
+    not started for a check."""
+    place = Path(folder, "stand-ins")
+    place.mkdir(exist_ok=True)
+    for name in ("claude", "ghostty", "gh"):
+        (place / name).write_text("#!/bin/sh\necho 9.9.9\n")
+        (place / name).chmod(0o755)
+    return str(place)
+
+
 def installer(folder):
     def home(name, files):
         place = Path(folder, name)
@@ -507,8 +557,8 @@ def installer(folder):
         for path, text in files.items():
             (place / path).parent.mkdir(parents=True, exist_ok=True)
             (place / path).write_text(text)
-        env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": ""}
-        return place, lambda which, *args: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env=env, capture_output=True, text=True)
+        env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": "", "PATH": stand_ins(folder) + os.pathsep + os.environ["PATH"]}
+        return place, lambda which, *args, **more: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env={**env, **more}, capture_output=True, text=True)
 
     def contents(place):
         return {str(f.relative_to(place)): f.read_text(errors="replace") for f in place.rglob("*") if f.is_file() and "backups" not in f.parts and "Caches" not in f.parts}
@@ -582,6 +632,67 @@ def installer(folder):
     same("our own lines are never mistaken for yours", again, notes)
     run("look", "uninstall")
     same("and uninstalling gives those files back as they were", contents(place), clash)
+    other = {"claude work/settings.json": '{\n  "theme": "light",\n  "spinnerVerbs": {\n    "mode": "append",\n    "verbs": [\n      "Pondering"\n    ]\n  }\n}\n'}
+    place, run = home("elsewhere", {**mine, **other})
+    there = {"CLAUDE_CONFIG_DIR": str(place / "claude work")}
+    run("look", **there)
+    now = contents(place)
+    same("with CLAUDE_CONFIG_DIR the theme and the settings go into the folder that it names, and ~/.claude stays as it is",
+         (json.loads(now["claude work/settings.json"])["theme"], "claude work/themes/catppuccin-mocha.json" in now, now[".claude/settings.json"], ".claude/themes/catppuccin-mocha.json" in now, run("look", "check", **there).returncode),
+         ("custom:catppuccin-mocha", True, mine[".claude/settings.json"], False, 0))
+    run("look")
+    same("installed both ways, each says that it is up to date", (run("look", "check", **there).returncode, run("look", "check").returncode), (0, 0))
+    run("look", "uninstall", **there)
+    same("and uninstalling with the variable gives both folders back what they had", contents(place), {**mine, **other})
+    (place / "another name").symlink_to(place / ".claude")
+    run("look", CLAUDE_CONFIG_DIR=str(place / "another name"))
+    run("look", "uninstall")
+    same("~/.claude under another name is the same folder: uninstalling without the variable gives back what you had", (place / ".claude/settings.json").read_text(), mine[".claude/settings.json"])
+    place, run = home("elsewhere-first", {**mine, **other})
+    for name in ("claude work", "claude other"):
+        run("look", CLAUDE_CONFIG_DIR=str(place / name))
+    said = run("look", "uninstall").stdout
+    same("installed with the variable and uninstalled without it, every folder that it named gets back what it had", contents(place), {**mine, **other})
+    record("stays there until they close" in said, "and it says what becomes of the note about the context", said)
+    place, run = home("shared", mine)
+    (place / "claude work").mkdir()
+    (place / "claude work/settings.json").symlink_to(place / ".claude/settings.json")
+    there = {"CLAUDE_CONFIG_DIR": str(place / "claude work")}
+    run("look", **there)
+    themes = lambda: [str(f.relative_to(place)) for f in place.rglob("themes/*")]
+    before, done = themes(), run("look", "uninstall", **there)
+    same("where two folders share their settings through a link, uninstalling puts back what you had, once, and no theme of ours is left",
+         (before, done.returncode, (place / ".claude/settings.json").read_text(), themes(), (place / "claude work/settings.json").is_symlink()),
+         (["claude work/themes/catppuccin-mocha.json"], 0, mine[".claude/settings.json"], [], True))
+    place, run = home("skills", {".claude/skills/mine/SKILL.md": "Mine\n", "claude work/settings.json": "{}\n"})
+    skills, before = ("brief", "understand-code", "metrics-review"), contents(place)
+    there = {"CLAUDE_CONFIG_DIR": str(place / "claude work")}
+    said = [(run(which, what, **there).returncode, contents(place) == before) for which in skills for what in ("--dry-run", "check")]
+    same("--dry-run and check of a skill write nothing, also no note of the folder that CLAUDE_CONFIG_DIR names", said, [(0, True), (1, True)] * 3)
+    said = [run(which, **there) for which in skills]
+    same("the skills go into the folder that CLAUDE_CONFIG_DIR names too, where Claude Code looks for them, and check looks there",
+         (sorted(f.parent.name for f in place.glob("claude work/skills/*/SKILL.md")), sorted(f.name for f in (place / ".claude/skills").iterdir()), [run(which, "check", **there).returncode for which in skills], [run(which, "check").returncode for which in skills]),
+         (sorted(skills), ["mine"], [0, 0, 0], [1, 1, 1]))
+    for which in skills:
+        (place / "claude work/skills" / which / "SKILL.md").write_text(f"Changed {which}\n")
+    said = [run(which, "uninstall") for which in skills]
+    copies = {f.name: f.read_text() for f in place.glob(".local/share/agentic-dev-setup/backups/*/*SKILL.md")}
+    same("and uninstalled without the variable they are taken out of that folder, each that you changed with a copy of it",
+         (contents(place), [done.returncode for done in said], copies), (before, [0, 0, 0], {f"claude work__skills__{which}__SKILL.md": f"Changed {which}\n" for which in skills}))
+    place, run = home("two-names", {"dot/claude/settings.json": other["claude work/settings.json"]})
+    (place / "cc").symlink_to(place / "dot/claude")
+    run("look", CLAUDE_CONFIG_DIR=str(place / "cc"))
+    run("look", "uninstall", CLAUDE_CONFIG_DIR=str(place / "dot/claude"))
+    same("a folder that you name in another way when you uninstall is still the same one", contents(place)["dot/claude/settings.json"], other["claude work/settings.json"])
+    place, run = home("config-outside", {})
+    real = {"tmux/tmux.conf": "set -g mouse on\n", "ghostty/config.ghostty": "font-size = 14\n"}
+    for name, text in real.items():
+        Path(folder, "real-config", name).parent.mkdir(parents=True)
+        Path(folder, "real-config", name).write_text(text)
+    run("look", XDG_CONFIG_HOME=folder + "/real-config")
+    now = contents(place)
+    run("look", "uninstall", XDG_CONFIG_HOME=folder + "/real-config")
+    same("in a trial with another home folder, the settings outside it that an inherited variable names stay as they are", (contents(Path(folder, "real-config")), ".tmux.conf" in now, contents(place)), (real, True, {}))
     place, run = home("empty", {})
     run("look")
     run("look", "uninstall")
@@ -592,7 +703,7 @@ def installer(folder):
 
 
 if __name__ == "__main__":
-    for test in (statusline, bar, waiting, tight, colours, installer):
+    for test in (statusline, bar, context, waiting, tight, colours, installer):
         with tempfile.TemporaryDirectory(prefix="look-", dir="/tmp") as folder:
             try:
                 test(os.path.realpath(folder))

@@ -1,0 +1,47 @@
+Overview  List   For you 11       2 need you   3 working   1 paused   3 to check                                                               Tue 12 Jan  15:12
+
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  To check ──────────────────────────── 3
+     █       customer-portal-frontend       █                      docs-site                 learning · branch main    │  3 on their desks, at the left
+     █▐▛███▜▌ Needs you question          █▐▛███▜▌ Needs you permission       ▗▀▀▀▀▀▖    Finished · not checked    │
+     ▀▜█████▛  2 signup-form      14m       ▀▜█████▛  2 changelog-script  1m      ▟▙███▟▙██  1 rust-practice    25m    │  Left for you ──────────────────────── 4
+       ▌▌ ▐▐                                  ▌▌ ▐▐                               ▝▛▛▀▜▜▘▀▀  1 file  +140 −0           │  ask   Choose: one diagram, or one    6m
+    Should a wrong email block the         Allow this command?                    “ten short exercises on              │        per service
+    form, or only warn?                    git log v2.3.0..v2.4.0                 lifetimes”                           │        architecture-overview-page
+    “check the email before the form       “try the script on the last three                                           │
+    is sent”                               releases”                                                                   │  ask   Do the ten exercises          25m
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │        rust-practice
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │
+             customer-portal-frontend       docs-site · branch overview-page              webshop-api · branch main    │  note  Try the new retry settings on  1h
+    ▗▀▀▀▀▀▖    Finished · not checked      ▗▀▀▀▀▀▖    Finished · not checked                 Paused · usage limit      │        staging
+    ▟▙███▟▙██  4 dark-mode         9m      ▟▙███▟▙██  1 architecture-     6m      ▐█▜█▜ ▜█▛  3 rate-limiter    here    │        retry-webhooks
+    ▝▛▛▀▜▜▘▀▀  11 files  +340 −85          ▝▛▛▀▜▜▘▀▀    overview-page             ▜████ ▀█▀  goes on at 15:57          │
+    “add a dark theme that follows         2 files  +96 −0                        same folder as price-rounding        │  note  Two charts keep their light    9m
+    the system”                            “one page that explains the            “limit each key to 100 requests a    │        colours
+                                           services”                              minute”                              │        dark-mode
+                                                                                                                       │
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │  Your notes ────────────────────────── 2
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  Ask Sam about the staging         today
+             customer-portal-frontend                            webshop-api                              docs-site    │  database
+    ▐█▜█▜ ███  Working · 5 of 7 done       ▐█▜█▜ ━━━  Working · 3 of 8 done       ▐█▜█▜ ━██  Working · 1 of 3 done     │  Read the pull request on caching
+    ▜████▀███  3 password-reset   41m      ▜████▀━━━  1 checkout-tests   22m      ▜████▀━━█  3 lint-rules        8m    │
+    ▜▀▀▀▀▀▀▀▛  writing tests               ▜▀▀▀▀▀▀▀▛  editing files               ▜▀▀▀▀▀▀▀▛  reading files             │  3 done today
+    quiet for 12m                          “add tests for refunds and             “make the code examples pass the     │
+    “add the reset link and its            partial captures”                      linter”                              │
+    tests”                                                                                                             │
+                                                                                                                       │
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄                                         │
+            webshop-api · branch main                                                                                  │
+               Your turn                   2 put away                                                                  │
+     ▐█▛██▛▌   4 price-rounding   17m                                                                                  │
+    ▝▜█████▛▘                              2 retry-webhooks     Your turn 1h                                           │
+    The totals are rounded once now…       3 sql-window-functions    Idle 2d                                           │
+    same folder as rate-limiter                                                                                        │
+    “find why totals are one cent                                                                                      │
+    off”                                   Back by itself when it asks.                                                │
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                                         │  Usage ─────────────────────────────────
+                                                                                                                       │  5 hours  ━━━━━━━━━━━━━━━━━━━━━━━━   71%
+                                                                                                                       │           starts again at 17:30
+                                                                                                                       │  week     ━━━━━━━━━━━━━━━━━━━━━━━━   41%
+
+  f back to the sidebar   n next who needs you   t note   v next view

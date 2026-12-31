@@ -13,6 +13,7 @@ MENU = HERE.parent
 ALL = MENU.parent
 TMUX = shutil.which("tmux") or shutil.which("tmux", path="/opt/homebrew/bin:/usr/local/bin:/opt/local/bin")
 RESULTS = []
+os.environ.pop("CLAUDE_CONFIG_DIR", None)        # the folder of your own Claude Code: nothing here is about that one
 LINK = f"{'Cmd' if sys.platform == 'darwin' else 'Ctrl'} + Shift + click"        # opens a link; the keys page names the key of the system it runs on
 
 STUB = r'''#!/usr/bin/python3 -IS
@@ -351,7 +352,7 @@ def extras(folder):
         record(w.sees("Welcome back. 3 conversations are open again."), "and brings them back when you say y", w.screen())
         until(lambda: "Welcome back" not in w.screen(), 6)
         w.press("C-a", "Space", "Up", "Enter")
-        record(w.sees("go to who is up next", "keyboard to the sidebar", "bring back after a restart", "Click a card in the sidebar"), "with them installed, the keys page lists their keys too", w.screen())
+        record(w.sees("go to who is up next", "keyboard to the sidebar", "bring back after a restart", "Click a sidebar card to go there."), "with them installed, the keys page lists their keys too", w.screen())
         w.press("q")
     finally:
         w.close()
@@ -566,6 +567,25 @@ def questions(folder):
     record(all(f'"{menu.NAMES[kind][0]}", "{kind}"' in side for kind in ("tab", "session", "new-session")) and f'"-w", "{menu.WIDE}", "-h", "{menu.NAME_HIGH}"' in side
            and f"cols < {menu.WIDE} or rows < {menu.ASK_HIGH + 1}" in side and f"#[fg={menu.TEXT},bold]" in side, "and so does the sidebar for a name")
 
+    asked, menu.tmux, there = menu.tmux, lambda *args: "bound", []
+    for menu.MAC in (True, False):
+        there.append(sorted({key for line in menu.keys_lines() for key in ("Ctrl+Tab", "Alt+1 to 9") if key in line}))
+    menu.tmux = asked
+    same("the keys page leaves out Alt and a number on a Mac, where Ghostty does not send them", there, [["Ctrl+Tab"], ["Alt+1 to 9", "Ctrl+Tab"]])
+
+    # A box is drawn again when its size changes, from the place where that signal arrives. A drawing that fails there must not come up
+    # wherever the menu is at that moment: while it waits for tmux that could leave it waiting for ever.
+    resized = ("import importlib.machinery, importlib.util, os, signal, sys, threading, time\nsys.dont_write_bytecode = True\n"
+               "spec = importlib.util.spec_from_loader('menu', importlib.machinery.SourceFileLoader('menu', sys.argv[1]))\nmenu = importlib.util.module_from_spec(spec)\nspec.loader.exec_module(menu)\n"
+               "drawn = []\ndef draw():\n    drawn.append(1)\n    if len(drawn) == 2:\n        raise OSError('the terminal has no size')\n    return []\n"
+               "def later():\n    time.sleep(0.4)\n    os.kill(os.getpid(), signal.SIGWINCH)\n    time.sleep(0.4)\n    os.write(int(sys.argv[2]), b'k')\n"
+               "threading.Thread(target=later, daemon=True).start()\nprint('key', next(menu.listen(draw)), len(drawn), flush=True)\n")
+    import pty
+    master, slave = pty.openpty()
+    done = subprocess.run([sys.executable, "-c", resized, str(MENU / "claude-menu"), str(master)], stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, pass_fds=[master], timeout=20)
+    os.close(master), os.close(slave)
+    same("a box whose drawing fails when the window changes its size goes on, and reads the next key", (done.stdout.strip()[-7:], done.stderr.strip()[-200:]), ("key k 2", ""))
+
     def choose(key, pane=None):
         w.press("C-a", "Space", "Up", "Up", "Enter")
         w.sees("Close this tab")
@@ -772,13 +792,24 @@ def box(folder):
 def page(folder):
     """The keys page with everything on it, in a window as on a laptop and in a low one."""
     everything = ("After Ctrl-a", "Space  the menu", "in it, New session ... makes a new group of tabs", "u  go to who is up next", "?  this page", "Tabs, as in a browser", "Ctrl+Shift+T  new tab", "Ctrl+Tab  next tab",
-                  "Alt+1 to 9    tab by number", "Inside a Claude", "With the mouse", LINK + " opens a link.")
+                  *([] if sys.platform == "darwin" else ["Alt+1 to 9    tab by number"]), "In the sidebar, after a", "s new session", "Inside a Claude", "With the mouse", LINK + " opens a link.")
     for rows, framed in ((47, True), (30, False)):
         w = World(Path(folder, str(rows)), extras=True, rows=rows, cols=150, conf=BROWSER_KEYS)
         try:
             w.press("C-a", "?")
             record(w.sees(*everything), f"at {rows} lines the whole page fits, with the browser keys when the sidebar has bound them", w.screen())
             same(f"{'with' if framed else 'and without'} its frame", "(any key closes)" in w.screen(), framed)
+            if framed:
+                list_keys = subprocess.run([sys.executable, str(ALL / "claude-sidebar/claude-sidebar"), "--help"], capture_output=True, text=True).stdout
+                known = set(re.findall(r"^  ([A-Za-z]) {8,}", list_keys.split("In the sidebar:")[1], re.M)) - {"u"}         # that one stands above, after the prefix
+                page_ = w.screen().split("In the sidebar, after a")[-1].split("Tabs, as in a browser")[0]
+                same("the sidebar's keys on it are the letters that the sidebar itself lists", set(re.findall(r"(?:^\W*|  )([A-Za-z]) \w", page_, re.M)), known)
+                # The words in short on this page, and what the help of the sidebar has to say of that key
+                means = {"n": ("next who needs you", "next Claude that needs you"), "d": ("changes", "the changes in its files"), "x": ("done with it", "done with it"), "t": ("your note", "a note for yourself"),
+                         "r": ("name", "rename its tab"), "v": ("next view", "the next view"), "f": ("whole window", "the whole window"), "c": ("new Claude", "start a new Claude"), "s": ("new session", "make a new session"),
+                         "X": ("close", "close it")}
+                there = {key: next((text for text in re.findall(rf"^  {key} {{8,}}(.*)", list_keys, re.M)), "") for key in means}
+                same("and each means there what the page says", [key for key, (short, long) in means.items() if not re.search(rf"(^\W*|  ){key} {short}(  |\W*$)", page_, re.M) or long not in there[key]], [])
             w.press("q")
         finally:
             w.close()
@@ -794,14 +825,25 @@ def narrow(folder):
         w.close()
 
 
+def stand_ins(folder):
+    """A folder with stand-ins for Claude Code and Ghostty, first on the PATH of the installers: they ask both for their version, and yours are
+    not started for a check."""
+    place = Path(folder, "stand-ins")
+    place.mkdir(exist_ok=True)
+    for name in ("claude", "ghostty"):
+        (place / name).write_text("#!/bin/sh\necho 9.9.9\n")
+        (place / name).chmod(0o755)
+    return str(place)
+
+
 def installer(folder):
     def home(name, files):
         place = new_home(Path(folder, name))
         for path, text in files.items():
             (place / path).parent.mkdir(parents=True, exist_ok=True)
             (place / path).write_text(text)
-        env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": ""}
-        return place, lambda which, *args: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env=env, capture_output=True, text=True)
+        env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": "", "PATH": stand_ins(folder) + os.pathsep + os.environ["PATH"]}
+        return place, lambda which, *args, **more: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env={**env, **more}, capture_output=True, text=True)
 
     def contents(place):
         return {str(f.relative_to(place)): f.read_text(errors="replace") for f in place.rglob("*") if f.is_file() and "backups" not in f.parts and "Caches" not in f.parts}
@@ -834,6 +876,15 @@ def installer(folder):
     place, run = home("own-help", {".tmux.conf": "bind-key -N 'my list' '?' list-keys\n" + mine[".tmux.conf"]})
     said = run("claude-menu", "--dry-run").stdout
     record("that key is used for the keys page" in said, "also when it is the ? key", said)
+    place, run = home("config-outside", {})
+    real = {"tmux/tmux.conf": "set -g mouse on\n", "ghostty/config.ghostty": "font-size = 14\n"}
+    for name, text in real.items():
+        Path(folder, "real-config", name).parent.mkdir(parents=True)
+        Path(folder, "real-config", name).write_text(text)
+    run("claude-menu", XDG_CONFIG_HOME=folder + "/real-config")
+    now = contents(place)
+    run("claude-menu", "uninstall", XDG_CONFIG_HOME=folder + "/real-config")
+    same("in a trial with another home folder, the settings outside it that an inherited variable names stay as they are", (contents(Path(folder, "real-config")), ".tmux.conf" in now, contents(place)), (real, True, {}))
     place, run = home("empty", {})
     run("claude-menu")
     run("claude-menu", "uninstall")

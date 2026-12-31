@@ -11,16 +11,17 @@ lets Claude Code use exact colours inside tmux. What you had there is remembered
 ~/.local/share/agentic-dev-setup/look-replaced.json. In the settings of tmux and Ghostty it adds one block
 of lines each. Every file it changes is first copied to ~/.local/share/agentic-dev-setup/backups.
 """
-import json, re, sys
+import re, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from settings_files import BIN, HOME, MAC, PLUGINS, SETTINGS, SHARE, Block, find, find_ghostty, ghostty_conf, read, settings, settings_text, short, start, tmux_conf, version
+import settings_files
+from settings_files import BIN, CLAUDE, MAC, SETTINGS, SHARE, Block, claude_folders, claude_text, configs_noted, find, find_ghostty, folders_noted, ghostty_conf, python_version, read, remember, settings, short, start, still_remembered, tmux_conf, version
 
 PROGRAM = BIN / "claude-statusline"
-THEME = HOME / ".claude/themes/catppuccin-mocha.json"
+THEME = "themes/catppuccin-mocha.json"          # in the folder of Claude Code
 REPLACED = SHARE / "look-replaced.json"
 BLOCK = Block("look")
 # refreshInterval: every minute as well, so that "not committed" is still right after you commit somewhere else
@@ -29,9 +30,9 @@ OURS = {"theme": "custom:catppuccin-mocha", "statusLine": {"type": "command", "c
         "env/CLAUDE_CODE_TMUX_TRUECOLOR": "1"}          # without it Claude Code uses only 256 colours inside tmux, so nothing matches exactly
 
 
-def remembered():
-    """What the settings said before us, and what we last put there."""
-    return {"yours": {}, "ours": {}, **json.loads(read(REPLACED) or "{}")}
+def remembered(folder):
+    """What the settings in this folder said before us, and what we last put there."""
+    return {"yours": {}, "ours": {}, **settings_files.remembered(REPLACED, folder)}
 
 
 def ours(key, value, old):
@@ -42,7 +43,7 @@ def ours(key, value, old):
 
 def needs():
     """Yield (must, message) for everything missing or too old."""
-    python = version("/usr/bin/python3", "-IS", "-c", "import sys; print(sys.version)")
+    python = python_version("/usr/bin/python3")
     if not python or python < (3, 9):
         yield True, "/usr/bin/python3 must be 3.9 or newer. " + ("Run: xcode-select --install" if MAC else "Update your system's python3 package.")
     if (version(find("tmux") or "tmux", "-V") or (9,)) < (3, 4):
@@ -71,11 +72,10 @@ def put(found, key, value):
         found[outer] = value
 
 
-def plan(install):
-    """Every file of ours, as (path, text after)."""
-    lines = lambda name: read(HERE / name).splitlines()
-    now = settings()
-    after, old = dict(now[1]), remembered()
+def in_claude(folder, install):
+    """What changes in this folder of Claude Code: the files in it, as (path, text after), and what to remember of it."""
+    now = settings(folder / "settings.json")
+    after, old = dict(now[1]), remembered(folder)
     for key, value in OURS.items():
         there = pick(after, key)
         if install:
@@ -87,12 +87,20 @@ def plan(install):
             put(after, key, value)
         elif ours(key, there, old):                     # what you chose yourself since then stays
             put(after, key, old["yours"].get(key))
+    return [(folder / THEME, read(HERE / "claude-theme.json") if install else None), (folder / "settings.json", claude_text(folder / "settings.json", now, after))], old
+
+
+def plan(install):
+    """Every file of ours, as (path, text after)."""
+    lines = lambda name: read(HERE / name).splitlines()
+    claude = [in_claude(folder, install) for folder in claude_folders("look", install)]
     return [(PROGRAM, read(HERE / "claude-statusline") if install else None),
-            (THEME, read(HERE / "claude-theme.json") if install else None),
-            BLOCK.change(tmux_conf(), lines("tmux.conf"), install, PLUGINS),
-            BLOCK.change(ghostty_conf(), lines("ghostty.conf"), install),
-            (REPLACED, json.dumps(old, indent=2, ensure_ascii=False) + "\n" if install else None),
-            (SETTINGS, settings_text(now, after))]
+            *BLOCK.in_tmux(lines("tmux.conf"), install),
+            *BLOCK.in_ghostty(lines("ghostty.conf"), install),
+            configs_noted("look", install),
+            (REPLACED, remember(REPLACED, CLAUDE, claude[0][1]) if install else still_remembered(REPLACED)),
+            *(file for files, _ in claude for file in files),
+            folders_noted("look", install)]
 
 
 def yours(path):
@@ -108,7 +116,7 @@ def warnings():
     """Settings of yours that ours replace."""
     now = settings()[1]
     for key, what in (("theme", "colour theme"), ("statusLine", "status line"), ("spinnerVerbs", "spinner words")):
-        if now.get(key) is not None and not ours(key, now[key], remembered()):
+        if now.get(key) is not None and not ours(key, now[key], remembered(CLAUDE)):
             yield f"Your own {what} in {short(SETTINGS)} is replaced. Uninstalling puts it back."
     setting = lambda line: tuple(part.strip() for part in line.partition("=")[::2])
     ghostty = dict(setting(line) for line in read(HERE / "ghostty.conf").splitlines() if not line.startswith("#"))
@@ -127,4 +135,5 @@ if __name__ == "__main__":
           "\nThe space at the edges comes with the next Ghostty window you open."
           "\nClaude Code picks up the theme and the status line by itself, and your usage limits appear in the bar at the bottom"
           "\nafter the next answer. Spinner words appear in new conversations.",
-          "Removed. In Ghostty press Ctrl+Shift+, (on a Mac Cmd+Shift+,). tmux keeps the bar and its colours until you restart it.")
+          "Removed. In Ghostty press Ctrl+Shift+, (on a Mac Cmd+Shift+,). tmux keeps the bar and its colours until you restart it."
+          "\nWhat was noted on open panes about how full each context is stays there until they close. The sidebar no longer shows it.")

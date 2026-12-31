@@ -1,0 +1,47 @@
+Overview  List   For you 11       2 need you   5 working   3 to check                                                     Tue 12 Jan  15:12
+
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  To check ──────────────────────────── 3
+     █ customer-portal-fronte…       █               docs-site          learning · branch main    │  3 on their desks, at the left
+     █▐▛███▜▌ Needs you  14m       █▐▛███▜▌ Needs you           ▗▀▀▀▀▀▖    Finished    25m    │
+     ▀▜█████▛  2 signup-form         ▀▜█████▛  2 changelog- 1m      ▟▙███▟▙██  1 rust-practice    │  Left for you ──────────────────────── 4
+       ▌▌ ▐▐   question                ▌▌ ▐▐     script             ▝▛▛▀▜▜▘▀▀  not checked        │  ask   Choose: one diagram, or one    6m
+    Should a wrong email block      permission                      1 file  +140 −0               │        per service
+    the form, or only warn?         Allow this command?             “ten short exercises on       │        architecture-overview-page
+    “check the email before         git log v2.3.0..v2.4.0          lifetimes”                    │
+    the form is sent”               “try the script on the…”                                      │  ask   Do the ten exercises          25m
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │        rust-practice
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │
+      customer-portal-frontend      docs-site · branch overvi…        customer-portal-frontend    │  note  Try the new retry settings on  1h
+    ▗▀▀▀▀▀▖    Finished             ▗▀▀▀▀▀▖    Finished     6m      ▐█▜█▜ ███  Working            │        staging
+    ▟▙███▟▙██  4 dark-mode  9m      ▟▙███▟▙██  1 architecture-      ▜████▀███  3 password- 41m    │        retry-webhooks
+    ▝▛▛▀▜▜▘▀▀  not checked          ▝▛▛▀▜▜▘▀▀    overview-page      ▜▀▀▀▀▀▀▀▛    reset            │
+    11 files  +340 −85              not checked                     5 of 7 done                   │  note  Two charts keep their light    9m
+    “add a dark theme that          2 files  +96 −0                 writing tests                 │        colours
+    follows the system”             “one page that explains         quiet for 12m                 │        dark-mode
+                                    the services”                   “add the reset link and…”     │
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │  Your notes ────────────────────────── 2
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  Ask Sam about the staging         today
+     webshop-api · branch main       webshop-api · branch main                     webshop-api    │  database
+    ▐█▜█▜ ▄▄▄  Working here 3m      ▐█▜█▜ ━██  Working              ▐█▜█▜ ━━━  Working            │  Read the pull request on caching
+    ▜████▀███  3 rate-limiter       ▜████▀━━█  4 price-    17m      ▜████▀━━█  1 checkout- 22m    │
+    ▜▀▀▀▀▀▀▀▛  1 of 4 done          ▜▀▀▀▀▀▀▀▛    rounding           ▜▀▀▀▀▀▀▀▛    tests            │  3 done today
+    running tests                   reading files                   3 of 8 done                   │
+    same folder as                  same folder as                  editing files                 │
+    price-rounding                  rate-limiter                    “add tests for refunds and    │
+    “limit each key to 100…”        “find why totals are one…”      partial captures”             │
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄                                  │
+                     docs-site                                                                    │
+    ▐█▜█▜ ━━━  Working              2 put away                                                    │
+    ▜████▀━██  3 lint-rules 8m                                                                    │
+    ▜▀▀▀▀▀▀▀▛  1 of 3 done          2 retry-webh… Your turn 1h                                    │
+    reading files                   3 sql-window-func… Idle 2d                                    │
+    “make the code examples                                                                       │
+    pass the linter”                Back by itself when it                                        │
+                                    asks.                                                         │
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                                  │  Usage ─────────────────────────────────
+                                                                                                  │  5 hours  ━━━━━━━━━━━━━━━━━━━━━━━━   71%
+                                                                                                  │           starts again at 17:30
+                                                                                                  │  week     ━━━━━━━━━━━━━━━━━━━━━━━━   41%
+
+  f back to the sidebar   n next who needs you   t note   v next view

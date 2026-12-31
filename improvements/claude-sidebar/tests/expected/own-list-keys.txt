@@ -1,0 +1,47 @@
+ Overview  List  For you 8
+
+ webshop-api
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ 1 checkout-tests         here 9m
+   Working  ━━━━━━━━━━ 2 of 5
+   reading the test files
+   “add tests for refunds and
+   partial captures”
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ 2 retry-webhooks              2m
+  Needs you permission
+   Allow the edit to
+   config/retry.yml?
+   “retry failed webhooks three
+   times, then give up”
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+ customer-portal-frontend
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ 1 shell
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+▌2 signup-form                 4m
+▌  Finished · not checked
+▌  4 files +120 −31
+▌  “check the email before the
+▌  form is sent”
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+ docs-site
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ 1 architecture-overview-page  3d
+   Idle
+   “one page that explains the
+   services”
+
+ 2 changelog-script           31m
+   Working  ━━━━━━━━━━━━ 4 of 6
+   running tests
+   “try the script on the last
+   three releases”
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+ n next who needs you  d changes
+ x checked  v next view

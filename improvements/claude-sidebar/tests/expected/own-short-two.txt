@@ -1,0 +1,21 @@
+Overview  List   For you 11
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ Needs you signup-form        14m
+   Two of the old release notes
+   name a tag that no longer
+   exists. Should the script skip
+   those releases, list them at
+   the end under a heading of
+   their own, or stop and ask you
+   for the right tag each time it
+   meets one, which can be twenty
+   times in a row?
+ Needs you changelog-script    1m
+   Allow this command?
+   git log v2.3.0..v2.4.0
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+ ↓ 3 finished, 5 more below
+
+ n next who needs you
+ f whole window        2 put away

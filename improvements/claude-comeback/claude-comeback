@@ -10,13 +10,14 @@
   claude-comeback saved    called when tmux-resurrect has saved
 
 It runs by itself when tmux starts (back --auto). The only thing it ever types is
-"claude --resume ID" plus the options that Claude was started with, and only into a
+"claude --resume ID" plus the options that Claude was started with, and in front of it
+CLAUDE_CONFIG_DIR=FOLDER for a conversation that is not in ~/.claude; and only into a
 tab that shows a shell. It never types inside a conversation. To switch the automatic
 part off: tmux set -g @claude-comeback off (or "ask" to be told and decide yourself).
 
 What it knows is kept in ~/.local/state/claude-comeback, one file per tmux server.
 """
-import fcntl, glob, json, os, re, shlex, shutil, subprocess, sys, time
+import binascii, fcntl, glob, json, os, re, shlex, shutil, subprocess, sys, time
 
 PLACES = [os.path.expanduser("~/.local/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
 TMUX = shutil.which("tmux") or shutil.which("tmux", path=os.pathsep.join(PLACES)) or "tmux"
@@ -35,6 +36,7 @@ FORGET = 30 * 86400
 YOUNG = float(os.environ.get("CLAUDE_COMEBACK_YOUNG", 300))          # "tmux has just started"; the checks change these two
 PATIENCE = float(os.environ.get("CLAUDE_COMEBACK_PATIENCE", 60))
 CUT_OFF = "Cut off by the restart. Say: continue"
+STOPPED = "you stopped it"      # the sidebar's own words for a turn that you interrupted
 LEFT = ("prompt_input_exit", "logout")      # you ended that conversation yourself
 # Start options worth passing again, as Claude's own option reader takes them. Everything else is dropped:
 # the task, the name, the model and effort (resume restores what the conversation last used) and anything unknown.
@@ -80,11 +82,64 @@ def plain(text, limit=240):
         if line.startswith("```"):
             code = not code
         elif line and not code and not line.startswith("|") and set(line) - set("-=* "):
+            line = line[:2000]          # no more is ever kept, and what follows gets slow on a line of thousands of brackets
             line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", line)
             words.append(re.sub(r"^(#+|>|[-*]|\d+\.)\s+", "", line).replace("**", "").replace("`", ""))
         if sum(map(len, words)) > limit:
             break
     return clean(" ".join(words), limit)
+
+
+def request(prompt):
+    """The start of a request, without the marks around text that was pasted."""
+    return plain(re.sub(r"</?pasted_content\b[^>]*>", "\n", str(prompt)))
+
+
+def mark_of(prompt, most=None):
+    """A few signs that stand for a whole prompt, to know again a request that Claude planned for itself. Of all of it, not of its first
+    words: a request of yours can begin like a planned one, and a table or a block of code has no words at all. Nothing for an empty one.
+    As the sidebar does it. When you type the very words of a planned request, nothing tells the two apart: it counts as the planned one.
+    With most, of so many signs at its start."""
+    text = " ".join(str(prompt).split())[:most]
+    return "%08x-%x" % (binascii.crc32(text.encode("utf-8", "replace")), len(text)) if text else ""
+
+
+def planned_mark(prompt):
+    """The mark of a request that Claude planned, as it said when it stopped. Of one with more than 1000 signs Claude Code gives only the
+    beginning, with a note such as "… [+600 chars]" after it. The mark of a beginning ends in a +. A request of yours that begins with all
+    of that beginning and goes on in another way counts as the planned one too: the note is not used to tell them apart, because it is known
+    from Claude Code's documentation and has not been seen from a real Claude."""
+    start = re.sub(r"[\ud800-\udfff]?… ?\[\+\d+ chars\]\s*\Z", "", str(prompt))
+    return mark_of(prompt) if start == str(prompt) or not start.strip() else mark_of(start) + "+"
+
+
+def is_planned(prompt, marks):
+    """Whether this whole request is one of those that Claude planned, by their marks."""
+    known = [re.fullmatch(r"([0-9a-f]{8}-([0-9a-f]+))(\+?)", str(mark)) for mark in (marks if isinstance(marks, list) else [])]
+    return any(one and one[1] == mark_of(prompt, int(one[2], 16) if one[3] else None) for one in known)
+
+
+def without_for_you(answer):
+    """An answer without its block "For you:", which the sidebar lists apart when it is set to: the last line that says so outside a
+    block of code, with the asks and notes that follow it. By the sidebar's own rule (left_for_you there), so that both keep the same
+    words of an answer."""
+    lines, fence, head = str(answer or "").split("\n"), "", None
+    for at, line in enumerate(lines):
+        line = line.strip()
+        mark = next((sign * (len(line) - len(line.lstrip(sign))) for sign in "`~" if line.startswith(sign * 3)), "")
+        if fence:
+            fence = "" if mark.startswith(fence) and line == mark else fence
+        elif mark and mark[0] not in line[len(mark):]:
+            fence = mark
+        elif len(line) <= 40 and re.fullmatch(r"(#+ *)?[*_]{0,3}for you(:[*_]{0,3}|[*_]{1,3}:)", line, re.I):
+            head = at
+    end = head = len(lines) if head is None else head
+    for at in range(head + 1, len(lines)):
+        if re.match(r"[-*] +[*_]{0,3}(ask|note)[*_]{0,3}:", lines[at].strip(), re.I):
+            end = at + 1
+        elif lines[at].strip():
+            break
+    return "\n".join(lines[:head] + lines[end:]) if end > head + 1 else str(answer or "")
 
 
 # ------------------------------------------------------------ processes
@@ -381,31 +436,38 @@ def hook():
             if name != "SessionStart" and not fits(folder) and fits(row["pane_current_path"]):
                 folder = row["pane_current_path"]       # Claude has moved to another folder since it started
             rec = data["records"][pane] = {"cwd": folder, "options": kept_options(words), "turn_open": False,
-                                           "task": "", "said": "", "ended_turn_at": 0, "seen": False}
+                                           "task": "", "said": "", "said_bare": "", "ended_turn_at": 0, "seen": False, "stopped": False, "planned": [], "planned_turn": ""}
         if name == "SessionStart" and ev.get("source") != "compact":
-            rec.update(turn_open=False, task="", said="", ended_turn_at=0, seen=False)
+            rec.update(turn_open=False, task="", said="", said_bare="", ended_turn_at=0, seen=False, stopped=False, planned=[], planned_turn="")
             old = None
             if ev.get("source") == "resume":
                 key = sid if sid in data["before"] else next((k for k, r in data["before"].items() if r.get("resume_as") == sid), None)
                 old = data["before"].pop(key, None)
-            if old:                 # it is back, by us or by your own hand
-                rec.update({k: old[k] for k in ("turn_open", "task", "said", "ended_turn_at", "seen") if k in old})
+            if old:                 # it is back, by us or by your own hand, and with it what it had planned: Claude Code brings that back too
+                rec.update({k: old[k] for k in ("turn_open", "task", "said", "said_bare", "ended_turn_at", "seen", "stopped", "planned", "planned_turn") if k in old})
+                if "said_bare" not in old:      # noted by an older version: the answer as it was, or it would count as one without words of its own
+                    rec["said_bare"] = rec["said"]
                 if old.get("at_save"):          # until the next save, a second restart rebuilds the same tabs: the place still holds
                     rec.setdefault("at_save", old["at_save"])
                 if row["@comeback_id"] == sid:
-                    status = dict(rec)
+                    status = dict(rec, was=old.get("pid"))
         rec.update(place(row), id=sid, pid=pid, last_alive=now, ended=None, ended_by_user=False, closed=False,
                    transcript=str(ev.get("transcript_path") or rec.get("transcript") or ""))
         prompt = str(ev.get("prompt") or "").strip()
         if name == "UserPromptSubmit":
-            rec["turn_open"] = True
-            if prompt and not prompt.startswith("<"):           # "<" is Claude Code talking to itself
-                rec["task"] = plain(prompt)
+            rec["turn_open"], rec["stopped"] = True, False
+            if prompt and is_planned(prompt, rec.get("planned")):         # one it gave itself, as it said when it stopped: yours stays, and the answer to it
+                rec["planned_turn"] = "open"                                # until this turn has an answer of its own
+            elif prompt and (not prompt.startswith("<") or prompt.startswith("<pasted_content")):       # "<" is Claude Code talking to itself, except around what you pasted
+                rec.update(task=request(prompt), said="", said_bare="", planned_turn="")        # an answer belongs to its request: this one has none yet
         elif name == "Stop":
             agents = [t for t in ev.get("background_tasks") or [] if t.get("type") not in ("shell", "monitor")]
-            rec.update(turn_open=bool(agents), said=plain(ev.get("last_assistant_message")), ended_turn_at=now, seen=False)
+            rec.update(turn_open=bool(agents), said=plain(ev.get("last_assistant_message")), said_bare=plain(without_for_you(ev.get("last_assistant_message"))),
+                       ended_turn_at=now, seen=False, stopped=False, planned_turn="answered" if rec.get("planned_turn") else "",
+                       planned=[planned_mark(one["prompt"]) for one in ev.get("session_crons") or [] if isinstance(one, dict) and mark_of(one.get("prompt") or "")])
         elif name in ("Interrupt", "StopFailure"):
-            rec.update(turn_open=False, ended_turn_at=now, seen=name == "Interrupt")
+            yours = name == "Interrupt" and ev.get("source") == "user"         # as the sidebar reads it: a stop by another session, a hook or the system is news to you
+            rec.update(turn_open=False, ended_turn_at=now, seen=yours, stopped=yours)
     if row["@comeback_id"]:
         show_status(pane, pid, status)
 
@@ -419,20 +481,37 @@ def show_status(pane, pid, rec):
         null = os.open(os.devnull, os.O_RDWR)
         for fd in (0, 1, 2):
             os.dup2(null, fd)
-        end, there = time.time() + 2, False
+        end, there, said = time.time() + 2, False, ""
         while rec and not there and time.time() < end:
-            there = (tmux("display", "-p", "-t", pane, "#{@claude_pid}") or "").strip() == str(pid)
+            now, _, said = (tmux("display", "-p", "-t", pane, "#{@claude_pid} #{@claude_said}") or "").strip().partition(" ")
+            said = re.sub(r"\\\$(?=[A-Za-z_{])", "$", said)          # tmux writes \$ for a $ that begins a name, and only there
+            there = now == str(pid)
             time.sleep(0 if there else 0.05)
         cmd = [["set", "-pu", "-t", pane, "@comeback_id"]]
         put = lambda key, value: cmd.append(["set", "-p", "-t", pane, "@claude_" + key, str(value)])
+        # A turn that Claude planned itself is not about your last request: the sidebar quotes none then, by this mark. That is the turn which
+        # the restart cut off, the one whose answer is the last, or one that you stopped: "you stopped it" is not about your request then. One
+        # that failed without an answer left yours and its answer as they were.
+        quote = lambda yours: cmd.append(["set", "-pu", "-t", pane, "@claude_task_old"] if yours else ["set", "-p", "-t", pane, "@claude_task_old", "1"])
         if there and rec.get("turn_open"):
             for key, value in (("state", "needs"), ("why", CUT_OFF), ("who", "main"), ("since", int(time.time())), ("task", rec.get("task") or "")):
                 put(key, value)
+            quote(not rec.get("planned_turn"))
         elif there and rec.get("ended_turn_at"):
-            for key, value in (("state", "done"), ("why", ""), ("since", rec["ended_turn_at"]), ("task", rec.get("task") or ""), ("said", rec.get("said") or "")):
+            quote(not (rec.get("planned_turn") == "answered" or rec.get("planned_turn") and rec.get("stopped")))
+            # The sidebar tells a turn that you stopped from one that finished by these words, and asks you to check only the second.
+            for key, value in (("state", "done"), ("why", STOPPED if rec.get("stopped") else ""), ("since", rec["ended_turn_at"]), ("task", rec.get("task") or "")):
                 put(key, value)
+            # The sidebar puts back the last answer it knows, without the lines that it lists apart. That one stays when it is this answer,
+            # with or without those lines: both cut an answer by the same rule. Any other one is of an earlier request, or of an earlier
+            # finish, and gives way; also to no answer, where the last turn ended without one.
+            flat, ours = lambda text: " ".join(str(text or "").split()).rstrip("…").rstrip(), rec.get("said") or ""
+            if flat(said) not in (flat(ours), flat(rec.get("said_bare", ours))):
+                put("said", ours)
             if rec.get("seen"):
                 put("seen", rec["ended_turn_at"])
+            if rec.get("was"):          # the sidebar can have work of this finish that names no conversation, only the process: see from_before() there
+                cmd.append(["set", "-p", "-t", pane, "@comeback_was", f"{rec['was']} {rec['ended_turn_at']}"])
         tmux(*[word for one in cmd for word in one + [";"]][:-1])
     finally:
         os._exit(0)
@@ -484,6 +563,17 @@ def newest_id(rec):
             break
         sid, path = found, further
     return sid
+
+
+def folder_of_claude(rec):
+    """The folder of Claude Code in which this conversation is, when that is not ~/.claude: the one that CLAUDE_CONFIG_DIR named when it was
+    started, maybe only for that one command. It is read from where the conversation lies, FOLDER/projects/PROJECT/ID.jsonl. None when its
+    name cannot be typed: without it, Claude would not find the conversation."""
+    projects = os.path.dirname(os.path.dirname(str(rec.get("transcript") or "")))
+    folder = os.path.dirname(projects)
+    if os.path.basename(projects) != "projects" or os.path.realpath(folder) == os.path.realpath(os.path.expanduser("~/.claude")):
+        return ""
+    return folder if folder.isprintable() and len(folder) <= 2000 else None
 
 
 def is_shell(command):
@@ -549,7 +639,7 @@ def bring(recs, rows, dry):
     """Reopen these conversations. Returns (lines to show, how many were typed, how many could not be)."""
     lines, typed, failed, taken = [], 0, 0, set()
     made_here = {}      # the id of each session made here, under the name that was asked for: tmux can write the name back with more backslashes than it was given
-    coming, told = sum(os.path.isdir(rec.get("cwd") or "") for rec in recs), 0
+    coming, told = sum(os.path.isdir(rec.get("cwd") or "") and folder_of_claude(rec) is not None for rec in recs), 0
     recs = sorted(recs, key=lambda r: (str(r.get("session")), r.get("window") or 0, r.get("pane") or 0))
     # A tab that was opened with a program of its own can look like a shell while that program runs: leave those alone.
     # Keys sent to a tab that is scrolled back would be read as scrolling commands, so those are left alone too.
@@ -576,8 +666,13 @@ def bring(recs, rows, dry):
             lines.append(f"not reopened, its folder is gone: {where(rec)}: {name} ({folder})")
             failed += 1
             continue
+        named = folder_of_claude(rec)
+        if named is None:
+            lines.append(f"not reopened, the name of its folder of Claude Code cannot be typed: {where(rec)}: {name} ({ascii(os.path.dirname(os.path.dirname(os.path.dirname(rec['transcript']))))})")
+            failed += 1
+            continue
         options, gone = still_there(rec.get("options") or [], folder)
-        command = " ".join(map(shlex.quote, ["claude", "--resume", rec["resume_as"], *options]))
+        command = (f"CLAUDE_CONFIG_DIR={shlex.quote(named)} " if named else "") + " ".join(map(shlex.quote, ["claude", "--resume", rec["resume_as"], *options]))
         note = "".join(f" (left out: {g})" for g in gone)
         if dry:
             lines.append(f"would reopen in {'its old tab' if row else 'a new tab'}: {where(rec)}: {name}{note}")

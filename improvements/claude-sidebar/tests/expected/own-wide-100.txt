@@ -1,0 +1,40 @@
+Overview  List   For you 8        1 needs you   2 working   2 to check          Tue 12 Jan  09:44
+
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+     █             webshop-api        customer-portal-frontend                     webshop-api
+     █▐▛███▜▌ Needs you           ▗▀▀▀▀▀▖    Finished     4m      ▐█▜█▜ ━━█  Working here 9m
+     ▀▜█████▛  2 retry-     2m      ▟▙███▟▙██  2 signup-form        ▜████▀━━━  1 checkout-
+       ▌▌ ▐▐     webhooks           ▝▛▛▀▜▜▘▀▀  not checked          ▜▀▀▀▀▀▀▀▛    tests
+    permission                      4 files  +120 −31               2 of 5 done
+    Allow the edit to               “check the email before         reading the test files
+    config/retry.yml?               the form is sent”               “add tests for refunds and
+    “retry failed webhooks                                          partial captures”
+    three times, then give up”
+
+
+
+
+
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+                     docs-site         docs-site · branch main
+    ▐█▜█▜ ▄▄▄  Working     31m           z z   Idle         3d
+    ▜████▀███  2 changelog-          ▗▀▀▀▀▀▖   1 architecture-
+    ▜▀▀▀▀▀▀▀▛    script             ▝▜▆███▆▛▘    overview-page
+    4 of 6 done                     “one page that explains
+    running tests                   the services”
+    “try the script on the
+    last three releases”
+
+
+
+
+
+
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+
+
+
+  5 hours 15%, starts again at 13:50   week 33%
+  f back to the sidebar   n next who needs you   t note   v next view

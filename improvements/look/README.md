@@ -4,9 +4,9 @@
 
 **What it does:**
 
-- **One palette:** Ghostty, tmux, the sidebar and Claude Code all use [Catppuccin Mocha](https://catppuccin.com/palette). Blue only means "you are here", orange "needs you", green "finished", teal "your turn", purple "working".
+- **One palette:** Ghostty, tmux, the sidebar in its dark look and Claude Code all use [Catppuccin Mocha](https://catppuccin.com/palette). Blue only means "you are here", orange "needs you", green "finished", teal "your turn", purple "working", yellow "paused".
 - **A line under each Claude about that Claude:** how full its context is, the folder and its Git branch, whether the work is committed and pushed, and the model. Colour only appears when something fills up: yellow from 70%, red from 90%.
-- **A bar at the bottom about all of them:** the session, its tabs, your usage limits once, and your own date and time. Another tab whose Claude waits says "Needs you" or "Finished" after its name.
+- **A bar at the bottom about all of them:** the session, its tabs, your usage limits once, and your own date and time. Another tab whose Claude waits says "Needs you" or "Finished" after its name. Here "Finished" goes away once you have looked at the answer; in the sidebar it stays until you check the work with `x`.
 - **A window that belongs to it:** the top row of the Ghostty window has the sidebar's colour, and text no longer touches the edge of the screen.
 - **Forty spinner words** of our own, such as "Asking the rubber duck".
 
@@ -50,7 +50,8 @@ Then run `./install look` again.
 - **A clock time and not "in 2 hours":** a countdown would often be wrong between two refreshes.
 - **No status colours for things that are not a status:** the model was purple and the branch green, all day, in Claudes that were neither working nor finished.
 - **Code in Claude's answers is still orange:** it seems to share the colour name `permission` with the question whether Claude may do something. That question is the one place inside Claude where orange rightly means "needs you", so the colour stays.
-- **What it replaces is remembered:** `./install uninstall` puts back the theme and status line you had, unless you chose something else since.
+- **What it replaces is remembered:** `./install uninstall` puts back the theme and status line you had, unless you chose something else since. When you use `CLAUDE_CONFIG_DIR`, all this is in the folder that it names. Uninstalling puts it back in every folder that the look was installed into.
+- **The sidebar reads the context from here:** the status line notes on each Claude's tmux pane how full its context is (`@claude_context`), and the [sidebar](../claude-sidebar/README.md) shows it as `Context` when you have a single Claude. After uninstalling, the last note stays on the pane until that pane closes, and the sidebar no longer shows it. If you put another status line in the place of this one while the look stays installed, nobody renews the note, and the sidebar goes on showing the last number for that conversation.
 
 ## Requirements
 
@@ -59,9 +60,9 @@ Python 3.9 at `/usr/bin/python3`, Claude Code 2.1.353, tmux 3.4 and Ghostty 1.3.
 ## Checking it
 
 ```sh
-python3 tests/run.py
+python3 improvements/look/tests/run.py
 ```
 
 By hand: start a new Claude in tmux and send it a message. The spinner is purple with one of the words, and the limits appear in the bar at the bottom after the first answer. Change a file, and the line under the prompt counts it within a minute. Open a new Ghostty window: its top row is as dark as the sidebar, and there is a little space at the right edge.
 
-Tested on Ubuntu 24.04 with tmux 3.4. Ghostty 1.4 accepts the lines for its window, and how the window looks with them has **not been seen yet**. The new bar and line were tried with made-up data and a stand-in for Claude, and then read as text from a terminal with real Claudes. With tmux 3.8a and Python 3.9, on Linux set up like a Mac (`../claude-sidebar/tests/mac-like.Dockerfile`), the checks pass (27 Dec 2026). **On a real Mac the checks had not run when this was written (27 Dec 2026).** GitHub runs these checks on a Mac as a trial (a step added on 27 Dec 2026): a failure there does not turn the run red; it shows as a warning on the run's page under Actions.
+The checks take about half a minute. All 126 pass on Ubuntu 24.04 with tmux 3.4 (31 Dec 2026). They touch nothing of yours, and one of them starts your own Ghostty: it asks whether that accepts the lines, with a home folder of its own and without a window. Without Ghostty it is left out. Ghostty 1.4 accepts the lines for its window, and how the window looks with them has **not been seen yet**. The new bar and line were tried with made-up data and a stand-in for Claude, and then read as text from a terminal with real Claudes. With tmux 3.8a and Python 3.9, on Linux set up like a Mac (`../claude-sidebar/tests/mac-like.Dockerfile`), 125 pass (31 Dec 2026). On GitHub's Mac 125 passed at commit a124f0d (31 Dec 2026); that Mac has no real window, so nobody has seen the look on one yet. A failure there does not turn GitHub's run red; it shows as a warning on the run's page under Actions.

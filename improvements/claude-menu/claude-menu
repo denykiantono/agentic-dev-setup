@@ -58,11 +58,17 @@ def prefix():
     return (tmux("show", "-gv", "prefix") or "C-b").strip().replace("C-", "Ctrl-").replace("M-", "Alt-")
 
 
+# The keys of the sidebar's list, in few rows: the page has to fit in a window of 30.
+IN_THE_SIDEBAR = [" In the sidebar, after a",
+                  "   n next who needs you  d changes  x done with it  t your note  r name",
+                  "   v next view  f whole window  c new Claude  s new session  X close"]
+
+
 def keys_lines(tight=False):
     """The keys page. Lines about the sidebar and Claude comeback are shown only where those are installed."""
     sidebar, comeback = (os.path.exists(os.path.join(BIN, name)) for name in ("claude-sidebar", "claude-comeback"))
     two = lambda left, right="": f"   {left:<37}{right}".rstrip()
-    browser = ["", " Tabs, as in a browser", two("Ctrl+Shift+T  new tab", "Ctrl+Tab  next tab"), "   Alt+1 to 9    tab by number"] if tmux("list-keys", "-T", "root", "M-1") else []
+    browser = ["", " Tabs, as in a browser", two("Ctrl+Shift+T  new tab", "Ctrl+Tab  next tab"), *([] if MAC else ["   Alt+1 to 9    tab by number"])] if tmux("list-keys", "-T", "root", "M-1") else []
     lines = [f" After {prefix()}",
              two("Space  the menu", "u  go to who is up next" if sidebar else ""),
              "          in it, New session ... makes a new group of tabs",
@@ -72,6 +78,7 @@ def keys_lines(tight=False):
              two('c      new tab      %  "  split', "z  this split full size, and back"),
              two(",      name the tab", "d  leave tmux, all keeps running"),
              two("[      scroll back (q leaves)", "?  this page"),
+             *([""] + IN_THE_SIDEBAR if sidebar else []),
              *browser,
              "",
              " Inside a Claude",
@@ -83,7 +90,7 @@ def keys_lines(tight=False):
              two("/resume    an old conversation", "!command   run it yourself"),
              "",
              " With the mouse",
-             *(["   Click a card in the sidebar to go there.", "   Right-click a card to close it (it asks first)."] if sidebar else []),
+             *(["   Click a sidebar card to go there. Right-click closes it (asks first)."] if sidebar else []),
              "   Drag to select: it is copied when you let go.",
              "   Shift + drag selects in Ghostty itself, not in tmux.",
              f"   {'Cmd' if MAC else 'Ctrl'} + Shift + click opens a link."]
@@ -385,7 +392,12 @@ def listen(draw):
     """Draw, and give every key you press, until whoever reads this has had enough. draw() gives the places that can be clicked."""
     import termios, tty
     decoder, old = codecs.getincrementaldecoder("utf-8")("ignore"), termios.tcgetattr(0)
-    signal.signal(signal.SIGWINCH, lambda *_: draw())
+    def resized(*_):
+        try:
+            draw()
+        except Exception:               # never out of here: it would come up wherever the menu is, also while tmux is asked. The loop below draws next
+            pass
+    signal.signal(signal.SIGWINCH, resized)
     tty.setraw(0, termios.TCSANOW)      # without TCSANOW, what you typed until here would be thrown away
     sys.stdout.write("\x1b[2J\x1b[?1000h\x1b[?1006h")         # the terminal has shown it already, in the wrong place. And: tell about clicks
     try:

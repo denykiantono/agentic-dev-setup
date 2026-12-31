@@ -1,0 +1,47 @@
+Overview  List   For you 11
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+  █       Needs you question
+  █▐▛███▜▌ signup-form        14m
+  ▀▜█████▛ Should a wrong email
+    ▌▌ ▐▐  block the form, or
+           only warn?
+ “check the email before the…”
+ customer-portal-frontend
+
+  █       Needs you permission
+  █▐▛███▜▌ changelog-script    1m
+  ▀▜█████▛ Allow this command?
+    ▌▌ ▐▐  git log v2.3.0..v2.4.0
+ “try the script on the last…”
+ docs-site
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ Finished  rust-practice      25m
+   not checked  1 file +140 −0
+   “ten short exercises on…”
+ Finished  dark-mode           9m
+   not checked  11 files +340 −85
+   “add a dark theme that…”
+ Finished  architecture-overv… 6m
+   not checked  2 files +96 −0
+   “one page that explains the…”
+
+ Working   password-reset     41m
+   quiet for 12m · writing tests
+   “add the reset link and its…”
+ Working   rate-limiter   here 3m
+   running tests · 1 of 4
+   same folder as price-rounding
+   “limit each key to 100…”
+ Working   price-rounding     17m
+   reading files
+   same folder as rate-limiter
+   “find why totals are one…”
+ Working   checkout-tests     22m
+   editing files · 3 of 8
+   “add tests for refunds and…”
+ Working   lint-rules          8m
+   reading files · 1 of 3
+   “make the code examples pass…”
+ Ctrl-b Space  menu
+ n next who needs you
+ f whole window        2 put away

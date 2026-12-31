@@ -1,0 +1,30 @@
+ Overview  List  For you 11
+
+ ↑ 4 Claudes above
+ customer-portal-frontend ───────
+ 1 shell
+ 2 signup-form                14m
+  Needs you question
+   Should a wrong email block the
+   form, or only warn?
+ 3 password-reset             41m
+   Working · quiet for 12m
+   writing tests · 5 of 7
+ 4 dark-mode                   9m
+   Finished · not checked
+   11 files +340 −85
+ docs-site ──────────────────────
+ 1 architecture-overview-page  6m
+   Finished · not checked
+   2 files +96 −0
+ 2 changelog-script            1m
+  Needs you permission
+   Allow this command?
+   git log v2.3.0..v2.4.0
+ 3 lint-rules                  8m
+   Working · reading files
+
+ ↓ 1 finished, 2 more below
+
+ n next who needs you
+ v next view  f whole window

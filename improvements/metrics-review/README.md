@@ -59,7 +59,7 @@ The limits of three metrics and one alert are judgement, not research.
 
 ## Changing it
 
-Edit the files in `skill/` here, then run `./install metrics-review`. `SKILL.md` holds the instructions, `live.py` the lookup in Grafana. If you change a rule, change it in `REPORT.md` too: the numbers must match.
+Edit the files in `skill/` here, then run `./install metrics-review`. That puts them in `~/.claude/skills`, or in `skills` below the folder that the variable `CLAUDE_CONFIG_DIR` of your shell names. `SKILL.md` holds the instructions, `live.py` the lookup in Grafana. If you change a rule, change it in `REPORT.md` too: the numbers must match.
 
 ## Checking it
 

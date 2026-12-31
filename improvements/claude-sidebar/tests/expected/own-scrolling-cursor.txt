@@ -1,0 +1,40 @@
+Overview  List   For you 11
+ ↑ 2 need you, above
+ Finished  rust-practice      25m
+   not checked  1 file +140 −0
+   “ten short exercises on…”
+ Finished  dark-mode           9m
+   not checked  11 files +340 −85
+   “add a dark theme that…”
+ Finished  architecture-overv… 6m
+   not checked  2 files +96 −0
+   “one page that explains the…”
+
+ Working   password-reset     41m
+   quiet for 12m · writing tests
+   “add the reset link and its…”
+ Working   rate-limiter   here 3m
+   running tests · 1 of 4
+   same folder as price-rounding
+   “limit each key to 100…”
+ Working   price-rounding     17m
+   reading files
+   same folder as rate-limiter
+   “find why totals are one…”
+ Working   checkout-tests     22m
+   editing files · 3 of 8
+   “add tests for refunds and…”
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ ▐█▜█▜ ━━█ Working · 1 of 3 done
+ ▜████▀━██ lint-rules          8m
+ ▜▀▀▀▀▀▀▀▛ reading files
+
+ You asked make the code examples
+           pass the linter
+ It did    Run the linter
+ Open      Fix the examples
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+
+ n next who needs you  d changes
+ x done with it  f whole window

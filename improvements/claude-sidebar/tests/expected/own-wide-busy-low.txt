@@ -1,0 +1,30 @@
+Overview  List   For you 11       2 need you   5 working   3 to check                                                                          Tue 12 Jan  15:12
+
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  To check ──────────────────────────── 3
+     █       customer-portal-frontend       █                      docs-site                 learning · branch main    │  3 on their desks, at the left
+     █▐▛███▜▌ Needs you question          █▐▛███▜▌ Needs you permission       ▗▀▀▀▀▀▖    Finished · not checked    │
+     ▀▜█████▛  2 signup-form      14m       ▀▜█████▛  2 changelog-script  1m      ▟▙███▟▙██  1 rust-practice    25m    │  Left for you ──────────────────────── 4
+       ▌▌ ▐▐                                  ▌▌ ▐▐                               ▝▛▛▀▜▜▘▀▀  1 file  +140 −0           │  ask   Choose: one diagram, or one    6m
+    Should a wrong email block the         Allow this command?                    “ten short exercises on              │        per service
+    form, or only warn?                    git log v2.3.0..v2.4.0                 lifetimes”                           │        architecture-overview-page
+    “check the email before the form       “try the script on the last three                                           │
+    is sent”                               releases”                                                                   │  ask   Do the ten exercises          25m
+                                                                                                                       │        rust-practice
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  note  Try the new retry settings on  1h
+             customer-portal-frontend       docs-site · branch overview-page               customer-portal-frontend    │        staging
+    ▗▀▀▀▀▀▖    Finished · not checked      ▗▀▀▀▀▀▖    Finished · not checked      ▐█▜█▜ ███  Working · 5 of 7 done     │        retry-webhooks
+    ▟▙███▟▙██  4 dark-mode         9m      ▟▙███▟▙██  1 architecture-     6m      ▜████▀███  3 password-reset   41m    │
+    ▝▛▛▀▜▜▘▀▀  11 files  +340 −85          ▝▛▛▀▜▜▘▀▀    overview-page             ▜▀▀▀▀▀▀▀▛  writing tests             │  note  Two charts keep their light    9m
+    “add a dark theme that follows         2 files  +96 −0                        quiet for 12m                        │        colours
+    the system”                            “one page that explains the            “add the reset link and its          │        dark-mode
+                                           services”                              tests”                               │
+                                                                                                                       │  ↓ 2 more, in For you
+                                                                                                                       │
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │
+                                                                                                                       │  Usage ─────────────────────────────────
+                                                                                                                       │  5 hours  ━━━━━━━━━━━━━━━━━━━━━━━━   71%
+                                                                                                                       │           starts again at 17:30
+  ↓ 5 desks out of sight                                                                                               │  week     ━━━━━━━━━━━━━━━━━━━━━━━━   41%
+
+  f back to the sidebar   n next who needs you   t note   v next view

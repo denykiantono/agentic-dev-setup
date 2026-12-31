@@ -1,0 +1,47 @@
+ Overview   List   For you 11
+
+ webshop-api ────────────────────
+ 1 checkout-tests             22m
+   Working · editing files
+ 2 retry-webhooks              1h
+   Your turn · put away
+ 3 rate-limiter           here 3m
+   Working · running tests
+   same folder as price-rounding
+ 4 price-rounding             17m
+   Working · reading files
+   same folder as rate-limiter
+ customer-portal-frontend ───────
+ 1 shell
+▎2 signup-form                14m
+▎  Needs you  question
+▎  Should a wrong email block the
+▎  form, or only warn?
+ 3 password-reset             41m
+   Working · quiet for 12m
+   writing tests · 5 of 7
+▌4 dark-mode                   9m
+▌  Finished · not checked
+▌  11 files +340 −85
+▌  “add a dark theme that follows
+▌  the system”
+ docs-site ──────────────────────
+ 1 architecture-overview-page  6m
+   Finished · not checked
+   2 files +96 −0
+▎2 changelog-script            1m
+▎  Needs you  permission
+▎  Allow this command?
+▎  git log v2.3.0..v2.4.0
+ 3 lint-rules                  8m
+   Working · reading files
+ learning ───────────────────────
+ 1 rust-practice              25m
+   Finished · not checked
+   1 file +140 −0
+ 2 notes
+ 3 sql-window-functions        2d
+   Idle · put away
+
+ n next who needs you  d changes
+ x checked  v next view

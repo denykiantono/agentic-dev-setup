@@ -8,7 +8,7 @@ saving into the temporary home.
 With CLAUDE_COMEBACK_PS=1 in front of the command, everything runs as on a system without /proc, the folder
 where Linux shows its running programs. A Mac has none.
 """
-import importlib.machinery, importlib.util, json, os, shlex, shutil, subprocess, sys, tempfile, time
+import importlib.machinery, importlib.util, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -18,6 +18,7 @@ TMUX = shutil.which("tmux") or shutil.which("tmux", path="/opt/homebrew/bin:/usr
 PLUGIN = next((p for p in (Path.home() / ".tmux/plugins/tmux-resurrect", Path.home() / ".config/tmux/plugins/tmux-resurrect") if (p / "scripts/save.sh").exists()), None)
 NO_PROC = not os.path.isdir("/proc/self") or bool(os.environ.get("CLAUDE_COMEBACK_PS"))         # the program decides in the same way. What it cannot do then is in the README
 RESULTS = []
+os.environ.pop("CLAUDE_CONFIG_DIR", None)        # the folder of your own Claude Code: nothing here is about that one
 CUT_OFF = "Cut off by the restart. Say: continue"
 
 STUB = r'''#!/usr/bin/python3 -IS
@@ -26,7 +27,7 @@ import json, os, re, signal, subprocess, sys, time, uuid
 home, pane, args, me = os.environ["HOME"], os.environ.get("TMUX_PANE", ""), sys.argv[1:], os.getpid()
 sid = args[args.index("--resume") + 1] if "--resume" in args else str(uuid.uuid4())
 folder = os.getcwd()
-project = os.path.join(home, ".claude/projects", re.sub(r"[^A-Za-z0-9]", "-", folder))
+project = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or home + "/.claude", "projects", re.sub(r"[^A-Za-z0-9]", "-", folder))
 path = lambda: os.path.join(project, sid + ".jsonl")
 if "--resume" in args and not os.path.exists(path()):
     sys.exit("No conversation found with session ID: " + sid)
@@ -58,7 +59,8 @@ if "--unseen" not in args:          # --unseen: as if it was opened before the h
     fire("SessionStart", source="resume" if "--resume" in args else "startup")
     # what the sidebar's own hook writes at this moment
     subprocess.run(["tmux", "set", "-p", "-t", pane, "@claude_state", "idle", ";", "set", "-p", "-t", pane, "@claude_pid", str(me), ";",
-                    "set", "-p", "-t", pane, "@claude_since", str(int(time.time()))])
+                    "set", "-p", "-t", pane, "@claude_since", str(int(time.time())),
+                    *([";", "set", "-p", "-t", pane, "@claude_said", open(f"{home}/kept-{sid}").read()] if os.path.exists(f"{home}/kept-{sid}") else [])])
 print("stub claude ready", flush=True)
 order = os.path.join(home, "ctl", pane.lstrip("%"))
 while True:
@@ -106,10 +108,10 @@ def new_home(place):
     return place
 
 
-def program():
+def program(which="claude-comeback"):
     """The program as a module, for the parts that need no tmux."""
-    loader = importlib.machinery.SourceFileLoader("comeback", str(COMEBACK / "claude-comeback"))
-    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("comeback", loader))
+    loader = importlib.machinery.SourceFileLoader(which.replace("-", "_"), str(ALL / which / which))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
     sys.dont_write_bytecode = True
     loader.exec_module(module)
     return module
@@ -264,6 +266,41 @@ def options(folder):
          heard, [(at, "Bringing back 5 conversations. Give it a moment before you type.") for at in (0, 6, 12)])
 
 
+def answers(folder):
+    """The words that are kept of an answer: the sidebar's rule for its lines "For you:" is written a second time here. Needs no tmux."""
+    ours, theirs = program().without_for_you, program("claude-sidebar").left_for_you
+    asks = "For you:\n- ask: Say when\n- note: Read it"
+    table = [("no such lines", "All done.\nThis is for you: a cake.", None),
+             ("only those lines", asks, ""),
+             ("at the start", asks + "\nThat is all.", "That is all."),
+             ("in the middle, with empty lines", "Done.\n\nFor you:\n\n- ask: Say when\n\nThat is all.", "Done.\n\n\nThat is all."),
+             ("twice: only the last counts", "One.\n" + asks + "\nTwo.\n" + asks, "One.\n" + asks + "\nTwo."),
+             ("the last one without an ask", "One.\n" + asks + "\nTwo.\nFor you:\nnothing", None),
+             ("in a block of code", "Write this:\n```\n" + asks + "\n```\nDone.", None),
+             ("in a block with ~~~", "Write this:\n~~~ text\n" + asks + "\n~~~\nDone.", None),
+             ("in a block with a shorter fence in it", "````\n```\n" + asks + "\n````\nDone.", None),
+             ("in a block with an opening fence in it", "```\n```text\n" + asks + "\n```\nDone.", None),
+             ("before a block of code", asks + "\n```\n" + asks + "\n```", "```\n" + asks + "\n```"),
+             ("after code on one line", "```make```\n" + asks, "```make```"),
+             ("after a block that never ends", "```\nmake\n" + asks, None),
+             ("bold", "Done.\n**For you:**\n- **ask:** Say when", "Done."),
+             ("bold before the colon", "Done.\n**For you**:\n- *note*: Read it", "Done."),
+             ("a heading", "Done.\n## For you:\n* ask: Say when", "Done."),
+             ("a heading without a colon", "Done.\n## For you\n- ask: Say when", None),
+             ("other words", "Done.\nFor you:\n- Say when", None)]
+    for label, answer, want in table:
+        want = answer if want is None else want
+        same(f"an answer loses the same lines here and in the sidebar: {label}", (ours(answer), theirs(answer)[0]), (want, want))
+    kept = [program().plain, lambda text: program("claude-sidebar").plain(text, 240)]
+    long = "https://example.com/" + "a" * 2100
+    for label, answer in (("a link of 2100 signs", f"See [the page]({long}) for more."), ("a longer text after one", f"[the page]({long}) and\nthen the rest"), ("a semicolon at the end", "make; make install;"),
+                          ("a price with a backslash", "It costs \\$5, escaped"), ("many lines", "One line of it.\n" * 40), ("code and a table", "Done:\n```\nmake\n```\n|a|b|\n- **one**")):
+        same(f"both keep the same words of an answer with {label}", kept[0](answer), kept[1](answer))
+    started = time.monotonic()
+    kept[0]("[" * 40000)
+    record(time.monotonic() - started < 1, "and a line of forty thousand brackets does not hold up Claude", f"{time.monotonic() - started:.1f} seconds")
+
+
 def basics(folder):
     """The hook, and a restart without tmux-resurrect."""
     w = World(folder)
@@ -316,6 +353,8 @@ def basics(folder):
     record(until(lambda: w.option(mine["pane"], "@claude_state") == "done") and w.option(mine["pane"], "@claude_said") == "Done. The login page works again."
            and w.option(mine["pane"], "@claude_task") == "Fix the login page", "the sidebar shows the finished one as Finished again, with what Claude said",
            [w.option(mine["pane"], o) for o in ("@claude_state", "@claude_said", "@claude_task")])
+    same("and it notes on that tab which process finished then, and when: by that the sidebar knows work again that has no conversation there",
+         w.option(mine["pane"], "@comeback_was"), f"{A['pid']} {w.option(mine['pane'], '@claude_since')}")
     record(until(lambda: w.option(other["pane"], "@claude_state") == "needs") and w.option(other["pane"], "@claude_why") == CUT_OFF,
            "and the one that was cut off under Needs you, saying so", [w.option(other["pane"], o) for o in ("@claude_state", "@claude_why")])
     same("the mark it used for that is gone again", [w.option(s["pane"], "@comeback_id") for s in back], ["", ""])
@@ -541,6 +580,52 @@ def places(folder):
            w.state()["records"].get(only))
     w.kill()
 
+    w = World(Path(folder, "work"))                         # a conversation of a Claude that was started with a folder of its own, as an alias does it
+    w.start()
+    own, usual, odd = w.tab("two", "own", "shop"), w.tab("two", "usual", "guide"), w.tab("two", "odd", "lab")
+    kept, ids = w.home / "claude work", {}
+    for name, pane, there in (("own", own, kept), ("odd", odd, w.home / "claude\u00a0odd")):       # a no-break space, which the program types nowhere
+        n = len(w.starts())
+        w.tmux("send-keys", "-t", pane, "-l", f"CLAUDE_CONFIG_DIR={shlex.quote(str(there))} claude")
+        w.tmux("send-keys", "-t", pane, "Enter")
+        until(lambda: len(w.starts()) > n and "stub claude ready" in (w.tmux("capture-pane", "-p", "-t", pane) or ""))
+        ids[name] = w.starts()[-1]["id"]
+    ids["usual"] = w.claude(usual)["id"]
+    for pane in (own, usual, odd):
+        w.do(pane, event="UserPromptSubmit", prompt="work in a folder of its own")
+    w.comeback("saved")
+    w.kill()
+    w.start()
+    own, usual, odd = w.tab("two", "own", "shop"), w.tab("two", "usual", "guide"), w.tab("two", "odd", "lab")
+    n = len(w.starts())
+    said = w.comeback("back").stdout
+    until(lambda: len(w.resumed(n)) == 2)
+    typed = {name: " ".join((w.tmux("capture-pane", "-p", "-J", "-t", pane) or "").split()) for name, pane in (("own", own), ("usual", usual))}
+    record({s["id"]: s["pane"] for s in w.resumed(n)} == {ids["own"]: own, ids["usual"]: usual} and f"CLAUDE_CONFIG_DIR='{kept}' claude --resume {ids['own']}" in typed["own"] and "CLAUDE_CONFIG_DIR" not in typed["usual"],
+           "a conversation that is in another folder of Claude Code comes back too: that folder is typed in front of the command, and only there", (w.resumed(n), typed))
+    record("not reopened, the name of its folder of Claude Code cannot be typed: two, tab 3 (odd)" in said and "claude\\xa0odd" in said and "--resume" not in (w.tmux("capture-pane", "-p", "-t", odd) or "") and ids["odd"] in w.state()["before"],
+           "where the name of that folder cannot be typed nothing is typed: it says so, and the conversation stays remembered", (said, w.tmux("capture-pane", "-p", "-t", odd)))
+    w.kill()
+
+    w = World(Path(folder, "older"))                        # notes of a version before this one, which did not keep the answer without its lines "For you:"
+    w.start()
+    old = w.tab("two", "old", "shop")
+    w.claude(old)
+    w.do(old, event="UserPromptSubmit", prompt="make the search faster")
+    w.do(old, event="Stop", last_assistant_message="It is twice as fast.")
+    w.kill()
+    path = w.home / ".local/state/claude-comeback/cb.json"
+    notes = w.state()
+    for one in [*notes["records"].values(), *notes["before"].values()]:
+        for key in ("said_bare", "planned", "planned_turn"):
+            one.pop(key, None)
+    path.write_text(json.dumps(notes))
+    w.start()
+    old = w.tab("two", "old", "shop")
+    w.comeback("back")
+    record(until(lambda: w.option(old, "@claude_said") == "It is twice as fast."), "after an update the answers that the version before it noted come back too", (w.option(old, "@claude_said"), w.option(old, "@claude_state"), w.state()))
+    w.kill()
+
     for place, session in (("named", "v2.0: next"), ("slashed", "x\\y")):
         w = World(Path(folder, place))
         w.start()
@@ -629,17 +714,88 @@ def resurrect(folder):
     docs = w.tab("beta", "docs", "guide")
     w.tab("beta", "plain", "guide")
     solo, extra = w.tab("gamma", "solo", "lab"), w.tab("gamma", "", "lab")
-    claudes = {name: w.claude(pane) for name, pane in (("api", api), ("web", web), ("docs", docs), ("solo", solo), ("extra", extra))}
-    for name, pane in (("api", api), ("web", web), ("docs", docs), ("solo", solo), ("extra", extra)):
+    short, block = w.tab("delta", "short", "lab"), w.tab("delta", "block", "lab")
+    loop, price = w.tab("delta", "loop", "lab"), w.tab("delta", "price", "lab")
+    plan, midway = w.tab("delta", "plan", "lab"), w.tab("delta", "midway", "lab")
+    halt, yours = w.tab("delta", "halt", "lab"), w.tab("delta", "yours", "lab")
+    tabs = {"api": api, "web": web, "docs": docs, "solo": solo, "extra": extra, "short": short, "block": block, "loop": loop, "price": price, "plan": plan, "midway": midway, "halt": halt, "yours": yours}
+    claudes = {name: w.claude(pane) for name, pane in tabs.items()}
+    for name, pane in tabs.items():
         w.do(pane, event="UserPromptSubmit", prompt=f"work on {name}")
     w.do(api, event="Stop", last_assistant_message="All tests pass.")
-    w.do(solo, event="Stop", last_assistant_message="Nothing to do.")
+    w.do(api, event="UserPromptSubmit", prompt='<pasted_content name="log">\nTotal: 12\n</pasted_content>\nand now the rest')
+    marks = lambda pane: tuple(w.state()["records"][pane].get(key) for key in ("seen", "stopped"))       # read at once: the next event of any tab looks again who was seen
+    w.do(api, event="StopFailure", error="server_error")
+    failed = marks(api)
+    w.do(api, event="Interrupt", source="system")           # stopped by a hook or the system, not by you
+    same("a turn that failed and one that something else stopped are both kept as not seen, and not as stopped by you", (failed, marks(api)), ((False, False), (False, False)))
+    (w.home / f"kept-{claudes['api']['id']}").write_text("All tests pass.")                    # the sidebar gives back the last answer it knows
+    w.do(solo, event="Stop", last_assistant_message="Set $HOME first.\n\nFor you:\n- ask: Say when\n\nThat is all.")
+    (w.home / f"kept-{claudes['solo']['id']}").write_text("Set $HOME first. That is all.")       # what the sidebar kept of it, and gives back itself: without the lines it lists apart
+    same_start = "I made the change that you asked for, and all tests pass. "
+    (w.home / f"kept-{claudes['web']['id']}").write_text(same_start + "The form is blue.")      # and what it kept of an earlier finish, which starts like the last one
+    w.do(extra, event="Stop", last_assistant_message="A first answer.\n\nFor you:\n- note: Read it")
+    (w.home / f"kept-{claudes['extra']['id']}").write_text("A first answer.")
+    w.do(extra, event="UserPromptSubmit", prompt="and now more")
+    w.do(extra, event="Interrupt", source="user")
+    same("one that you stopped is kept as stopped by you, so you have seen it", marks(extra), (True, True))
+    w.do(short, event="Stop", last_assistant_message="Done. The report is ready.")
+    (w.home / f"kept-{claudes['short']['id']}").write_text("Done.")                            # of an earlier finish, and the start of the last one
+    w.do(block, event="Stop", last_assistant_message="For you:\n- ask: Say when")
+    (w.home / f"kept-{claudes['block']['id']}").write_text("")                                  # nothing is left of it without the lines it lists apart
+    w.do(loop, event="Stop", last_assistant_message="All servers are up.", session_crons=[{"id": "1", "prompt": "check the **deploy**"}, "damaged"])
+    w.do(loop, event="UserPromptSubmit", prompt="check the **deploy**")
+    w.do(loop, event="StopFailure", error="server_error")
+    (w.home / f"kept-{claudes['loop']['id']}").write_text("All servers are up.")
+    # what it plans for itself: one that is only a block of code, and a long one
+    long = "Look at the deploy of the shop and say what changed since the last look. " * 4
+    crons = [{"id": "1", "prompt": "```\nmake check\n```"}, {"id": "2", "prompt": long}, {"id": "3", "prompt": "check the deploy"}]
+    record_of = lambda pane: tuple(str(w.state()["records"][pane].get(key))[:18] for key in ("task", "said"))
+    w.do(plan, event="Stop", last_assistant_message="A first answer.", session_crons=crons)
+    w.do(plan, event="UserPromptSubmit", prompt="| file | lines |\n| --- | --- |\n| a.py | 12 |")
+    table = record_of(plan)
+    w.do(plan, event="Stop", last_assistant_message="A second answer.", session_crons=crons)
+    w.do(plan, event="UserPromptSubmit", prompt=long + "Then say why the last one failed.")
+    same("a request of yours is not taken for one that Claude planned: neither a table, where a planned one is only a block of code, nor one that starts with the 240 signs of a planned one",
+         (table, record_of(plan)), (("", ""), ("Look at the deploy", "")))
+    w.do(plan, event="Stop", last_assistant_message="A third answer.", session_crons=crons)
+    w.do(plan, event="UserPromptSubmit", prompt="write the report")
+    w.do(plan, event="Stop", last_assistant_message="The report is written.", session_crons=crons)
+    # Claude Code gives a planned one of more than 1000 signs only by its start, with a note of how many are missing
+    big = "Go through the open points of the shop,\none after the other, and say what is new. " * 20
+    crons.append({"id": "4", "prompt": f"{big[:1000]}… [+{len(big) - 1000} chars]"})
+    w.do(plan, event="Stop", last_assistant_message="The report is written.", session_crons=crons)
+    w.do(plan, event="UserPromptSubmit", prompt=big)
+    same("a long one that Claude planned, of which Claude Code names only the start, is known again too", record_of(plan), ("write the report", "The report is writ"))
+    w.do(plan, event="Stop", last_assistant_message="Nothing is new.", session_crons=crons)
+    w.do(plan, event="UserPromptSubmit", prompt=big[:900] + "Then stop.")
+    same("and a request of yours that shares only a part of that start is yours", record_of(plan), ("Go through the ope", ""))
+    w.do(plan, event="UserPromptSubmit", prompt="write the report")
+    w.do(plan, event="Stop", last_assistant_message="The report is written.", session_crons=crons)
+    w.do(plan, event="UserPromptSubmit", prompt="check the deploy")
+    w.do(plan, event="Stop", last_assistant_message="Deploy: no change.", session_crons=crons)
+    (w.home / f"kept-{claudes['plan']['id']}").write_text("Deploy: no change.")
+    w.do(midway, event="Stop", last_assistant_message="The page is written.", session_crons=crons)
+    w.do(midway, event="UserPromptSubmit", prompt="check the deploy")          # and the restart comes while it does that
+    (w.home / f"kept-{claudes['midway']['id']}").write_text("The page is written.")
+    w.do(halt, event="Stop", last_assistant_message="All is green.", session_crons=crons)
+    w.do(halt, event="UserPromptSubmit", prompt="check the deploy")
+    w.do(halt, event="Interrupt", source="user")                                # you stopped what it had planned, not your own request
+    (w.home / f"kept-{claudes['halt']['id']}").write_text("All is green.")
+    w.do(yours, event="Stop", last_assistant_message="The page is up.", session_crons=crons)
+    w.do(yours, event="UserPromptSubmit", prompt="check the deploy")
+    w.do(yours, event="Stop", last_assistant_message="Deploy: no change.", session_crons=crons)
+    w.do(yours, event="UserPromptSubmit", prompt="make the button blue")
+    w.do(yours, event="Stop", last_assistant_message="It is blue.", session_crons=crons)
+    (w.home / f"kept-{claudes['yours']['id']}").write_text("It is blue.")
+    w.do(price, event="Stop", last_assistant_message="It costs \\$5 in $HOME.\n\nFor you:\n- ask: Pay it")
+    (w.home / f"kept-{claudes['price']['id']}").write_text("It costs \\$5 in $HOME.")
     w.tmux("run-shell", f"{w.home}/plugin/scripts/save.sh")
     record(until(lambda: (w.home / "resurrect/last").exists() and all(r.get("at_save") for r in w.state()["records"].values())),
            "tmux-resurrect saves, and tells us", list(w.state()["records"].values())[:1])
-    want = {name: w.where(pane).rsplit("|", 1)[0] for name, pane in (("api", api), ("web", web), ("docs", docs), ("solo", solo), ("extra", extra))}
+    want = {name: w.where(pane).rsplit("|", 1)[0] for name, pane in tabs.items()}
     w.tmux("kill-window", "-t", "=alpha:1")             # after the save a tab is closed, so the others are renumbered
-    w.do(web, event="Stop", last_assistant_message="Web is done.")
+    w.do(web, event="Stop", last_assistant_message=same_start + "The report is ready.")
     record(w.state()["records"][web]["window"] == 2 and w.state()["records"][web]["at_save"]["window"] == 3, "(the tabs were renumbered after the save)", w.state()["records"][web])
     w.kill()
 
@@ -649,15 +805,47 @@ def resurrect(folder):
     time.sleep(0.5)
     same("with tmux-resurrect and no automatic restore, it waits for your restore", len(w.starts()), n)
     w.tmux("run-shell", f"{w.home}/plugin/scripts/restore.sh")
-    back = until(lambda: len(w.resumed(n)) == 5 and w.resumed(n), wait=30)
-    same("after the restore, all five conversations are resumed, each once", sorted(s["id"] for s in back or []), sorted(c["id"] for c in claudes.values()))
+    back = until(lambda: len(w.resumed(n)) == len(tabs) and w.resumed(n), wait=30)
+    same("after the restore, all thirteen conversations are resumed, each once", sorted(s["id"] for s in back or []), sorted(c["id"] for c in claudes.values()))
     got = {name: next((w.where(s["pane"]).rsplit("|", 1)[0] for s in back or [] if s["id"] == c["id"]), None) for name, c in claudes.items()}
     same("each in the tab it was in when tmux-resurrect saved, also the two in the same folder", got, want)
     pane = lambda name: next(s["pane"] for s in back if s["id"] == claudes[name]["id"])
-    record(until(lambda: [w.option(pane(x), "@claude_state") for x in ("api", "web", "docs", "solo", "extra")] == ["done", "done", "needs", "done", "needs"])
-           and w.option(pane("web"), "@claude_said") == "Web is done.", "and the sidebar shows each one's status again",
-           [w.option(pane(x), "@claude_state") for x in ("api", "web", "docs", "solo", "extra")])
+    states = lambda: {x: w.option(pane(x), "@claude_state") for x in tabs}
+    record(until(lambda: states() == {**dict.fromkeys(tabs, "done"), "docs": "needs", "midway": "needs"}), "and the sidebar shows each one's status again", states())
+    answer = lambda x: re.sub(r"\\\$(?=[A-Za-z_{])", "$", w.option(pane(x), "@claude_said"))                    # tmux writes \$ for a $ that begins a name
+    same("an answer that the sidebar has put back itself stays as it is, without the lines it lists apart: also where those stood in the middle of the answer, and with the name of a variable in it", answer("solo"), "Set $HOME first. That is all.")
+    same("also where nothing is left of it without those lines", answer("block"), "")
+    same("but one that it put back from an earlier finish gives way to the last one, also where the two start with the same sixty signs", answer("web"), same_start + "The report is ready.")
+    same("or where all of it is the start of the last one", answer("short"), "Done. The report is ready.")
+    same("also with a price that has a backslash in it", answer("price"), "It costs \\$5 in $HOME.")
+    same("a request that Claude gave itself, as it had planned, takes the place neither of yours nor of the answer to it, also when it failed", (w.option(pane("loop"), "@claude_task"), answer("loop")), ("work on loop", "All servers are up."))
+    same("one that you stopped comes back as stopped by you, which is what the sidebar reads: it does not ask you to check it. The answer to an earlier request is gone, as before the restart",
+         (w.option(pane("extra"), "@claude_why"), w.option(pane("extra"), "@claude_task"), answer("extra")), ("you stopped it", "and now more", ""))
+    same("one that something else stopped does not: it comes back as finished and not seen, so that you are asked to look, and without an answer that was about an earlier request",
+         (w.option(pane("api"), "@claude_why"), w.option(pane("api"), "@claude_seen"), w.option(pane("api"), "@claude_task"), answer("api")), ("", "", "Total: 12 and now the rest", ""))
+    old = lambda x: w.option(pane(x), "@claude_task_old")
+    same("a turn that Claude planned itself and that ended with an answer comes back with that answer and without your request beside it, which it does not answer: the sidebar quotes none, as before the restart",
+         (answer("plan"), old("plan"), w.option(pane("plan"), "@claude_task")), ("Deploy: no change.", "1", "write the report"))
+    same("one that the restart cut off is not shown as your request cut off, which was finished long before",
+         (w.option(pane("midway"), "@claude_why"), old("midway")), ("Cut off by the restart. Say: continue", "1"))
+    same("nor is one that you stopped shown as your request stopped: that one was finished", (w.option(pane("halt"), "@claude_why"), old("halt"), answer("halt")), ("you stopped it", "1", "All is green."))
+    same("a request of yours that came after a turn which Claude planned is quoted", (w.option(pane("yours"), "@claude_task"), old("yours"), answer("yours")), ("make the button blue", "", "It is blue."))
+    same("a request of yours is quoted as before, also beside a planned turn that failed without an answer", (old("extra"), old("api"), old("docs"), old("loop")), ("", "", "", ""))
+    w.do(pane("loop"), event="UserPromptSubmit", prompt="check the **deploy**")
+    same("what it planned is still known after the restart, so the next planned request there takes the place neither of yours nor of its answer, and a second restart brings both back",
+         tuple(w.state()["records"][pane("loop")].get(key) for key in ("task", "said")), ("work on loop", "All servers are up."))
     w.kill()
+
+
+def stand_ins(folder):
+    """A folder with stand-ins for Claude Code and Ghostty, first on the PATH of the installers: they ask both for their version, and yours are
+    not started for a check."""
+    place = Path(folder, "stand-ins")
+    place.mkdir(exist_ok=True)
+    for name in ("claude", "ghostty"):
+        (place / name).write_text("#!/bin/sh\necho 9.9.9\n")
+        (place / name).chmod(0o755)
+    return str(place)
 
 
 def installer(folder):
@@ -666,8 +854,8 @@ def installer(folder):
         for path, text in files.items():
             (place / path).parent.mkdir(parents=True, exist_ok=True)
             (place / path).write_text(text)
-        env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": ""}
-        return place, lambda which, *args: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env=env, capture_output=True, text=True)
+        env = {**os.environ, "HOME": str(place), "SETUP_SYSTEM": "Linux", "XDG_CONFIG_HOME": "", "PATH": stand_ins(folder) + os.pathsep + os.environ["PATH"]}
+        return place, lambda which, *args, **more: subprocess.run([sys.executable, str(ALL / which / "install.py"), *args], env={**env, **more}, capture_output=True, text=True)
 
     def contents(place):
         return {str(f.relative_to(place)): f.read_text(errors="replace") for f in place.rglob("*") if f.is_file() and "backups" not in f.parts and "Caches" not in f.parts}
@@ -702,6 +890,36 @@ def installer(folder):
     place, run = home("own-hook", dict(mine, **{".tmux.conf": "set -g @resurrect-hook-post-save-all 'echo saved'\n" + mine[".tmux.conf"]}))
     said = run("claude-comeback", "--dry-run").stdout
     record("tmux keeps only one such line" in said, "a restore or save hook of your own is pointed out", said)
+    named_too = {".tmux.conf": "bind B run-shell \"$HOME/.local/bin/claude-comeback save\"\n",
+                 ".claude/settings.json": json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "~/bin/log.sh --after claude-comeback"}]}]}}, indent=2) + "\n"}
+    place, run = home("named-too", named_too)
+    run("claude-comeback")
+    now, code = contents(place)[".claude/settings.json"].count("claude-comeback"), run("claude-comeback", "check").returncode
+    said = run("claude-comeback", "uninstall").stdout
+    same("a hook and a key of your own that only name comeback stay, and uninstalling names them", (now, code, contents(place), said.count("keeps your own")), (7, 0, named_too, 2))
+    two = {**mine, "claude work/settings.json": '{\n  "model": "haiku"\n}\n'}
+    place, run = home("elsewhere", two)
+    there_in = lambda place: {"CLAUDE_CONFIG_DIR": str(place / "claude work")}
+    there = there_in(place)
+    run("claude-comeback", **there)
+    now = contents(place)
+    same("with CLAUDE_CONFIG_DIR the hooks go into the folder that it names, and ~/.claude stays as it is", (now["claude work/settings.json"].count("claude-comeback"), now[".claude/settings.json"]), (6, mine[".claude/settings.json"]))
+    run("claude-comeback")
+    run("claude-comeback", "uninstall", **there)
+    same("and after installing both ways, uninstalling with the variable takes them out of both", contents(place), two)
+    place, run = home("elsewhere-first", two)
+    run("claude-comeback", **there_in(place))
+    said = run("claude-comeback", "uninstall").stdout
+    same("installed with the variable and uninstalled without it, they are taken out of the folder that it named", (contents(place), "~/claude work/settings.json" in said), (two, True))
+    place, run = home("config-outside", {})
+    real = {"tmux/tmux.conf": "set -g mouse on\n", "ghostty/config.ghostty": "font-size = 14\n"}
+    for name, text in real.items():
+        Path(folder, "real-config", name).parent.mkdir(parents=True)
+        Path(folder, "real-config", name).write_text(text)
+    run("claude-comeback", XDG_CONFIG_HOME=folder + "/real-config")
+    now = contents(place)
+    run("claude-comeback", "uninstall", XDG_CONFIG_HOME=folder + "/real-config")
+    same("in a trial with another home folder, the settings outside it that an inherited variable names stay as they are", (contents(Path(folder, "real-config")), ".tmux.conf" in now, contents(place)), (real, True, {}))
     place, run = home("empty", {})
     run("claude-comeback")
     run("claude-comeback", "uninstall")
@@ -709,7 +927,7 @@ def installer(folder):
 
 
 if __name__ == "__main__":
-    groups = {test.__name__: test for test in (options, basics, crowd, said, edges, guards, places, wrapped, resurrect, installer)}
+    groups = {test.__name__: test for test in (options, answers, basics, crowd, said, edges, guards, places, wrapped, resurrect, installer)}
     chosen = sys.argv[1:] or list(groups)
     if [name for name in chosen if name not in groups]:         # a name with a typing mistake would check nothing and look like a success
         print(f"There is no such group. The groups are: {', '.join(groups)}", file=sys.stderr)

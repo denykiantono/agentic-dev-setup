@@ -1,0 +1,47 @@
+Overview  List   For you
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+
+  ▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀  Working
+  ▀▀▀ ▀▀▀ ▀  ▀▀▀▀▀▀  1 of 4 done
+ ▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  ▀              ▀
+
+ checkout-tests           here 6m
+ ~/code/webshop-api
+
+ reading the test files
+
+ You asked add tests for refunds
+           and partial captures
+
+ It did    Find the checkout
+           tests
+
+ Open      List the refund paths
+
+ Context   14% used
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ For you ────────────────────────
+ Nothing needs you.
+ Nothing to check, no notes.
+
+ Usage ──────────────────────────
+ 5 hours  ━━━━━━━━━━━━━━━━━    8%
+          starts again at 14:10
+ week     ━━━━━━━━━━━━━━━━━   31%
+
+
+
+
+
+
+
+
+
+
+
+
+ t note  v next view
+ f whole window

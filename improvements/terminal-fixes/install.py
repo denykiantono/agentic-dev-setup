@@ -11,13 +11,13 @@ cleanupPeriodDays, unless you already keep conversations longer; what you had th
 ~/.local/share/agentic-dev-setup/terminal-fixes-replaced.json. Every file it changes is first copied
 to ~/.local/share/agentic-dev-setup/backups.
 """
-import json, os, re, sys
+import os, re, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent))
-from settings_files import MAC, PLUGINS, SETTINGS, SHARE, Block, find, read, settings, settings_text, short, start, tmux_conf, version
+from settings_files import CLAUDE, MAC, SETTINGS, SHARE, Block, claude_folders, claude_text, configs_noted, find, folders_noted, read, remember, remembered, settings, short, start, still_remembered, tmux_conf, version
 
 BLOCK = Block("terminal-fixes")
 REPLACED = SHARE / "terminal-fixes-replaced.json"
@@ -36,35 +36,41 @@ def needs():
         yield False, "xclip was not found, so Ctrl+V cannot paste a picture into Claude Code. The README says how to get it without sudo."
 
 
-def remembered():
-    """What the settings said before us, and what we put there."""
-    return json.loads(read(REPLACED) or "{}")
-
-
 def number(value):
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def plan(install):
-    """Every file of ours, as (path, text after)."""
-    now = settings()
-    after, old = dict(now[1]), remembered()
+def in_claude(folder, install):
+    """What changes in this folder of Claude Code: its settings, as (path, text after), and what to remember of them: what they said before us, and
+    what we put there."""
+    now = settings(folder / "settings.json")
+    after, old = dict(now[1]), remembered(REPLACED, folder)
     there = after.get(KEEP)
     if install and not (number(there) and there >= DAYS):      # a longer time of your own stays as it is
         old = {"yours": old.get("yours") if there == old.get("ours") else there, "ours": DAYS}
         after[KEEP] = DAYS
     elif not install and old and there == old.get("ours"):      # what you chose yourself since then stays
-        after.pop(KEEP)
         if old.get("yours") is not None:
-            after[KEEP] = old["yours"]
-    return [BLOCK.change(tmux_conf(), read(HERE / "tmux.conf").splitlines(), install, PLUGINS),
-            (REPLACED, json.dumps(old, indent=2) + "\n" if install and old else None),
-            (SETTINGS, settings_text(now, after))]
+            after[KEEP] = old["yours"]                           # in its own place in the file
+        else:
+            after.pop(KEEP)
+    return (folder / "settings.json", claude_text(folder / "settings.json", now, after)), old
+
+
+def plan(install):
+    """Every file of ours, as (path, text after)."""
+    claude = [in_claude(folder, install) for folder in claude_folders("terminal-fixes", install)]
+    old = claude[0][1]
+    return [*BLOCK.in_tmux(read(HERE / "tmux.conf").splitlines(), install),
+            configs_noted("terminal-fixes", install),
+            (REPLACED, (remember(REPLACED, CLAUDE, old) if old else read(REPLACED)) if install else still_remembered(REPLACED)),
+            *(file for file, _ in claude),
+            folders_noted("terminal-fixes", install)]
 
 
 def warnings():
     """Settings of yours that ours replace."""
-    there, old = settings()[1].get(KEEP), remembered()
+    there, old = settings()[1].get(KEEP), remembered(REPLACED, CLAUDE)
     if there is not None and there != old.get("ours") and not (number(there) and there >= DAYS):
         yield f"Your own {KEEP} of {there} in {short(SETTINGS)} is replaced by {DAYS}. Uninstalling puts it back."
     inside = False

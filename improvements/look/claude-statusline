@@ -10,6 +10,7 @@ the least important one first, and the words stay plain.
 Your usage limits are the same for every Claude, so inside tmux they are shown once, in the bar
 at the bottom. Each Claude only hears about them when it answers, so this program stores the
 newest reading in tmux, where the lines in tmux.conf show it. Without that bar, they are in this line.
+How full the context is goes to tmux as well, for the sidebar.
 """
 import json, os, re, subprocess, sys, time
 
@@ -133,14 +134,25 @@ def put_in_bar(pane, bar):
     return tmux("set-option", "-g", "status-format[0]", bar.replace(YOURS, OURS)) is not None
 
 
+def keep_context(data, pane, known):
+    """Tell the sidebar how full the context of this Claude is, with the conversation that this is true for. Only when it changed, because
+    tmux draws the windows again when an option is set. Claude does not always know it, for example just after it made the conversation shorter."""
+    talk, share = re.sub(r"[^\w.-]", "", str(get(data, "session_id") or ""))[:80], percent(get(data, "context_window", "used_percentage"))
+    now = f"{talk} {share}" if talk and share is not None else ""
+    if now != known:
+        tmux("set-option", "-p", "-t", pane, "@claude_context", now) if now else tmux("set-option", "-pu", "-t", pane, "@claude_context")
+
+
 def shared(data):
     """Store what is newer than what tmux knows. Returns the limits that the bar shows, so that this line can leave them out."""
     pane, mine = os.environ.get("TMUX_PANE"), {key: reading(data, key, most) for key, _, _, most in LIMITS}
     if not os.environ.get("TMUX") or not pane:
         return set()
     ask = [f"#{{@claude_usage_{name}{more}}}" for _, _, name, _ in LIMITS for more in ("", "_until", "_time")]
-    said = (tmux("display-message", "-p", "-t", pane, "\n".join(["#{?@claude_usage_bar,1,0}#{?#{==:#{status},off},0,1}", *ask, "#{status-format[0]}"])) or "").split("\n")
-    if said[0] != "11" or len(said) < 8:                                # our lines are not in this tmux, or the bar is hidden
+    full, *said = (tmux("display-message", "-p", "-t", pane, "\n".join(["#{@claude_context}", "#{?@claude_usage_bar,1,0}#{?#{==:#{status},off},0,1}", *ask, "#{status-format[0]}"])) or "").split("\n")
+    if said:
+        keep_context(data, pane, full)
+    if len(said) < 8 or said[0] != "11":                                # our lines are not in this tmux, or the bar is hidden
         return set()
     changes, there = [], set()
     for (key, _, name, most), known in zip(LIMITS, (said[1:4], said[4:7])):

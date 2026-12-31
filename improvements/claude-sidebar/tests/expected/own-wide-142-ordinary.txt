@@ -1,0 +1,47 @@
+Overview  List   For you 8        1 needs you   2 working   2 to check                                                    Tue 12 Jan  09:44
+
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  To check ──────────────────────────── 2
+     █             webshop-api        customer-portal-frontend                     webshop-api    │  Dark mode for the portal             1h
+     █▐▛███▜▌ Needs you           ▗▀▀▀▀▀▖    Finished     4m      ▐█▜█▜ ━━█  Working here 9m    │  not checked · 11 files +340 −85
+     ▀▜█████▛  2 retry-     2m      ▟▙███▟▙██  2 signup-form        ▜████▀━━━  1 checkout-        │  dark-mode · tab closed, kept here
+       ▌▌ ▐▐     webhooks           ▝▛▛▀▜▜▘▀▀  not checked          ▜▀▀▀▀▀▀▀▛    tests            │
+    permission                      4 files  +120 −31               2 of 5 done                   │  1 on its desk, at the left
+    Allow the edit to               “check the email before         reading the test files        │
+    config/retry.yml?               the form is sent”               “add tests for refunds and    │  Left for you ──────────────────────── 3
+    “retry failed webhooks                                          partial captures”             │  ask   Say when it may go live        4m
+    three times, then give up”                                                                    │        signup-form
+                                                                                                  │
+                                                                                                  │  note  The error messages are only in 4m
+                                                                                                  │        English
+                                                                                                  │        signup-form
+                                                                                                  │
+                                                                                                  │  note  Try the new retry settings on  1h
+                                                                                                  │        staging
+                                                                                                  │        retry-settings
+                                                                                                  │        conversation ended, kept here
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄                                  │  Your notes ────────────────────────── 2
+                     docs-site         docs-site · branch main                                    │  Ask Sam about the staging         today
+    ▐█▜█▜ ▄▄▄  Working     31m           z z   Idle         3d                                    │  database
+    ▜████▀███  2 changelog-          ▗▀▀▀▀▀▖   1 architecture-                                    │  Read the pull request on caching
+    ▜▀▀▀▀▀▀▀▛    script             ▝▜▆███▆▛▘    overview-page                                    │
+    4 of 6 done                     “one page that explains                                       │  3 done today
+    running tests                   the services”                                                 │
+    “try the script on the                                                                        │
+    last three releases”                                                                          │
+                                                                                                  │
+                                                                                                  │
+                                                                                                  │
+                                                                                                  │
+                                                                                                  │
+                                                                                                  │
+                                                                                                  │
+                                                                                                  │
+                                                                                                  │
+                                                                                                  │
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                                  │  Usage ─────────────────────────────────
+                                                                                                  │  5 hours  ━━━━━━━━━━━━━━━━━━━━━━━━   15%
+                                                                                                  │           starts again at 13:50
+                                                                                                  │  week     ━━━━━━━━━━━━━━━━━━━━━━━━   33%
+
+  f back to the sidebar   n next who needs you   t note   v next view

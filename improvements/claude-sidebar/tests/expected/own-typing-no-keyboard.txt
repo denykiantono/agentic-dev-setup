@@ -1,0 +1,47 @@
+Overview  List   For you 8
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+  █       Needs you permission
+  █▐▛███▜▌ retry-webhooks      2m
+  ▀▜█████▛ Allow the edit to
+    ▌▌ ▐▐  config/retry.yml?
+ “retry failed webhooks three
+ times, then give up”
+ webshop-api
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ For you ────────────────────────
+ ask   Say when it may go live
+       signup-form
+ check Dark mode for the portal
+       dark-mode · tab closed
+ 1 more to check below · 2 notes
+ 2 of your own · 1 waiting above
+
+ ▗▀▀▀▀▀▖   Finished · not checked
+ ▟▙███▟▙██ signup-form         4m
+ ▝▛▛▀▜▜▘▀▀ 4 files  +120 −31
+ “check the email before the form
+ is sent”
+
+ ▐█▜█▜ ━━━ Working · 2 of 5 done
+ ▜████▀━━█ checkout-tests here 9m
+ ▜▀▀▀▀▀▀▀▛ reading the test files
+ “add tests for refunds and
+ partial captures”
+
+ ▐█▜█▜ ━━█ Working · 4 of 6 done
+ ▜████▀━━█ changelog-script   31m
+ ▜▀▀▀▀▀▀▀▛ running tests
+ “try the script on the last
+ three releases”
+
+      z z  Idle
+  ▗▀▀▀▀▀▖  architecture-       3d
+ ▝▜▆███▆▛▘ overview-page
+ “one page that explains the
+ services”
+
+
+ Your note:
+ Ask Kim about the invoice
+ numbers tomorrow
+ Ctrl-b a  go on typing

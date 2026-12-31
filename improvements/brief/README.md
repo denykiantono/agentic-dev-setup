@@ -37,7 +37,7 @@ The limit of four questions, the Stay or Leave choice and the two rounds of fixe
 
 ## Changing it
 
-Edit `SKILL.md` here, then run `./install brief`. Step 2 matters most: it lists what you usually forget to mention.
+Edit `SKILL.md` here, then run `./install brief`. That puts it in `~/.claude/skills`, or in `skills` below the folder that the variable `CLAUDE_CONFIG_DIR` of your shell names. Step 2 matters most: it lists what you usually forget to mention.
 
 ## Checking it
 

@@ -1,0 +1,486 @@
+{
+ "now": 1799747040,
+ "zone": 0,
+ "home": "/home/sam",
+ "keyboard": true,
+ "socket": "",
+ "server": "1",
+ "started": 1799657040,
+ "client": "/dev/pts/1",
+ "prefix": "Ctrl-b",
+ "menu": false,
+ "panes": [
+  "%1",
+  "%2",
+  "%4",
+  "%5",
+  "%6"
+ ],
+ "usage": {
+  "5h": [
+   15,
+   1799761800
+  ],
+  "week": [
+   33,
+   1800006240
+  ]
+ },
+ "store": {
+  "work": [
+   {
+    "id": "sid-gone-1",
+    "sid": "sid-gone-1",
+    "pane": "",
+    "server": "1",
+    "pid": "",
+    "since": 1799743420,
+    "asked": 1799742520,
+    "name": "dark-mode",
+    "project": "",
+    "title": "Dark mode for the portal",
+    "top": "",
+    "size": [
+     11,
+     340,
+     85
+    ],
+    "shares": [],
+    "ended": "",
+    "closed": 1799743720,
+    "where": "closed"
+   },
+   {
+    "id": "sid-4",
+    "sid": "sid-4",
+    "pane": "%4",
+    "server": "1",
+    "pid": "4004",
+    "since": 1799746780,
+    "asked": 1799746780,
+    "name": "signup-form",
+    "project": "customer-portal-frontend",
+    "title": "Signup form checks",
+    "top": "/home/sam/code/portal",
+    "size": [
+     4,
+     120,
+     31
+    ],
+    "shares": [],
+    "ended": "",
+    "closed": 0,
+    "where": "finished"
+   }
+  ],
+  "left": [
+   {
+    "id": "left-1",
+    "kind": "ask",
+    "text": "Say when it may go live",
+    "sid": "sid-4",
+    "name": "signup-form",
+    "time": 1799746780
+   },
+   {
+    "id": "left-2",
+    "kind": "note",
+    "text": "The error messages are only in English",
+    "sid": "sid-4",
+    "name": "signup-form",
+    "time": 1799746780
+   },
+   {
+    "id": "left-3",
+    "kind": "note",
+    "text": "Try the new retry settings on staging",
+    "sid": "sid-gone-2",
+    "name": "retry-settings",
+    "time": 1799743420
+   }
+  ],
+  "notes": [
+   {
+    "id": "note-1",
+    "text": "Ask Sam about the staging database",
+    "time": 1799739840,
+    "due": "2027-01-12"
+   },
+   {
+    "id": "note-2",
+    "text": "Read the pull request on caching",
+    "time": 1799739840,
+    "due": ""
+   }
+  ],
+  "today": {
+   "finished": 4,
+   "checked": 2,
+   "waited": 240,
+   "closed": 1
+  },
+  "yesterday": null
+ },
+ "sessions": [
+  {
+   "name": "webshop-api",
+   "target": "$0",
+   "windows": {
+    "@1": {
+     "name": "checkout-tests",
+     "index": "1",
+     "here": true,
+     "agents": [
+      {
+       "target": "%1",
+       "pid": "4001",
+       "sid": "sid-1",
+       "state": "work",
+       "status": "work",
+       "stored": "work",
+       "told": true,
+       "why": "",
+       "kind": "",
+       "command": "",
+       "task": "add tests for refunds and partial captures",
+       "asked": 1799746480,
+       "said": "",
+       "since": 1799746480,
+       "title": "Checkout tests for refunds",
+       "session": "webshop-api",
+       "window": "checkout-tests",
+       "tab": "1",
+       "here": true,
+       "seen": true,
+       "named": true,
+       "name": "checkout-tests",
+       "folder": "/home/sam/code/webshop-api",
+       "top": "/home/sam/code/webshop-api",
+       "branch": "checkout-tests",
+       "shares": "",
+       "quiet": 0,
+       "waits": false,
+       "paused": false,
+       "until": 0,
+       "overdue": null,
+       "moved": 0,
+       "was": "",
+       "checked": 0,
+       "context": 21,
+       "work": "read",
+       "doing": "reading the test files",
+       "steps": [
+        2,
+        5
+       ],
+       "did": [
+        "Find the checkout tests",
+        "List the refund paths"
+       ],
+       "step": "Read the test files",
+       "touched": [
+        0,
+        0
+       ],
+       "away": false,
+       "approved": 0,
+       "unanswered": 0,
+       "changed": [],
+       "asks": [],
+       "entry": ""
+      }
+     ],
+     "panes": 1,
+     "target": "$0:@1",
+     "named": true
+    },
+    "@2": {
+     "name": "retry-webhooks",
+     "index": "2",
+     "here": false,
+     "agents": [
+      {
+       "target": "%2",
+       "pid": "4002",
+       "sid": "sid-2",
+       "state": "needs",
+       "status": "needs",
+       "stored": "needs",
+       "told": true,
+       "why": "Allow the edit to config/retry.yml?",
+       "kind": "permission",
+       "command": "",
+       "task": "retry failed webhooks three times, then give up",
+       "asked": 1799746900,
+       "said": "",
+       "since": 1799746900,
+       "title": "Retry logic for failed webhooks",
+       "session": "webshop-api",
+       "window": "retry-webhooks",
+       "tab": "2",
+       "here": false,
+       "seen": false,
+       "named": true,
+       "name": "retry-webhooks",
+       "folder": "/home/sam/code/webshop-api",
+       "top": "/home/sam/code/webshop-api",
+       "branch": "retry-webhooks",
+       "shares": "",
+       "quiet": 0,
+       "waits": false,
+       "paused": false,
+       "until": 0,
+       "overdue": null,
+       "moved": 0,
+       "was": "",
+       "checked": 0,
+       "context": 48,
+       "work": "edit",
+       "doing": "",
+       "steps": null,
+       "did": [],
+       "step": "",
+       "touched": [
+        0,
+        0
+       ],
+       "away": false,
+       "approved": 0,
+       "unanswered": 0,
+       "changed": [],
+       "asks": [],
+       "entry": ""
+      }
+     ],
+     "panes": 1,
+     "target": "$0:@2",
+     "named": true
+    }
+   },
+   "here": true
+  },
+  {
+   "name": "customer-portal-frontend",
+   "target": "$1",
+   "windows": {
+    "@3": {
+     "name": "shell",
+     "index": "1",
+     "here": false,
+     "agents": [],
+     "panes": 1,
+     "target": "$1:@3",
+     "named": true
+    },
+    "@4": {
+     "name": "signup-form",
+     "index": "2",
+     "here": false,
+     "agents": [
+      {
+       "target": "%4",
+       "pid": "4004",
+       "sid": "sid-4",
+       "state": "done",
+       "status": "done",
+       "stored": "done",
+       "told": true,
+       "why": "",
+       "kind": "",
+       "command": "",
+       "task": "check the email before the form is sent",
+       "asked": 1799746780,
+       "said": "Done. The form now checks the email before it is sent.",
+       "since": 1799746780,
+       "title": "Signup form checks",
+       "session": "customer-portal-frontend",
+       "window": "signup-form",
+       "tab": "2",
+       "here": false,
+       "seen": false,
+       "named": true,
+       "name": "signup-form",
+       "folder": "/home/sam/code/portal",
+       "top": "/home/sam/code/portal",
+       "branch": "signup-form",
+       "shares": "",
+       "quiet": 0,
+       "waits": false,
+       "paused": false,
+       "until": 0,
+       "overdue": null,
+       "moved": 0,
+       "was": "",
+       "checked": 0,
+       "context": 63,
+       "work": "edit",
+       "doing": "",
+       "steps": null,
+       "did": [],
+       "step": "",
+       "touched": [
+        0,
+        0
+       ],
+       "away": false,
+       "approved": 0,
+       "unanswered": 0,
+       "changed": [
+        4,
+        120,
+        31
+       ],
+       "asks": [
+        "Say when it may go live"
+       ],
+       "entry": "sid-4"
+      }
+     ],
+     "panes": 1,
+     "target": "$1:@4",
+     "named": true
+    }
+   },
+   "here": false
+  },
+  {
+   "name": "docs-site",
+   "target": "$2",
+   "windows": {
+    "@5": {
+     "name": "architecture-overview-page",
+     "index": "1",
+     "here": false,
+     "agents": [
+      {
+       "target": "%5",
+       "pid": "4005",
+       "sid": "sid-5",
+       "state": "idle",
+       "status": "idle",
+       "stored": "idle",
+       "told": true,
+       "why": "",
+       "kind": "",
+       "command": "",
+       "task": "one page that explains the services",
+       "asked": 1799487820,
+       "said": "The page is written, with one diagram.",
+       "since": 1799487820,
+       "title": "Architecture overview for new joiners",
+       "session": "docs-site",
+       "window": "architecture-overview-page",
+       "tab": "1",
+       "here": false,
+       "seen": false,
+       "named": true,
+       "name": "architecture-overview-page",
+       "folder": "/home/sam/code/docs",
+       "top": "/home/sam/code/docs",
+       "branch": "main",
+       "shares": "",
+       "quiet": 0,
+       "waits": false,
+       "paused": false,
+       "until": 0,
+       "overdue": null,
+       "moved": 0,
+       "was": "",
+       "checked": 0,
+       "context": null,
+       "work": "edit",
+       "doing": "",
+       "steps": null,
+       "did": [],
+       "step": "",
+       "touched": [
+        0,
+        0
+       ],
+       "away": false,
+       "approved": 0,
+       "unanswered": 0,
+       "changed": [],
+       "asks": [],
+       "entry": ""
+      }
+     ],
+     "panes": 1,
+     "target": "$2:@5",
+     "named": true
+    },
+    "@6": {
+     "name": "changelog-script",
+     "index": "2",
+     "here": false,
+     "agents": [
+      {
+       "target": "%6",
+       "pid": "4006",
+       "sid": "sid-6",
+       "state": "work",
+       "status": "work",
+       "stored": "work",
+       "told": true,
+       "why": "",
+       "kind": "",
+       "command": "",
+       "task": "try the script on the last three releases",
+       "asked": 1799745160,
+       "said": "",
+       "since": 1799745160,
+       "title": "Changelog script, grouped by kind",
+       "session": "docs-site",
+       "window": "changelog-script",
+       "tab": "2",
+       "here": false,
+       "seen": false,
+       "named": true,
+       "name": "changelog-script",
+       "folder": "/home/sam/code/docs",
+       "top": "/home/sam/code/docs",
+       "branch": "changelog-script",
+       "shares": "",
+       "quiet": 0,
+       "waits": false,
+       "paused": false,
+       "until": 0,
+       "overdue": null,
+       "moved": 0,
+       "was": "",
+       "checked": 0,
+       "context": 37,
+       "work": "test",
+       "doing": "running tests",
+       "steps": [
+        4,
+        6
+       ],
+       "did": [
+        "Find the tags",
+        "Run it on v2.2.0",
+        "Run it on v2.3.0",
+        "Compare the groups"
+       ],
+       "step": "Run it on v2.4.0",
+       "touched": [
+        0,
+        0
+       ],
+       "away": false,
+       "approved": 0,
+       "unanswered": 0,
+       "changed": [],
+       "asks": [],
+       "entry": ""
+      }
+     ],
+     "panes": 1,
+     "target": "$2:@6",
+     "named": true
+    }
+   },
+   "here": false
+  }
+ ]
+}

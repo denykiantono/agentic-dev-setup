@@ -1,0 +1,47 @@
+Overview  List   For you 11       2 need you   5 working   3 to check                               Tue 12 Jan  15:12
+
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  To check ──────────────────────────── 3
+     █     customer-portal-frontend       █                    docs-site    │  3 on their desks, at the left
+     █▐▛███▜▌ Needs you question        █▐▛███▜▌ Needs you        1m    │
+     ▀▜█████▛  2 signup-form    14m       ▀▜█████▛  2 changelog-script      │  Left for you ──────────────────────── 4
+       ▌▌ ▐▐                                ▌▌ ▐▐   permission              │  ask   Choose: one diagram, or one    6m
+    Should a wrong email block the       Allow this command?                │        per service
+    form, or only warn?                  git log v2.3.0..v2.4.0             │        architecture-overview-page
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  ask   Do the ten exercises          25m
+             learning · branch main             customer-portal-frontend    │        rust-practice
+    ▗▀▀▀▀▀▖    Finished                  ▗▀▀▀▀▀▖    Finished                │
+    ▟▙███▟▙██  1 rust-practice  25m      ▟▙███▟▙██  4 dark-mode       9m    │  note  Try the new retry settings on  1h
+    ▝▛▛▀▜▜▘▀▀  not checked               ▝▛▛▀▜▜▘▀▀  not checked             │        staging
+    1 file  +140 −0                      11 files  +340 −85                 │        retry-webhooks
+    “ten short exercises on…”            “add a dark theme that…”           │
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │  note  Two charts keep their light    9m
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │        colours
+    docs-site · branch overview-pa…             customer-portal-frontend    │        dark-mode
+    ▗▀▀▀▀▀▖    Finished                  ▐█▜█▜ ███  Working                 │
+    ▟▙███▟▙██  1 architecture-   6m      ▜████▀███  3 password-reset 41m    │  Your notes ────────────────────────── 2
+    ▝▛▛▀▜▜▘▀▀    overview-page           ▜▀▀▀▀▀▀▀▛  5 of 7 done             │  Ask Sam about the staging         today
+    not checked                          writing tests                      │  database
+    2 files  +96 −0                      quiet for 12m                      │  Read the pull request on caching
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │  3 done today
+          webshop-api · branch main            webshop-api · branch main    │
+    ▐█▜█▜ ▄▄▄  Working      here 3m      ▐█▜█▜ ━██  Working                 │
+    ▜████▀███  3 rate-limiter            ▜████▀━━█  4 price-rounding 17m    │
+    ▜▀▀▀▀▀▀▀▛  1 of 4 done               ▜▀▀▀▀▀▀▀▛  reading files           │
+    running tests                        same folder as rate-limiter        │
+    same folder as price-rounding        “find why totals are one cent…”    │
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │
+  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄  │
+                        webshop-api                            docs-site    │
+    ▐█▜█▜ ━━━  Working                   ▐█▜█▜ ━━━  Working                 │
+    ▜████▀━━█  1 checkout-tests 22m      ▜████▀━██  3 lint-rules      8m    │
+    ▜▀▀▀▀▀▀▀▛  3 of 8 done               ▜▀▀▀▀▀▀▀▛  1 of 3 done             │
+    editing files                        reading files                      │
+    “add tests for refunds and…”         “make the code examples pass…”     │
+  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  │  Usage ─────────────────────────────────
+                                                                            │  5 hours  ━━━━━━━━━━━━━━━━━━━━━━━━   71%
+                                                                            │           starts again at 17:30
+  ↓ 1 desk out of sight                                                     │  week     ━━━━━━━━━━━━━━━━━━━━━━━━   41%
+
+  f back to the sidebar   n next who needs you   t note   v next view
